@@ -1,0 +1,823 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f7fb">
+  <title>Painel de gastos</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #17243b;
+      --muted: #718096;
+      --line: #e7ebf2;
+      --surface: #fff;
+      --canvas: #f5f7fb;
+      --blue: #4263eb;
+      --blue-soft: #edf1ff;
+      --green: #0c9b73;
+      --orange: #e58b34;
+      --shadow: 0 8px 26px rgba(27, 43, 74, .055);
+    }
+
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+
+    body {
+      margin: 0;
+      background: var(--canvas);
+      color: var(--ink);
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-size: 14px;
+      line-height: 1.5;
+    }
+
+    button, input, select { font: inherit; }
+    button { cursor: pointer; }
+
+    .app { max-width: 1440px; margin: 0 auto; padding: 32px 38px 48px; }
+    .topbar { display: flex; align-items: center; justify-content: space-between; gap: 20px; margin-bottom: 30px; }
+    .brand { display: flex; align-items: center; gap: 13px; }
+    .brand-mark {
+      display: grid; width: 44px; height: 44px; place-items: center;
+      border-radius: 14px; background: var(--blue); color: #fff;
+      box-shadow: 0 7px 16px rgba(66, 99, 235, .23);
+    }
+    .brand-mark svg { width: 23px; height: 23px; }
+    .brand-name { font-size: 16px; font-weight: 750; letter-spacing: -.3px; }
+    .brand-caption { color: var(--muted); font-size: 12px; }
+    .top-actions { display: flex; align-items: center; gap: 10px; }
+    .privacy-note { color: var(--muted); font-size: 12px; }
+    .button {
+      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+      min-height: 40px; padding: 0 14px; border: 1px solid var(--line);
+      border-radius: 10px; background: var(--surface); color: var(--ink); font-weight: 650;
+      transition: border-color .15s, transform .15s, box-shadow .15s;
+    }
+    .button:hover { border-color: #bac6ff; box-shadow: 0 3px 12px rgba(31, 49, 90, .07); transform: translateY(-1px); }
+    .button-primary { border-color: var(--blue); background: var(--blue); color: #fff; }
+    .button-primary:hover { border-color: #3554db; background: #3554db; }
+    .button svg { width: 16px; height: 16px; }
+
+    .welcome {
+      display: flex; align-items: center; justify-content: space-between; gap: 24px;
+      padding: 25px 28px; margin-bottom: 24px; border: 1px solid #e8ecf5;
+      border-radius: 16px; background: linear-gradient(110deg, #fff 5%, #f7f8ff 100%);
+    }
+    .welcome h1 { margin: 0 0 5px; font-size: clamp(22px, 3vw, 29px); letter-spacing: -.8px; }
+    .welcome p { margin: 0; color: var(--muted); }
+    .welcome .button { flex: 0 0 auto; }
+    .module-tabs { display: flex; gap: 7px; padding: 5px; margin: 0 0 17px; border: 1px solid var(--line); border-radius: 12px; background: #edf0f6; width: fit-content; }
+    .module-tab { min-width: 120px; padding: 9px 16px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font-weight: 680; }
+    .module-tab[aria-selected="true"] { background: #fff; color: var(--blue); box-shadow: 0 2px 6px rgba(27, 43, 74, .08); }
+    .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 25px 0 14px; }
+    .period-label { color: var(--muted); font-size: 12px; font-weight: 650; letter-spacing: .45px; text-transform: uppercase; }
+    .filters { display: flex; align-items: center; gap: 9px; }
+    select, .search {
+      height: 38px; padding: 0 12px; border: 1px solid var(--line); border-radius: 9px;
+      background: #fff; color: var(--ink); outline: none;
+    }
+    select:focus, .search:focus { border-color: #9babff; box-shadow: 0 0 0 3px #edf1ff; }
+    .grid-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 15px; }
+    .card { border: 1px solid var(--line); border-radius: 14px; background: var(--surface); box-shadow: var(--shadow); }
+    .kpi { padding: 18px 20px; min-height: 122px; }
+    .kpi-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--muted); font-size: 12px; font-weight: 600; }
+    .kpi-icon { display: grid; width: 31px; height: 31px; place-items: center; border-radius: 9px; background: var(--blue-soft); color: var(--blue); }
+    .kpi-icon.green { background: #e8f7f1; color: var(--green); }
+    .kpi-icon.orange { background: #fff3e7; color: var(--orange); }
+    .kpi-icon svg { width: 17px; height: 17px; }
+    .kpi-value { margin-top: 11px; font-size: 25px; font-weight: 760; letter-spacing: -.65px; line-height: 1.1; }
+    .kpi-value-address { display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: 13px; letter-spacing: 0; line-height: 1.35; }
+    .kpi-sub { margin-top: 6px; color: var(--muted); font-size: 11px; }
+    .chart-grid { display: grid; grid-template-columns: 1.55fr 1fr; gap: 15px; margin-top: 16px; }
+    .panel { padding: 19px 21px 18px; min-width: 0; }
+    .panel-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+    .panel h2 { margin: 0; font-size: 15px; font-weight: 720; letter-spacing: -.15px; }
+    .panel-subtitle { margin: 4px 0 0; color: var(--muted); font-size: 11px; }
+    .chart-wrap { height: 250px; margin-top: 13px; }
+    .chart-wrap svg { display: block; width: 100%; height: 100%; overflow: visible; }
+    .chart-empty { display: grid; height: 100%; place-items: center; color: var(--muted); font-size: 13px; }
+    .table-panel { margin-top: 16px; overflow: hidden; }
+    .table-heading { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 18px 21px; }
+    .table-controls { display: flex; align-items: center; gap: 9px; }
+    .search { width: min(250px, 36vw); height: 35px; font-size: 12px; }
+    .table-scroll { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; white-space: nowrap; text-align: left; }
+    thead { background: #f8f9fc; }
+    th { padding: 11px 20px; color: #7b879a; font-size: 10px; font-weight: 700; letter-spacing: .45px; text-transform: uppercase; }
+    td { padding: 12px 20px; border-top: 1px solid #eff1f5; font-size: 12px; }
+    td.amount { text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
+    th.amount { text-align: right; }
+    .badge { display: inline-block; padding: 4px 8px; border-radius: 99px; background: #f0f3f8; color: #526078; font-size: 10px; font-weight: 650; }
+    .receipt-link { color: var(--blue); text-decoration: none; }
+    .receipt-link:hover { text-decoration: underline; }
+    .empty-row { padding: 35px 20px; color: var(--muted); text-align: center; white-space: normal; }
+    .table-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 20px; border-top: 1px solid var(--line); color: var(--muted); font-size: 11px; }
+    .status { min-height: 18px; margin-top: 10px; color: #b42318; font-size: 12px; }
+    .file-input { display: none; }
+    .drop-overlay {
+      position: fixed; z-index: 4; inset: 14px; display: none; place-items: center;
+      border: 2px dashed var(--blue); border-radius: 20px; background: rgba(245, 247, 251, .95);
+      color: var(--blue); font-size: 22px; font-weight: 700; pointer-events: none;
+    }
+    .drop-overlay.visible { display: grid; }
+    footer { display: flex; justify-content: space-between; gap: 20px; padding: 18px 4px 0; color: var(--muted); font-size: 11px; }
+
+    @media (max-width: 900px) {
+      .app { padding: 25px 22px 40px; }
+      .grid-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .chart-grid { grid-template-columns: 1fr; }
+      .chart-wrap { height: 225px; }
+    }
+    @media (max-width: 600px) {
+      .app { padding: 19px 14px 30px; }
+      .topbar { align-items: flex-start; margin-bottom: 20px; }
+      .top-actions { flex-direction: column-reverse; align-items: flex-end; gap: 5px; }
+      .privacy-note { max-width: 120px; text-align: right; font-size: 10px; }
+      .brand-caption { font-size: 10px; }
+      .welcome { align-items: flex-start; flex-direction: column; padding: 21px; }
+      .welcome p { font-size: 12px; }
+      .module-tabs { width: 100%; }
+      .module-tab { flex: 1; min-width: 0; }
+      .toolbar { align-items: flex-start; flex-direction: column; }
+      .filters { width: 100%; }
+      .filters select { flex: 1; }
+      .kpi { min-height: 112px; padding: 14px; }
+      .kpi-value { font-size: 21px; }
+      .panel { padding: 17px 15px; }
+      .chart-wrap { height: 205px; }
+      .table-heading { align-items: flex-start; flex-direction: column; padding: 16px; }
+      .table-controls { width: 100%; }
+      .search { width: 100%; }
+      th, td { padding-right: 13px; padding-left: 13px; }
+      footer { flex-direction: column; gap: 5px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none"><path d="M4 19V9m5 10V5m5 14v-7m5 7V3" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+        </div>
+        <div><div class="brand-name">Meu painel financeiro</div><div class="brand-caption">Visão simples dos seus gastos</div></div>
+      </div>
+      <div class="top-actions">
+        <span class="privacy-note">Sua planilha é lida só neste navegador.</span>
+        <button class="button" id="replaceButton" type="button" hidden>Trocar planilha</button>
+      </div>
+    </header>
+
+    <section class="welcome" id="welcome">
+      <div>
+        <h1>Seus gastos, em perspectiva.</h1>
+        <p>Importe a planilha de controle para ver totais, categorias e evolução mensal em um só lugar.</p>
+        <div class="status" id="status" role="status" aria-live="polite"></div>
+      </div>
+      <button class="button button-primary" id="uploadButton" type="button">
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M5 15v4h14v-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span id="uploadLabel">Importar despesas</span>
+      </button>
+      <input class="file-input" id="fileInput" type="file" accept=".xlsx,.xls,.csv">
+    </section>
+
+    <main>
+      <nav class="module-tabs" aria-label="Seções administrativas" role="tablist">
+        <button class="module-tab" id="expensesTab" type="button" role="tab" aria-selected="true">Despesas</button>
+        <button class="module-tab" id="salesTab" type="button" role="tab" aria-selected="false">Vendas</button>
+      </nav>
+      <section class="toolbar" aria-label="Filtros do painel">
+        <div class="period-label" id="periodLabel">Resumo das despesas</div>
+        <div class="filters">
+          <select id="yearFilter" aria-label="Filtrar por ano" disabled><option value="">Ano</option></select>
+          <select id="monthFilter" aria-label="Filtrar por mês" disabled><option value="">Todos os meses</option></select>
+          <select id="categoryFilter" aria-label="Filtrar por categoria" disabled><option value="">Todas as categorias</option></select>
+        </div>
+      </section>
+
+      <section class="grid-kpis" aria-label="Indicadores">
+        <article class="card kpi"><div class="kpi-top"><span>Total no período</span><span class="kpi-icon"><svg viewBox="0 0 24 24" fill="none"><path d="M4 7.5h15a1 1 0 0 1 1 1V18a1 1 0 0 1-1 1H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h13v3.5M16 12h4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><circle cx="16" cy="12" r="1" fill="currentColor"/></svg></span></div><div class="kpi-value" id="totalValue">—</div><div class="kpi-sub" id="totalSub">Importe sua planilha para começar</div></article>
+        <article class="card kpi"><div class="kpi-top"><span>Média mensal</span><span class="kpi-icon green"><svg viewBox="0 0 24 24" fill="none"><path d="M4 18V6m0 12h16M7 14l4-4 3 2 5-6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span></div><div class="kpi-value" id="averageValue">—</div><div class="kpi-sub" id="averageSub">Nos meses com lançamentos</div></article>
+        <article class="card kpi"><div class="kpi-top"><span id="topCategoryLabel">Categoria principal</span><span class="kpi-icon orange"><svg viewBox="0 0 24 24" fill="none"><path d="M12 3.5 14.6 9l6 .9-4.3 4.2 1 5.9-5.3-2.8-5.3 2.8 1-5.9-4.3-4.2 6-.9L12 3.5Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg></span></div><div class="kpi-value" id="topCategory">—</div><div class="kpi-sub" id="topCategorySub">Maior soma no período</div></article>
+        <article class="card kpi"><div class="kpi-top"><span id="receiptLabel">Comprovantes vinculados</span><span class="kpi-icon"><svg viewBox="0 0 24 24" fill="none"><path d="M7 3.8h7l4 4V20a1 1 0 0 1-1 1H7a2 2 0 0 1-2-2V5.8a2 2 0 0 1 2-2Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M14 4v4h4M8 13h8m-8 4h6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></span></div><div class="kpi-value" id="receiptValue">—</div><div class="kpi-sub" id="receiptSub">Links ou nomes preenchidos</div></article>
+      </section>
+
+      <section class="chart-grid" aria-label="Gráficos de gastos">
+        <article class="card panel">
+          <div class="panel-heading"><div><h2 id="monthlyTitle">Evolução mensal</h2><p class="panel-subtitle" id="monthlySubtitle">Total no período selecionado</p></div></div>
+          <div class="chart-wrap" id="monthlyChart"><div class="chart-empty">Importe uma planilha para visualizar o gráfico.</div></div>
+        </article>
+        <article class="card panel">
+          <div class="panel-heading"><div><h2 id="categoryTitle">Gastos por categoria</h2><p class="panel-subtitle" id="categorySubtitle">Categorias com maior participação</p></div></div>
+          <div class="chart-wrap" id="categoryChart"><div class="chart-empty">Importe uma planilha para visualizar o gráfico.</div></div>
+        </article>
+      </section>
+
+      <section class="card table-panel">
+        <div class="table-heading">
+          <div><h2 id="tableTitle" style="margin:0;font-size:15px">Lançamentos de despesas</h2><p class="panel-subtitle" style="margin-top:4px" id="tableSubtitle">Consulte e filtre os gastos importados da planilha</p></div>
+          <div class="table-controls">
+            <input class="search" id="searchInput" type="search" placeholder="Buscar descrição ou comprovante" aria-label="Buscar lançamentos" disabled>
+          </div>
+        </div>
+        <div class="table-scroll">
+          <table>
+            <thead><tr id="tableHeaders"></tr></thead>
+            <tbody id="entriesBody"><tr><td class="empty-row" colspan="6">Seus lançamentos aparecerão aqui após importar a planilha.</td></tr></tbody>
+          </table>
+        </div>
+        <div class="table-footer"><span id="entriesCount">Nenhum lançamento carregado</span><span>Valores exibidos em reais (R$)</span></div>
+      </section>
+    </main>
+    <footer><span>Painel administrativo local</span><span id="footerHint">Importe a aba “Lançamentos” do arquivo Controle_Gastos_WhatsApp.xlsx</span></footer>
+  </div>
+  <div class="drop-overlay" id="dropOverlay">Solte a planilha para importar</div>
+
+  <script async id="xlsxLibrary" src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+  <script>
+    (() => {
+      const monthNames = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
+      const shortMonthNames = monthNames.map(name => name.slice(0, 3));
+      const money = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
+      const number = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 0 });
+      const xlsxReady = new Promise(resolve => {
+        const library = document.getElementById('xlsxLibrary');
+        if (window.XLSX) {
+          resolve(true);
+          return;
+        }
+        library.addEventListener('load', () => resolve(true), { once: true });
+        library.addEventListener('error', () => resolve(false), { once: true });
+      });
+      const elements = {
+        upload: document.getElementById('uploadButton'),
+        uploadLabel: document.getElementById('uploadLabel'),
+        replace: document.getElementById('replaceButton'),
+        input: document.getElementById('fileInput'),
+        status: document.getElementById('status'),
+        expensesTab: document.getElementById('expensesTab'),
+        salesTab: document.getElementById('salesTab'),
+        year: document.getElementById('yearFilter'),
+        month: document.getElementById('monthFilter'),
+        category: document.getElementById('categoryFilter'),
+        search: document.getElementById('searchInput'),
+        rows: document.getElementById('entriesBody'),
+        count: document.getElementById('entriesCount'),
+        period: document.getElementById('periodLabel'),
+        overlay: document.getElementById('dropOverlay')
+      };
+      const datasets = { expenses: [], sales: [] };
+      let activeModule = 'expenses';
+
+      const normalize = value => String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+
+      function parseAmount(value) {
+        if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
+        const text = String(value ?? '').trim().replace(/[^\d,.-]/g, '');
+        if (!text) return 0;
+        const normalized = text.includes(',') ? text.replace(/\./g, '').replace(',', '.') : text;
+        const amount = Number(normalized);
+        return Number.isFinite(amount) ? amount : 0;
+      }
+
+      function parseDate(value) {
+        if (value instanceof Date && !Number.isNaN(value.getTime())) {
+          if (value.getFullYear() < 1900) return null;
+          return new Date(value.getFullYear(), value.getMonth(), value.getDate());
+        }
+        if (typeof value === 'number' && window.XLSX?.SSF) {
+          const parts = XLSX.SSF.parse_date_code(value);
+          if (parts && parts.y >= 1900) return new Date(parts.y, parts.m - 1, parts.d);
+        }
+        const text = String(value ?? '').trim();
+        let match = text.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+        if (match) {
+          const date = new Date(Number(match[3]), Number(match[2]) - 1, Number(match[1]));
+          return Number(match[3]) >= 1900 && date.getFullYear() === Number(match[3]) && date.getMonth() === Number(match[2]) - 1 && date.getDate() === Number(match[1]) ? date : null;
+        }
+        match = text.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+        if (match) {
+          const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+          return Number(match[1]) >= 1900 && date.getFullYear() === Number(match[1]) && date.getMonth() === Number(match[2]) - 1 && date.getDate() === Number(match[3]) ? date : null;
+        }
+        return null;
+      }
+
+      function setError(message = '') {
+        elements.status.classList.remove('info');
+        elements.status.textContent = message;
+      }
+
+      function setInfo(message) {
+        elements.status.classList.add('info');
+        elements.status.textContent = message;
+      }
+
+      function findHeader(headers, names) {
+        return headers.findIndex(header => names.some(name => header === name || header.startsWith(`${name} `)));
+      }
+
+      function valueAt(row, index) {
+        return index < 0 ? '' : String(row[index] ?? '').trim();
+      }
+
+      async function importWorkbook(file, module = activeModule) {
+        setError('');
+        if (!file) return;
+        try {
+          if (!window.XLSX && !(await xlsxReady)) {
+            throw new Error('Não foi possível carregar o leitor de planilhas. Verifique sua conexão e tente importar novamente.');
+          }
+          const workbook = XLSX.read(await file.arrayBuffer(), { cellDates: true });
+          const sheetNames = module === 'expenses'
+            ? [workbook.SheetNames.find(name => normalize(name) === 'lancamentos') || (workbook.SheetNames.length === 1 ? workbook.SheetNames[0] : null)].filter(Boolean)
+            : workbook.SheetNames.filter(name => normalize(name).startsWith('saida'));
+          if (module === 'sales' && !sheetNames.length) {
+            const salesSheet = workbook.SheetNames.find(name => normalize(name) === 'vendas') || (workbook.SheetNames.length === 1 ? workbook.SheetNames[0] : null);
+            if (salesSheet) sheetNames.push(salesSheet);
+          }
+          if (!sheetNames.length) throw new Error(module === 'expenses'
+            ? 'A planilha de despesas precisa conter a aba “Lançamentos”.'
+            : 'Não encontrei abas “SAÍDA” ou “Vendas” na planilha.');
+
+          const parsed = [];
+          let skippedInvalidDate = 0;
+          for (const sheetName of sheetNames) {
+            const rows = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], { header: 1, defval: '', raw: true });
+            const headerRowIndex = module === 'expenses'
+              ? 0
+              : rows.findIndex(row => {
+                const candidate = row.map(normalize);
+                return findHeader(candidate, ['data']) >= 0 &&
+                  findHeader(candidate, ['valor', 'total', 'venda']) >= 0 &&
+                  (findHeader(candidate, ['endereco', 'address']) >= 0 || findHeader(candidate, ['comprador', 'cliente', 'nome do cliente']) >= 0);
+              });
+            if (headerRowIndex < 0 || !rows[headerRowIndex]) {
+              if (module === 'sales') continue;
+              throw new Error(`Não encontrei os cabeçalhos na aba “${sheetName}”.`);
+            }
+            const headers = rows[headerRowIndex].map(normalize);
+            const dateIndex = findHeader(headers, ['data']);
+            if (module === 'expenses') {
+              const indexes = {
+                date: dateIndex,
+                description: findHeader(headers, ['descricao']),
+                category: findHeader(headers, ['categoria']),
+                payment: findHeader(headers, ['forma de pagamento', 'pagamento']),
+                amount: findHeader(headers, ['valor']),
+                receipt: findHeader(headers, ['comprovante']),
+                notes: findHeader(headers, ['observacoes'])
+              };
+              if (indexes.date < 0 || indexes.amount < 0) throw new Error('A aba “Lançamentos” precisa ter as colunas Data e Valor.');
+              for (const row of rows.slice(headerRowIndex + 1)) {
+                const amount = parseAmount(row[indexes.amount]);
+                const date = parseDate(row[indexes.date]);
+                if (!(amount > 0) || !date) continue;
+                parsed.push({
+                  date,
+                  description: valueAt(row, indexes.description),
+                  category: valueAt(row, indexes.category) || 'Sem categoria',
+                  payment: valueAt(row, indexes.payment),
+                  amount,
+                  receipt: valueAt(row, indexes.receipt),
+                  notes: valueAt(row, indexes.notes),
+                  region: ''
+                });
+              }
+              continue;
+            }
+
+            const indexes = {
+              address: findHeader(headers, ['endereco', 'address']),
+              city: findHeader(headers, ['cidade', 'municipio', 'city']),
+              state: findHeader(headers, ['estado', 'uf', 'state']),
+              region: findHeader(headers, ['regiao', 'region']),
+              payment: findHeader(headers, ['forma de pagamento', 'pagamento']),
+              receipt: findHeader(headers, ['comprovante'])
+            };
+            const totalIndexes = headers.reduce((result, header, index) => {
+              if (header === 'valor total') result.push(index);
+              return result;
+            }, []);
+            const amountIndexes = totalIndexes.length
+              ? totalIndexes
+              : [findHeader(headers, ['valor da venda', 'valor vendido', 'total da venda', 'valor', 'total', 'venda'])].filter(index => index >= 0);
+            if (dateIndex < 0 || !amountIndexes.length || indexes.address < 0) {
+              throw new Error(`A aba “${sheetName}” precisa ter as colunas Data, Endereço e Valor.`);
+            }
+            for (const row of rows.slice(headerRowIndex + 1)) {
+              const amount = amountIndexes.reduce((sum, index) => sum + parseAmount(row[index]), 0);
+              const date = parseDate(row[dateIndex]);
+              if (!(amount > 0)) continue;
+              if (!date) {
+                skippedInvalidDate += 1;
+                continue;
+              }
+              const address = valueAt(row, indexes.address);
+              const explicitRegion = valueAt(row, indexes.region) ||
+                [valueAt(row, indexes.city), valueAt(row, indexes.state)].filter(Boolean).join(', ');
+              const region = explicitRegion || 'Centro de São Paulo (aproximado)';
+              parsed.push({
+                date,
+                description: address || 'Endereço não informado',
+                address: address || 'Endereço não informado',
+                category: region,
+                payment: valueAt(row, indexes.payment),
+                amount,
+                receipt: valueAt(row, indexes.receipt),
+                notes: '',
+                region
+              });
+            }
+          }
+          parsed.sort((a, b) => b.date - a.date);
+          if (!parsed.length) throw new Error('Não encontrei vendas com data válida e valor maior que zero na planilha.');
+          datasets[module] = parsed;
+          activeModule = module;
+          syncModule();
+          populateFilters();
+          elements.replace.hidden = false;
+          elements.search.disabled = false;
+          setError('');
+          if (module === 'sales') {
+            const skippedMessages = [];
+            if (skippedInvalidDate) skippedMessages.push(`${number.format(skippedInvalidDate)} linhas com data inválida ignoradas`);
+            setInfo(`${number.format(parsed.length)} vendas importadas de ${number.format(sheetNames.length)} abas. Os endereços são exibidos sem mascaramento.${skippedMessages.length ? ` ${skippedMessages.join('; ')}.` : ''}`);
+          }
+          render();
+        } catch (error) {
+          setError(error instanceof Error ? error.message : 'Ocorreu um erro ao ler a planilha.');
+        } finally {
+          elements.input.value = '';
+        }
+      }
+
+      function populateFilters() {
+        const allEntries = datasets[activeModule];
+        const currentYear = elements.year.value;
+        const years = [...new Set(allEntries.map(entry => entry.date.getFullYear()))].sort((a, b) => b - a);
+        elements.year.replaceChildren(new Option('Todos os anos', ''));
+        years.forEach(year => elements.year.add(new Option(String(year), String(year))));
+        elements.year.value = years.includes(Number(currentYear)) ? currentYear : String(years[0] ?? '');
+        elements.year.disabled = false;
+        const currentMonth = elements.month.value;
+        elements.month.replaceChildren(new Option('Todos os meses', ''));
+        monthNames.forEach((name, index) => {
+          if (allEntries.some(entry => entry.date.getMonth() === index)) {
+            elements.month.add(new Option(name, String(index)));
+          }
+        });
+        elements.month.value = allEntries.some(entry => entry.date.getMonth() === Number(currentMonth)) ? currentMonth : '';
+        elements.month.disabled = false;
+        const categories = [...new Set(allEntries.map(entry => entry.category))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+        const currentCategory = elements.category.value;
+        elements.category.replaceChildren(new Option(activeModule === 'sales' ? 'Todas as regiões' : 'Todas as categorias', ''));
+        categories.forEach(category => elements.category.add(new Option(category, category)));
+        elements.category.value = categories.includes(currentCategory) ? currentCategory : '';
+        elements.category.disabled = false;
+      }
+
+      function filteredEntries() {
+        const allEntries = datasets[activeModule];
+        const year = elements.year.value;
+        const month = elements.month.value;
+        const category = elements.category.value;
+        const query = normalize(elements.search.value);
+        return allEntries.filter(entry =>
+          (!year || entry.date.getFullYear() === Number(year)) &&
+          (month === '' || entry.date.getMonth() === Number(month)) &&
+          (!category || entry.category === category) &&
+          (!query || normalize(`${entry.description} ${entry.category} ${entry.payment} ${entry.receipt} ${entry.notes}`).includes(query))
+        );
+      }
+
+      function svgElement(name, attrs = {}) {
+        const node = document.createElementNS('http://www.w3.org/2000/svg', name);
+        Object.entries(attrs).forEach(([key, value]) => node.setAttribute(key, String(value)));
+        return node;
+      }
+
+      function drawMonthly(entries) {
+        const container = document.getElementById('monthlyChart');
+        container.replaceChildren();
+        if (!entries.length) return showChartEmpty(container, 'Nenhum gasto no período selecionado.');
+        const year = elements.year.value ? Number(elements.year.value) : null;
+        const totals = new Map();
+        let data;
+        if (elements.month.value !== '') {
+          entries.forEach(entry => {
+            const key = `${entry.date.getFullYear()}-${entry.date.getMonth()}-${entry.date.getDate()}`;
+            totals.set(key, (totals.get(key) || 0) + entry.amount);
+          });
+          const month = Number(elements.month.value);
+          if (year) {
+            const days = new Date(year, month + 1, 0).getDate();
+            data = Array.from({ length: days }, (_, day) => ({
+              label: String(day + 1),
+              value: totals.get(`${year}-${month}-${day + 1}`) || 0
+            }));
+          } else {
+            const keys = [...totals.keys()].sort((a, b) => {
+              const [yearA, monthA, dayA] = a.split('-').map(Number);
+              const [yearB, monthB, dayB] = b.split('-').map(Number);
+              return yearA - yearB || monthA - monthB || dayA - dayB;
+            });
+            data = keys.map(key => {
+              const [entryYear, entryMonth, day] = key.split('-').map(Number);
+              return { label: `${day}/${shortMonthNames[entryMonth]}`, value: totals.get(key) };
+            });
+          }
+        } else {
+          entries.forEach(entry => {
+            const key = `${entry.date.getFullYear()}-${entry.date.getMonth()}`;
+            totals.set(key, (totals.get(key) || 0) + entry.amount);
+          });
+          if (year) {
+            data = shortMonthNames.map((label, month) => ({ label, value: totals.get(`${year}-${month}`) || 0 }));
+          } else {
+            const keys = [...totals.keys()].sort((a, b) => {
+              const [yearA, monthA] = a.split('-').map(Number);
+              const [yearB, monthB] = b.split('-').map(Number);
+              return yearA - yearB || monthA - monthB;
+            });
+            data = keys.map(key => {
+              const [entryYear, month] = key.split('-').map(Number);
+              return { label: `${shortMonthNames[month]} ${String(entryYear).slice(-2)}`, value: totals.get(key) };
+            });
+          }
+        }
+        const width = 660, height = 235, left = 44, right = 10, top = 14, bottom = 34;
+        const plotWidth = width - left - right, plotHeight = height - top - bottom;
+        const max = Math.max(...data.map(item => item.value), 1);
+        const svg = svgElement('svg', { viewBox: `0 0 ${width} ${height}`, role: 'img', 'aria-label': `Gráfico de ${activeModule === 'sales' ? 'vendas' : 'despesas'} no período` });
+        const ticks = 4;
+        for (let i = 0; i <= ticks; i++) {
+          const y = top + plotHeight * i / ticks;
+          svg.append(svgElement('line', { x1: left, y1: y, x2: width - right, y2: y, stroke: '#edf0f5', 'stroke-width': 1 }));
+          const label = svgElement('text', { x: left - 8, y: y + 4, 'text-anchor': 'end', fill: '#8a94a6', 'font-size': 10 });
+          label.textContent = compactMoney(max * (ticks - i) / ticks);
+          svg.append(label);
+        }
+        const slot = plotWidth / data.length;
+        const barWidth = Math.max(3, Math.min(34, slot * .57));
+        data.forEach((item, index) => {
+          const x = left + index * slot + (slot - barWidth) / 2;
+          const barHeight = item.value ? Math.max(2, plotHeight * item.value / max) : 0;
+          const rect = svgElement('rect', {
+            x, y: top + plotHeight - barHeight, width: barWidth, height: barHeight,
+            rx: Math.min(5, barWidth / 2), fill: item.value ? '#5573f0' : '#e8ecf4'
+          });
+          const title = svgElement('title');
+          title.textContent = `${item.label}: ${money.format(item.value)}`;
+          rect.append(title);
+          svg.append(rect);
+          const label = svgElement('text', { x: x + barWidth / 2, y: height - 11, 'text-anchor': 'middle', fill: '#7d8798', 'font-size': data.length > 14 ? 8 : 10 });
+          label.textContent = item.label;
+          svg.append(label);
+        });
+        container.append(svg);
+      }
+
+      function drawCategories(entries) {
+        const container = document.getElementById('categoryChart');
+        container.replaceChildren();
+        if (!entries.length) return showChartEmpty(container, 'Nenhum gasto no período selecionado.');
+        const totals = new Map();
+        entries.forEach(entry => {
+          totals.set(entry.category, (totals.get(entry.category) || 0) + entry.amount);
+        });
+        const data = [...totals].map(([label, value]) => ({ label, value })).sort((a, b) => b.value - a.value).slice(0, 7);
+        const width = 470, rowHeight = 32, top = 8, bottom = 8, height = Math.max(110, top + bottom + data.length * rowHeight);
+        const left = 132, right = 63, plotWidth = width - left - right, max = data[0].value || 1;
+        const colors = ['#5573f0', '#42a989', '#e3a34b', '#a17be8', '#e27878', '#4ba9c6', '#9ba6b7'];
+        const svg = svgElement('svg', { viewBox: `0 0 ${width} ${height}`, role: 'img', 'aria-label': activeModule === 'sales' ? 'Gráfico de vendas por região' : 'Gráfico de gastos por categoria' });
+        data.forEach((item, index) => {
+          const y = top + index * rowHeight;
+          const label = svgElement('text', { x: left - 10, y: y + 16, 'text-anchor': 'end', fill: '#657187', 'font-size': 11 });
+          label.textContent = item.label.length > 20 ? `${item.label.slice(0, 18)}…` : item.label;
+          const bar = svgElement('rect', { x: left, y: y + 3, width: plotWidth, height: 12, rx: 6, fill: '#f0f2f7' });
+          const valueBar = svgElement('rect', { x: left, y: y + 3, width: Math.max(2, plotWidth * item.value / max), height: 12, rx: 6, fill: colors[index % colors.length] });
+          const value = svgElement('text', { x: width - 2, y: y + 14, 'text-anchor': 'end', fill: '#526078', 'font-size': 10, 'font-weight': 600 });
+          value.textContent = compactMoney(item.value);
+          const title = svgElement('title');
+          title.textContent = `${item.label}: ${money.format(item.value)}`;
+          valueBar.append(title);
+          svg.append(label, bar, valueBar, value);
+        });
+        container.append(svg);
+      }
+
+      function showChartEmpty(container, text) {
+        const message = document.createElement('div');
+        message.className = 'chart-empty';
+        message.textContent = text;
+        container.append(message);
+      }
+
+      function compactMoney(amount) {
+        if (amount >= 1_000_000) return `R$ ${(amount / 1_000_000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} mi`;
+        if (amount >= 10_000) return `R$ ${(amount / 1_000).toLocaleString('pt-BR', { maximumFractionDigits: 0 })} mil`;
+        if (amount >= 1_000) return `R$ ${(amount / 1_000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} mil`;
+        return `R$ ${number.format(amount)}`;
+      }
+
+      function updateTable(entries) {
+        const allEntries = datasets[activeModule];
+        const headers = activeModule === 'sales'
+          ? ['Data', 'Endereço', 'Bairro', 'Pagamento', 'Valor da venda', 'Comprovante']
+          : ['Data', 'Descrição', 'Categoria', 'Pagamento', 'Valor', 'Comprovante'];
+        const headerRow = document.getElementById('tableHeaders');
+        headerRow.replaceChildren();
+        headers.forEach((label, index) => {
+          const cell = document.createElement('th');
+          cell.textContent = label;
+          if (index === 4) cell.className = 'amount';
+          headerRow.append(cell);
+        });
+        elements.rows.replaceChildren();
+        const visible = entries.slice(0, 200);
+        if (!visible.length) {
+          const row = elements.rows.insertRow();
+          const cell = row.insertCell();
+          cell.colSpan = headers.length;
+          cell.className = 'empty-row';
+          cell.textContent = allEntries.length ? 'Nenhum registro corresponde aos filtros.' : activeModule === 'sales'
+            ? 'Importe sua planilha de vendas para começar.'
+            : 'Seus lançamentos aparecerão aqui após importar a planilha.';
+        } else {
+          visible.forEach(entry => {
+            const row = elements.rows.insertRow();
+            const date = row.insertCell();
+            date.textContent = entry.date.toLocaleDateString('pt-BR');
+            const description = row.insertCell();
+            description.textContent = activeModule === 'sales' ? entry.address || '—' : entry.description || '—';
+            const category = row.insertCell();
+            const badge = document.createElement('span');
+            badge.className = 'badge';
+            badge.textContent = entry.category;
+            category.append(badge);
+            row.insertCell().textContent = entry.payment || '—';
+            const amount = row.insertCell();
+            amount.className = 'amount';
+            amount.textContent = money.format(entry.amount);
+            const receipt = row.insertCell();
+            if (/^https?:\/\//i.test(entry.receipt)) {
+              const link = document.createElement('a');
+              link.className = 'receipt-link';
+              link.href = entry.receipt;
+              link.target = '_blank';
+              link.rel = 'noopener noreferrer';
+              link.textContent = 'Abrir comprovante';
+              receipt.append(link);
+            } else {
+              receipt.textContent = entry.receipt || '—';
+            }
+          });
+        }
+        elements.count.textContent = entries.length > 200
+          ? `Mostrando 200 de ${number.format(entries.length)} registros`
+          : `${number.format(entries.length)} ${entries.length === 1 ? 'registro' : 'registros'}`;
+      }
+
+      function render() {
+        const entries = filteredEntries();
+        const allEntries = datasets[activeModule];
+        const total = entries.reduce((sum, entry) => sum + entry.amount, 0);
+        const months = new Set(entries.map(entry => `${entry.date.getFullYear()}-${entry.date.getMonth()}`)).size;
+        const categories = new Map();
+        const addresses = new Map();
+        entries.forEach(entry => {
+          const category = categories.get(entry.category) || { count: 0, amount: 0 };
+          category.count += 1;
+          category.amount += entry.amount;
+          categories.set(entry.category, category);
+          if (activeModule === 'sales') {
+            const key = normalize(entry.address);
+            const address = addresses.get(key) || { label: entry.address, count: 0, amount: 0 };
+            address.count += 1;
+            address.amount += entry.amount;
+            addresses.set(key, address);
+          }
+        });
+        const top = [...categories].sort((a, b) => b[1].amount - a[1].amount)[0];
+        const sortedAddresses = [...addresses.values()].sort((a, b) => b.count - a.count);
+        const topAddress = sortedAddresses.find(address => /\d/.test(address.label)) || sortedAddresses[0];
+        const receipts = entries.filter(entry => entry.receipt).length;
+        document.getElementById('totalValue').textContent = money.format(total);
+        document.getElementById('totalSub').textContent = `${number.format(entries.length)} ${activeModule === 'sales' ? entries.length === 1 ? 'venda registrada' : 'vendas registradas' : entries.length === 1 ? 'gasto registrado' : 'gastos registrados'}`;
+        document.getElementById('averageValue').textContent = money.format(months ? total / months : 0);
+        document.getElementById('averageSub').textContent = `Em ${number.format(months)} ${months === 1 ? 'mês com registro' : 'meses com registros'}`;
+        const topValue = document.getElementById('topCategory');
+        topValue.classList.toggle('kpi-value-address', activeModule === 'sales');
+        topValue.textContent = activeModule === 'sales'
+          ? topAddress ? topAddress.label : '—'
+          : top ? top[0] : '—';
+        topValue.title = activeModule === 'sales' && topAddress ? topAddress.label : '';
+        document.getElementById('topCategorySub').textContent = activeModule === 'sales'
+          ? topAddress ? `${number.format(topAddress.count)} compras · ${money.format(topAddress.amount)}` : 'Maior quantidade de compras'
+          : top ? `${money.format(top[1].amount)} no período` : 'Maior soma no período';
+        document.getElementById('receiptSub').textContent = activeModule === 'sales'
+          ? top ? `${money.format(top[1].amount)} em vendas · ${number.format(top[1].count)} compras` : 'Região das vendas'
+          : allEntries.length
+            ? `${number.format(entries.length - receipts)} ${entries.length - receipts === 1 ? 'sem comprovante' : 'sem comprovantes'} no filtro`
+            : 'Links ou nomes preenchidos';
+        document.getElementById('topCategoryLabel').textContent = activeModule === 'sales' ? 'Endereço com mais compras' : 'Categoria principal';
+        document.getElementById('receiptLabel').textContent = activeModule === 'sales' ? 'Região principal' : 'Comprovantes vinculados';
+        document.getElementById('receiptValue').textContent = activeModule === 'sales'
+          ? top ? top[0] : '—'
+          : allEntries.length ? `${number.format(receipts)} / ${number.format(entries.length)}` : '—';
+        const yearText = elements.year.value || 'Todos os anos';
+        const monthText = elements.month.value === '' ? '' : ` · ${monthNames[Number(elements.month.value)]}`;
+        elements.period.textContent = `${activeModule === 'sales' ? 'Vendas' : 'Despesas'} · ${yearText}${monthText}${elements.category.value ? ` · ${elements.category.value}` : ''}`;
+        document.getElementById('monthlyTitle').textContent = elements.month.value === ''
+          ? `Evolução mensal de ${activeModule === 'sales' ? 'vendas' : 'despesas'}`
+          : `Evolução diária · ${monthNames[Number(elements.month.value)]}`;
+        document.getElementById('monthlySubtitle').textContent = 'Total no período selecionado';
+        document.getElementById('categoryTitle').textContent = activeModule === 'sales' ? 'Vendas por região' : 'Gastos por categoria';
+        document.getElementById('categorySubtitle').textContent = activeModule === 'sales' ? 'Regiões com maior valor vendido' : 'Categorias com maior participação';
+        document.getElementById('tableTitle').textContent = activeModule === 'sales' ? 'Vendas registradas' : 'Lançamentos de despesas';
+        document.getElementById('tableSubtitle').textContent = activeModule === 'sales'
+          ? 'Endereços exibidos conforme registrados na planilha.'
+          : 'Consulte e filtre os gastos importados da planilha.';
+        drawMonthly(entries);
+        drawCategories(entries);
+        updateTable(entries);
+      }
+
+      function syncModule() {
+        const isSales = activeModule === 'sales';
+        elements.expensesTab.setAttribute('aria-selected', String(!isSales));
+        elements.salesTab.setAttribute('aria-selected', String(isSales));
+        elements.uploadLabel.textContent = isSales ? 'Importar vendas' : 'Importar despesas';
+        elements.input.accept = '.xlsx,.xls,.csv';
+        elements.replace.hidden = !datasets[activeModule].length;
+        elements.search.disabled = !datasets[activeModule].length;
+        elements.category.options[0].textContent = isSales ? 'Todas as regiões' : 'Todas as categorias';
+        elements.search.placeholder = isSales ? 'Buscar endereço ou região' : 'Buscar descrição ou comprovante';
+        document.querySelector('#welcome h1').textContent = isSales ? 'Suas vendas, em perspectiva.' : 'Suas despesas, em perspectiva.';
+        document.querySelector('#welcome p').textContent = isSales
+          ? 'Importe a planilha atualizada no fim de cada mês para renovar o resumo de vendas.'
+          : 'Importe a planilha de controle para ver totais, categorias e evolução mensal em um só lugar.';
+        document.getElementById('footerHint').textContent = isSales
+          ? 'Atualize e importe a planilha no fim do mês; a leitura ocorre localmente neste navegador.'
+          : 'Importe a aba “Lançamentos” do arquivo Controle_Gastos_WhatsApp.xlsx.';
+        populateFiltersForActiveModule();
+        render();
+      }
+
+      function populateFiltersForActiveModule() {
+        if (datasets[activeModule].length) {
+          populateFilters();
+          return;
+        }
+        elements.year.replaceChildren(new Option('Ano', ''));
+        elements.month.replaceChildren(new Option('Todos os meses', ''));
+        elements.category.replaceChildren(new Option(activeModule === 'sales' ? 'Todas as regiões' : 'Todas as categorias', ''));
+        elements.year.disabled = true;
+        elements.month.disabled = true;
+        elements.category.disabled = true;
+      }
+
+      elements.upload.addEventListener('click', () => elements.input.click());
+      elements.replace.addEventListener('click', () => elements.input.click());
+      elements.input.addEventListener('change', event => importWorkbook(event.target.files?.[0]));
+      elements.expensesTab.addEventListener('click', () => {
+        activeModule = 'expenses';
+        setError('');
+        syncModule();
+      });
+      elements.salesTab.addEventListener('click', () => {
+        activeModule = 'sales';
+        setError('');
+        syncModule();
+      });
+      elements.year.addEventListener('change', render);
+      elements.month.addEventListener('change', render);
+      elements.category.addEventListener('change', render);
+      elements.search.addEventListener('input', render);
+
+      let dragDepth = 0;
+      document.addEventListener('dragenter', event => {
+        event.preventDefault();
+        dragDepth += 1;
+        elements.overlay.classList.add('visible');
+      });
+      document.addEventListener('dragover', event => event.preventDefault());
+      document.addEventListener('dragleave', event => {
+        event.preventDefault();
+        dragDepth = Math.max(0, dragDepth - 1);
+        if (!dragDepth) elements.overlay.classList.remove('visible');
+      });
+      document.addEventListener('drop', event => {
+        event.preventDefault();
+        dragDepth = 0;
+        elements.overlay.classList.remove('visible');
+        const file = [...(event.dataTransfer?.files || [])].find(item => /\.(xlsx|xls|csv)$/i.test(item.name));
+        if (file) importWorkbook(file);
+        else setError('Solte um arquivo .xlsx, .xls ou .csv para importar.');
+      });
+    })();
+  </script>
+</body>
+</html>
