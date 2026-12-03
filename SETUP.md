@@ -10,6 +10,7 @@ No SQL Editor, execute **nesta ordem**:
 2. `supabase/migrations/20261202120000_google_only_hardening.sql`
 3. `supabase/migrations/20261202130000_promote_owner_admin.sql` (depois de criar seu usuário; veja a seção 4)
 4. `supabase/migrations/20261203120000_bill_reminders.sql` (avisos de contas do sino; só quem tem acesso ao Financeiro vê e altera)
+5. `supabase/migrations/20261203130000_service_role_grants.sql` (permite que o servidor do Vercel gerencie usuários)
 
 A segunda migração faz o banco recusar qualquer sessão que não tenha sido criada pelo login com Google, mesmo que alguém consiga entrar por outro método. Ela também limita os arquivos enviados a 20 MB e a PDF, Word e imagens.
 
