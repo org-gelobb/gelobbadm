@@ -24,9 +24,13 @@ function doPost(e) {
   } catch (error) {
     return reply({ ok: false, error: 'Requisição inválida.' });
   }
-  var secret = PropertiesService.getScriptProperties().getProperty(SECRET_PROPERTY);
-  if (!secret || typeof body.secret !== 'string' || !sameText(body.secret, secret)) {
-    return reply({ ok: false, error: 'Senha da planilha não confere (GELOBB_SECRET).' });
+  var secret = String(PropertiesService.getScriptProperties().getProperty(SECRET_PROPERTY) || '').trim();
+  if (!secret) {
+    return reply({ ok: false, error: 'Este projeto do Apps Script não tem a propriedade GELOBB_SECRET. Rode a função configurarSenha neste mesmo projeto.' });
+  }
+  if (typeof body.secret !== 'string' || !sameText(body.secret.trim(), secret)) {
+    return reply({ ok: false, error: 'Senha da planilha não confere: no Apps Script ela tem ' + secret.length +
+      ' caracteres, código ' + fingerprint(secret) + '.' });
   }
 
   var lock = LockService.getScriptLock();
@@ -50,6 +54,23 @@ function doGet() {
 
 function reply(data) {
   return ContentService.createTextOutput(JSON.stringify(data)).setMimeType(ContentService.MimeType.JSON);
+}
+
+// Começo do SHA-256 da senha: permite comparar com o painel sem mostrar a senha.
+function fingerprint(text) {
+  return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, text, Utilities.Charset.UTF_8)
+    .slice(0, 4)
+    .map(function (byte) { return ('0' + (byte & 0xff).toString(16)).slice(-2); })
+    .join('');
+}
+
+/** Grava a senha. Troque o texto entre aspas pela mesma senha do Vercel e clique em Executar. */
+function configurarSenha() {
+  var senha = 'COLE_A_SENHA_AQUI';
+  if (senha === 'COLE_A_SENHA_AQUI' || senha.trim().length < 16) throw new Error('Cole a senha entre as aspas antes de executar.');
+  PropertiesService.getScriptProperties().setProperty(SECRET_PROPERTY, senha.trim());
+  Logger.log('Senha gravada neste projeto: ' + senha.trim().length + ' caracteres, código ' + fingerprint(senha.trim()));
+  Logger.log('Confira em Implantar > Gerenciar implantações se o URL termina igual ao do Vercel.');
 }
 
 function sameText(a, b) {
