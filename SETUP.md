@@ -11,6 +11,7 @@ No SQL Editor, execute **nesta ordem**:
 3. `supabase/migrations/20261202130000_promote_owner_admin.sql` (depois de criar seu usuário; veja a seção 4)
 4. `supabase/migrations/20261203120000_bill_reminders.sql` (avisos de contas do sino; só quem tem acesso ao Financeiro vê e altera)
 5. `supabase/migrations/20261203130000_service_role_grants.sql` (permite que o servidor do Vercel gerencie usuários)
+6. `supabase/migrations/20261203140000_sales_app.sql` (funcionários e vendas do app de vendas; veja a seção 9)
 
 A segunda migração faz o banco recusar qualquer sessão que não tenha sido criada pelo login com Google, mesmo que alguém consiga entrar por outro método. Ela também limita os arquivos enviados a 20 MB e a PDF, Word e imagens.
 
@@ -71,3 +72,42 @@ Em **Minha conta > Gerenciar usuários**, informe o e-mail da conta Google da pe
 O projeto é HTML estático com funções Vercel em `api/`. Mantenha `index.html`, `app.js`, `styles.css`, `vendor/`, `api/`, `package.json` e `vercel.json` na raiz. Os arquivos listados em `.vercelignore` (este guia e as migrações) não são publicados.
 
 Se usar um domínio próprio no Supabase (em vez de `*.supabase.co`), ajuste o `connect-src` e o `img-src` do `vercel.json` e a validação de URL em `api/config.js`.
+
+## 9. App de vendas dos funcionários
+
+Endereço: `https://gelobbadm.vercel.app/vendas`. O funcionário toca no próprio nome, digita o PIN (4 a 6 números) e registra a venda em três passos: endereço, produto e pagamento. Ele fica conectado no celular por 30 dias, até o administrador redefinir o PIN ou desativá-lo.
+
+Cada venda fica gravada no Supabase e entra na hora na planilha, na aba do mês (`SAÍDA - DEZ26`), na primeira linha livre acima dos totais. Quando o mês ainda não tem aba, o script cria uma copiando a última aba de SAÍDA e acerta as somas para começarem na linha 4. O código da venda fica na coluna L, que o script oculta: é ele que permite ao administrador corrigir ou excluir a linha certa pelo painel.
+
+### 9.1 Ligar a planilha (uma vez)
+
+1. Abra a planilha de vendas > **Extensões > Apps Script**.
+2. Apague o conteúdo de `Código.gs` e cole o arquivo `apps-script/Planilha.gs` deste projeto. Salve.
+3. Em **Configurações do projeto** (engrenagem) > **Propriedades do script** > **Adicionar propriedade**:
+   - Propriedade: `GELOBB_SECRET`
+   - Valor: uma senha longa e aleatória (a mesma vai para o Vercel no passo 9.2).
+4. Volte ao editor, escolha a função `testarLigacao` e clique em **Executar**. Autorize o acesso com a sua conta Google. O registro deve mostrar a aba do mês e a próxima linha livre.
+5. **Implantar > Nova implantação** > tipo **App da Web**:
+   - Executar como: **Eu**
+   - Quem pode acessar: **Qualquer pessoa**
+
+   Copie o **URL do app da Web** (termina em `/exec`). Ninguém consegue gravar sem a senha `GELOBB_SECRET`, que só o servidor do Vercel conhece.
+
+Se trocar o código do script depois, use **Implantar > Gerenciar implantações > editar > Nova versão**, para manter o mesmo URL.
+
+### 9.2 Variáveis no Vercel
+
+Adicione e faça um novo deploy:
+
+- `SHEETS_WEBHOOK_URL`: o URL do app da Web (`https://script.google.com/macros/s/.../exec`).
+- `SHEETS_WEBHOOK_SECRET`: a mesma senha de `GELOBB_SECRET`.
+
+### 9.3 Uso no dia a dia
+
+- **Painel > Financeiro > App de vendas** (só administradores):
+  - **Funcionários:** cadastrar com nome e PIN, redefinir PIN, renomear, desativar e excluir. O nome aparece na coluna “Resp. Entrega”.
+  - **Lançamentos:** vendas do mês com a situação na planilha. **Corrigir** altera a venda no banco e na planilha (se a data mudar de mês, a linha vai para a outra aba). **Excluir** tira do banco e da planilha. **Reenviar** tenta de novo quando a planilha estava fora do ar.
+- O topo da página mostra se a planilha está conectada e tem o link para abri-la.
+- Funcionários podem registrar vendas de hoje e dos últimos 7 dias. O administrador corrige qualquer data.
+- Depois de 5 PINs errados seguidos, o funcionário fica bloqueado por 10 minutos.
+- No celular, abra o endereço e use **Adicionar à tela de início** para ter um ícone de app.

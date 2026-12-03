@@ -665,7 +665,10 @@
     elements.homeSales.hidden = !canFinance;
     elements.homePurchases.hidden = !canFinance;
     elements.homeInvoice.hidden = !canInvoice;
-    elements.sidebarFinanceGroup.hidden = !canFinance && !canInvoice;
+    const isAdmin = Boolean(currentUser && currentUser.isAdmin);
+    elements.sidebarFinanceGroup.hidden = !canFinance && !canInvoice && !isAdmin;
+    salesApp.sidebarLink.hidden = !isAdmin;
+    if (!isAdmin) salesApp.page.hidden = true;
     elements.sidebarCompras.hidden = !canFinance;
     elements.sidebarVendas.hidden = !canFinance;
     elements.sidebarNotasFiscais.hidden = !canInvoice;
@@ -1251,6 +1254,7 @@
     finance: ['Financeiro'],
     purchases: ['Financeiro', 'Compras'],
     sales: ['Financeiro', 'Vendas'],
+    salesApp: ['Financeiro', 'App de vendas'],
     invoice: ['Financeiro', 'Notas fiscais'],
     people: ['Gestão de pessoas'],
     timesheet: ['Gestão de pessoas', 'Folha de ponto'],
@@ -1290,6 +1294,463 @@
     }
     updateSidebarExpanded();
   }
+
+  // ---------- App de vendas (acesso master do administrador) ----------
+  const salesApp = {
+    page: document.getElementById('salesAppPage'),
+    sidebarLink: document.getElementById('sidebarSalesApp'),
+    sheetStatus: document.getElementById('salesSheetStatus'),
+    salesTab: document.getElementById('salesAppSalesTab'),
+    employeesTab: document.getElementById('salesAppEmployeesTab'),
+    salesPanel: document.getElementById('salesAppSalesPanel'),
+    employeesPanel: document.getElementById('salesAppEmployeesPanel'),
+    month: document.getElementById('salesAppMonth'),
+    refresh: document.getElementById('salesAppRefresh'),
+    summary: document.getElementById('salesAppSummary'),
+    status: document.getElementById('salesAppStatus'),
+    body: document.getElementById('salesAppBody'),
+    editForm: document.getElementById('salesEditForm'),
+    editStatus: document.getElementById('salesEditStatus'),
+    editCancel: document.getElementById('salesEditCancel'),
+    edit: {
+      date: document.getElementById('salesEditDate'),
+      seller: document.getElementById('salesEditSeller'),
+      address: document.getElementById('salesEditAddress'),
+      iceQty: document.getElementById('salesEditIceQty'),
+      iceUnit: document.getElementById('salesEditIceUnit'),
+      waterQty: document.getElementById('salesEditWaterQty'),
+      waterUnit: document.getElementById('salesEditWaterUnit'),
+      payment: document.getElementById('salesEditPayment'),
+      notes: document.getElementById('salesEditNotes')
+    },
+    employeeForm: document.getElementById('salesEmployeeForm'),
+    employeeName: document.getElementById('salesEmployeeName'),
+    employeePin: document.getElementById('salesEmployeePin'),
+    employeeStatus: document.getElementById('salesEmployeeStatus'),
+    employeeList: document.getElementById('salesEmployeeList'),
+    employeeCount: document.getElementById('salesEmployeesCount')
+  };
+  const salesPaymentLabels = { dinheiro: 'Dinheiro', pix: 'PIX', cartao: 'Cartão', a_receber: 'A receber', boleto: 'Boleto' };
+  let salesAppSales = [];
+  let salesAppEmployees = [];
+  let editingSaleId = null;
+
+  async function salesAdminRequest(method, query, payload) {
+    if (!supabaseClient) throw new Error('O Supabase ainda não foi configurado.');
+    const { data: sessionData, error: sessionError } = await supabaseClient.auth.getSession();
+    if (sessionError) throw sessionError;
+    if (!sessionData.session) throw new Error('Sua sessão expirou. Entre novamente.');
+    const response = await fetch(`/api/sales-admin${query || ''}`, {
+      method,
+      headers: {
+        Authorization: `Bearer ${sessionData.session.access_token}`,
+        ...(payload ? { 'Content-Type': 'application/json' } : {})
+      },
+      body: payload ? JSON.stringify(payload) : undefined,
+      credentials: 'same-origin',
+      cache: 'no-store'
+    });
+    let result = {};
+    try {
+      result = await response.json();
+    } catch {
+      result = {};
+    }
+    if (response.status === 401) {
+      await endSession('Sua sessão expirou. Entre novamente.');
+      throw new Error('Sua sessão expirou. Entre novamente.');
+    }
+    if (!response.ok) throw new Error(result.error || 'Não foi possível concluir a operação.');
+    return result;
+  }
+
+  function salesStatusMessage(element, message, success = false) {
+    element.textContent = message;
+    element.style.color = success ? '#1f7a4f' : '#b42318';
+  }
+
+  function formatIsoDate(iso) {
+    const [year, month, day] = String(iso).split('-');
+    return `${day}/${month}/${year}`;
+  }
+
+  function setSalesAppTab(view) {
+    const salesView = view !== 'employees';
+    salesApp.salesPanel.hidden = !salesView;
+    salesApp.employeesPanel.hidden = salesView;
+    salesApp.salesTab.setAttribute('aria-selected', String(salesView));
+    salesApp.employeesTab.setAttribute('aria-selected', String(!salesView));
+    if (!salesView) loadSalesEmployees();
+  }
+
+  function showSalesApp() {
+    if (!currentUser || !currentUser.isAdmin) {
+      showAccessDenied('App de vendas');
+      return;
+    }
+    closeSidebar();
+    homePage.hidden = true;
+    financePage.hidden = true;
+    elements.peoplePage.hidden = true;
+    elements.supplierPage.hidden = true;
+    moduleView.hidden = true;
+    elements.invoicePage.hidden = true;
+    elements.timesheetPage.hidden = true;
+    elements.payrollPage.hidden = true;
+    elements.contractsPage.hidden = true;
+    elements.accountPage.hidden = true;
+    elements.home.hidden = false;
+    setSidebarSelection('salesApp');
+    setError('');
+    if (!salesApp.month.value) {
+      const today = new Date();
+      salesApp.month.value = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`;
+    }
+    setSalesAppTab('sales');
+    closeSaleEditor();
+    loadSalesSheetStatus();
+    loadSalesAppSales();
+    salesApp.salesTab.focus();
+  }
+
+  async function loadSalesSheetStatus() {
+    const node = salesApp.sheetStatus;
+    node.className = 'sales-sheet-status';
+    node.textContent = 'Verificando a planilha…';
+    try {
+      const result = await salesAdminRequest('GET', '?view=sheet');
+      node.replaceChildren();
+      if (!result.configured) {
+        node.classList.add('warning');
+        node.textContent = 'Planilha não conectada: siga o passo “App de vendas” do SETUP.md.';
+        return;
+      }
+      if (!result.ok) {
+        node.classList.add('warning');
+        node.textContent = `Planilha com problema: ${result.error}`;
+        return;
+      }
+      node.classList.add('ok');
+      node.append('Planilha conectada: ');
+      const link = document.createElement('a');
+      link.href = /^https:\/\/docs\.google\.com\//.test(result.url) ? result.url : '#';
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.textContent = result.name || 'abrir planilha';
+      node.append(link);
+    } catch (error) {
+      node.classList.add('warning');
+      node.textContent = error.message;
+    }
+  }
+
+  async function loadSalesAppSales() {
+    const month = salesApp.month.value;
+    if (!/^\d{4}-\d{2}$/.test(month)) return;
+    salesApp.status.textContent = '';
+    salesApp.summary.textContent = 'Carregando…';
+    try {
+      const result = await salesAdminRequest('GET', `?view=sales&month=${encodeURIComponent(month)}`);
+      salesAppSales = result.sales;
+      const count = result.sales.length;
+      salesApp.summary.textContent = `${count} ${count === 1 ? 'venda' : 'vendas'} · ${money.format(result.total)}`;
+      renderSalesAppSales();
+    } catch (error) {
+      salesAppSales = [];
+      salesApp.summary.textContent = '—';
+      renderSalesAppSales(error.message);
+    }
+  }
+
+  function salesCell(row, text, className) {
+    const cell = document.createElement('td');
+    cell.textContent = text;
+    if (className) cell.className = className;
+    row.append(cell);
+    return cell;
+  }
+
+  function salesActionButton(label, action, id, danger) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = danger ? 'contract-end-button' : 'contract-edit-button';
+    button.dataset.saleAction = action;
+    button.dataset.saleId = id;
+    button.textContent = label;
+    return button;
+  }
+
+  function renderSalesAppSales(errorMessage) {
+    salesApp.body.replaceChildren();
+    if (errorMessage || salesAppSales.length === 0) {
+      const row = document.createElement('tr');
+      const cell = salesCell(row, errorMessage || 'Nenhuma venda registrada pelo app neste mês.', 'empty-row');
+      cell.colSpan = 9;
+      salesApp.body.append(row);
+      return;
+    }
+    salesAppSales.forEach(sale => {
+      const row = document.createElement('tr');
+      salesCell(row, formatIsoDate(sale.saleDate));
+      salesCell(row, sale.sellerName);
+      salesCell(row, sale.address, 'sales-address');
+      salesCell(row, sale.iceQty ? `${sale.iceQty} × ${money.format(sale.iceUnit)}` : '—');
+      salesCell(row, sale.waterQty ? `${sale.waterQty} × ${money.format(sale.waterUnit)}` : '—');
+      salesCell(row, money.format(sale.total), 'sales-number');
+      salesCell(row, salesPaymentLabels[sale.payment] || sale.payment);
+      const sheetCell = document.createElement('td');
+      const badge = document.createElement('span');
+      badge.className = `contract-status ${sale.sheetStatus === 'synced' ? '' : sale.sheetStatus === 'error' ? 'ended' : 'suspended'}`.trim();
+      badge.textContent = sale.sheetStatus === 'synced' ? 'Na planilha' : sale.sheetStatus === 'error' ? 'Erro' : 'Pendente';
+      if (sale.sheetError) badge.title = sale.sheetError;
+      if (sale.sheetTab) sheetCell.title = sale.sheetTab;
+      sheetCell.append(badge);
+      row.append(sheetCell);
+      const actions = document.createElement('td');
+      actions.className = 'sales-actions';
+      if (sale.sheetStatus !== 'synced') actions.append(salesActionButton('Reenviar', 'resync', sale.id));
+      actions.append(salesActionButton('Corrigir', 'edit', sale.id), salesActionButton('Excluir', 'delete', sale.id, true));
+      row.append(actions);
+      salesApp.body.append(row);
+    });
+  }
+
+  function openSaleEditor(sale) {
+    editingSaleId = sale.id;
+    const field = salesApp.edit;
+    field.date.value = sale.saleDate;
+    field.seller.value = sale.sellerName;
+    field.address.value = sale.address;
+    field.iceQty.value = sale.iceQty || '';
+    field.iceUnit.value = sale.iceQty ? sale.iceUnit : '';
+    field.waterQty.value = sale.waterQty || '';
+    field.waterUnit.value = sale.waterQty ? sale.waterUnit : '';
+    field.payment.value = sale.payment;
+    field.notes.value = sale.notes || '';
+    salesApp.editStatus.textContent = '';
+    salesApp.editForm.hidden = false;
+    salesApp.editForm.scrollIntoView({ block: 'nearest' });
+    field.address.focus();
+  }
+
+  function closeSaleEditor() {
+    editingSaleId = null;
+    salesApp.editForm.hidden = true;
+  }
+
+  async function runSaleAction(action, sale, button) {
+    if (action === 'edit') {
+      openSaleEditor(sale);
+      return;
+    }
+    if (action === 'delete' && !window.confirm(`Excluir a venda de ${formatIsoDate(sale.saleDate)} em “${sale.address}”? A linha também sai da planilha.`)) return;
+    button.disabled = true;
+    salesApp.status.textContent = action === 'delete' ? 'Excluindo…' : 'Enviando para a planilha…';
+    salesApp.status.style.color = '';
+    try {
+      if (action === 'delete') {
+        await salesAdminRequest('POST', '', { action: 'deleteSale', id: sale.id });
+        if (editingSaleId === sale.id) closeSaleEditor();
+        salesStatusMessage(salesApp.status, 'Venda excluída do app e da planilha.', true);
+      } else {
+        const result = await salesAdminRequest('POST', '', { action: 'resyncSale', id: sale.id });
+        salesStatusMessage(salesApp.status, result.sale.sheetStatus === 'synced'
+          ? 'Venda enviada para a planilha.'
+          : `A planilha recusou: ${result.sale.sheetError || 'erro desconhecido'}`, result.sale.sheetStatus === 'synced');
+      }
+      await loadSalesAppSales();
+    } catch (error) {
+      button.disabled = false;
+      salesStatusMessage(salesApp.status, error.message);
+    }
+  }
+
+  salesApp.body.addEventListener('click', event => {
+    const button = event.target.closest('[data-sale-action]');
+    if (!button) return;
+    const sale = salesAppSales.find(entry => entry.id === button.dataset.saleId);
+    if (sale) runSaleAction(button.dataset.saleAction, sale, button);
+  });
+
+  salesApp.editCancel.addEventListener('click', closeSaleEditor);
+  salesApp.editForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (!editingSaleId) return;
+    const field = salesApp.edit;
+    const iceQty = Number(field.iceQty.value || 0);
+    const waterQty = Number(field.waterQty.value || 0);
+    const submit = salesApp.editForm.querySelector('[type="submit"]');
+    submit.disabled = true;
+    salesApp.editStatus.style.color = '';
+    salesApp.editStatus.textContent = 'Salvando e atualizando a planilha…';
+    try {
+      const result = await salesAdminRequest('POST', '', {
+        action: 'updateSale',
+        id: editingSaleId,
+        saleDate: field.date.value,
+        sellerName: field.seller.value,
+        address: field.address.value,
+        iceQty,
+        iceUnit: iceQty > 0 ? Number(field.iceUnit.value) : 0,
+        waterQty,
+        waterUnit: waterQty > 0 ? Number(field.waterUnit.value) : 0,
+        payment: field.payment.value,
+        notes: field.notes.value
+      });
+      closeSaleEditor();
+      salesStatusMessage(salesApp.status, result.sale.sheetStatus === 'synced'
+        ? 'Venda corrigida no app e na planilha.'
+        : `Venda corrigida no app, mas a planilha recusou: ${result.sale.sheetError || 'erro desconhecido'}. Use “Reenviar”.`, result.sale.sheetStatus === 'synced');
+      await loadSalesAppSales();
+    } catch (error) {
+      salesStatusMessage(salesApp.editStatus, error.message);
+    } finally {
+      submit.disabled = false;
+    }
+  });
+
+  // Funcionários
+  async function loadSalesEmployees() {
+    salesApp.employeeList.replaceChildren();
+    const loading = document.createElement('p');
+    loading.className = 'contract-empty';
+    loading.textContent = 'Carregando…';
+    salesApp.employeeList.append(loading);
+    try {
+      const result = await salesAdminRequest('GET', '?view=employees');
+      salesAppEmployees = result.employees;
+      renderSalesEmployees();
+    } catch (error) {
+      loading.textContent = error.message;
+    }
+  }
+
+  function renderSalesEmployees() {
+    const active = salesAppEmployees.filter(employee => employee.active).length;
+    salesApp.employeeCount.textContent = `${active} ${active === 1 ? 'ativo' : 'ativos'}`;
+    salesApp.employeeList.replaceChildren();
+    if (salesAppEmployees.length === 0) {
+      const empty = document.createElement('p');
+      empty.className = 'contract-empty';
+      empty.textContent = 'Nenhum funcionário cadastrado ainda.';
+      salesApp.employeeList.append(empty);
+      return;
+    }
+    salesAppEmployees.forEach(employee => {
+      const item = document.createElement('div');
+      item.className = 'account-user';
+      const heading = document.createElement('div');
+      heading.className = 'account-user-heading';
+      const title = document.createElement('h3');
+      title.textContent = employee.name;
+      const state = document.createElement('span');
+      state.className = `contract-status ${employee.active ? '' : 'ended'}`.trim();
+      state.textContent = employee.locked ? 'Bloqueado (PIN errado)' : employee.active ? 'Ativo' : 'Desativado';
+      if (employee.locked) state.className = 'contract-status suspended';
+      const actions = document.createElement('div');
+      actions.className = 'account-user-actions';
+      const buttons = [
+        ['Redefinir PIN', 'pin', false],
+        ['Renomear', 'rename', false],
+        [employee.active ? 'Desativar' : 'Reativar', 'toggle', false],
+        ['Excluir', 'delete', true]
+      ];
+      buttons.forEach(([label, action, danger]) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = danger ? 'contract-end-button' : 'contract-edit-button';
+        button.dataset.employeeAction = action;
+        button.dataset.employeeId = employee.id;
+        button.textContent = label;
+        actions.append(button);
+      });
+      heading.append(title, state, actions);
+      item.append(heading);
+      salesApp.employeeList.append(item);
+    });
+  }
+
+  salesApp.employeeList.addEventListener('click', async event => {
+    const button = event.target.closest('[data-employee-action]');
+    if (!button) return;
+    const employee = salesAppEmployees.find(entry => entry.id === button.dataset.employeeId);
+    if (!employee) return;
+    const action = button.dataset.employeeAction;
+    let payload;
+    let success;
+    if (action === 'pin') {
+      const pin = window.prompt(`Novo PIN para ${employee.name} (4 a 6 números):`, '');
+      if (pin === null) return;
+      if (!/^\d{4,6}$/.test(pin.trim())) {
+        salesStatusMessage(salesApp.employeeStatus, 'O PIN deve ter de 4 a 6 números.');
+        return;
+      }
+      payload = { action: 'updateEmployee', id: employee.id, pin: pin.trim() };
+      success = `PIN de ${employee.name} redefinido. Ele precisará entrar de novo no app.`;
+    } else if (action === 'rename') {
+      const name = window.prompt('Novo nome (aparece no app e nas próximas vendas da planilha):', employee.name);
+      if (name === null || name.trim() === employee.name) return;
+      payload = { action: 'updateEmployee', id: employee.id, name: name.trim() };
+      success = 'Nome atualizado.';
+    } else if (action === 'toggle') {
+      if (employee.active && !window.confirm(`Desativar ${employee.name}? Ele sai do app na hora e não consegue mais entrar.`)) return;
+      payload = { action: 'updateEmployee', id: employee.id, active: !employee.active };
+      success = employee.active ? `${employee.name} foi desativado.` : `${employee.name} foi reativado.`;
+    } else {
+      if (!window.confirm(`Excluir ${employee.name}? As vendas já registradas continuam com o nome dele.`)) return;
+      payload = { action: 'deleteEmployee', id: employee.id };
+      success = `${employee.name} foi excluído.`;
+    }
+    button.disabled = true;
+    try {
+      await salesAdminRequest('POST', '', payload);
+      salesStatusMessage(salesApp.employeeStatus, success, true);
+      await loadSalesEmployees();
+    } catch (error) {
+      button.disabled = false;
+      salesStatusMessage(salesApp.employeeStatus, error.message);
+    }
+  });
+
+  salesApp.employeeForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    const name = salesApp.employeeName.value.trim();
+    const pin = salesApp.employeePin.value.trim();
+    if (name.length < 2) {
+      salesStatusMessage(salesApp.employeeStatus, 'Informe o nome do funcionário.');
+      salesApp.employeeName.focus();
+      return;
+    }
+    if (!/^\d{4,6}$/.test(pin)) {
+      salesStatusMessage(salesApp.employeeStatus, 'O PIN deve ter de 4 a 6 números.');
+      salesApp.employeePin.focus();
+      return;
+    }
+    const submit = salesApp.employeeForm.querySelector('[type="submit"]');
+    submit.disabled = true;
+    try {
+      await salesAdminRequest('POST', '', { action: 'createEmployee', name, pin });
+      salesApp.employeeForm.reset();
+      salesStatusMessage(salesApp.employeeStatus, `${name} cadastrado. Ele já pode entrar no app com o PIN informado.`, true);
+      await loadSalesEmployees();
+    } catch (error) {
+      salesStatusMessage(salesApp.employeeStatus, error.message);
+    } finally {
+      submit.disabled = false;
+    }
+  });
+
+  salesApp.sidebarLink.addEventListener('click', showSalesApp);
+  salesApp.salesTab.addEventListener('click', () => setSalesAppTab('sales'));
+  salesApp.employeesTab.addEventListener('click', () => setSalesAppTab('employees'));
+  salesApp.month.addEventListener('change', () => {
+    closeSaleEditor();
+    loadSalesAppSales();
+  });
+  salesApp.refresh.addEventListener('click', () => {
+    loadSalesSheetStatus();
+    loadSalesAppSales();
+  });
 
   // ---------- Avisos de contas ----------
   const billElements = {
@@ -1611,6 +2072,7 @@
       [elements.sidebarFinanceiro, 'finance'],
       [elements.sidebarCompras, 'purchases'],
       [elements.sidebarVendas, 'sales'],
+      [document.getElementById('sidebarSalesApp'), 'salesApp'],
       [elements.sidebarNotasFiscais, 'invoice'],
       [elements.sidebarGestaoPessoas, 'people'],
       [elements.sidebarPonto, 'timesheet'],
@@ -1626,10 +2088,11 @@
       if (active) button.setAttribute('aria-current', 'page');
       else button.removeAttribute('aria-current');
     });
-    elements.sidebarFinanceiro.classList.toggle('group-active', section === 'purchases' || section === 'sales' || section === 'invoice');
+    elements.sidebarFinanceiro.classList.toggle('group-active', section === 'purchases' || section === 'sales' || section === 'salesApp' || section === 'invoice');
+    document.getElementById('salesAppPage').hidden = section !== 'salesApp';
     elements.sidebarGestaoPessoas.classList.toggle('group-active', section === 'timesheet' || section === 'payroll' || section === 'collaboratorContracts');
     elements.sidebarContratos.classList.toggle('group-active', section === 'supplierManagement' || section === 'supplierContracts');
-    if (['purchases', 'sales', 'invoice'].includes(section)) elements.sidebarFinanceGroup.classList.add('expanded');
+    if (['purchases', 'sales', 'salesApp', 'invoice'].includes(section)) elements.sidebarFinanceGroup.classList.add('expanded');
     if (['timesheet', 'payroll', 'collaboratorContracts'].includes(section)) elements.sidebarPeopleGroup.classList.add('expanded');
     if (section === 'supplierContracts') elements.sidebarSupplierGroup.classList.add('expanded');
     updateFinanceExpanded();

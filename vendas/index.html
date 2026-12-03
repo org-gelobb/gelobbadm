@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1d3290">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Vendas Gelo BB">
+  <title>Vendas · Gelo BB</title>
+  <link rel="icon" href="/logo-gelo-bb.png">
+  <link rel="apple-touch-icon" href="/logo-gelo-bb.png">
+  <link rel="manifest" href="/vendas/manifest.webmanifest">
+  <link rel="stylesheet" href="/vendas/styles.css">
+</head>
+<body>
+  <main class="shell">
+
+    <!-- Carregando -->
+    <section class="screen screen-center" id="screenLoading" aria-live="polite">
+      <img class="logo" src="/logo-gelo-bb.png" alt="Gelo BB">
+      <p class="muted">Carregando…</p>
+    </section>
+
+    <!-- Quem está vendendo -->
+    <section class="screen" id="screenWho" hidden aria-labelledby="whoHeading">
+      <header class="brand">
+        <img class="logo logo-small" src="/logo-gelo-bb.png" alt="">
+        <span>Gelo BB · Vendas</span>
+      </header>
+      <h1 id="whoHeading">Quem está vendendo?</h1>
+      <p class="muted">Toque no seu nome.</p>
+      <div class="people" id="peopleList"></div>
+      <p class="notice" id="whoStatus" role="status"></p>
+      <a class="admin-link" href="/">Acesso do administrador</a>
+    </section>
+
+    <!-- PIN -->
+    <section class="screen" id="screenPin" hidden aria-labelledby="pinHeading">
+      <button class="back" id="pinBack" type="button">Voltar</button>
+      <div class="pin-head">
+        <span class="avatar avatar-large" id="pinAvatar" aria-hidden="true">A</span>
+        <h1 id="pinHeading">Olá, <span id="pinName">funcionário</span></h1>
+        <p class="muted">Digite seu PIN para entrar.</p>
+      </div>
+      <form class="pin-form" id="pinForm" novalidate>
+        <label class="sr-only" for="pinInput">PIN</label>
+        <input class="pin-input" id="pinInput" type="password" inputmode="numeric" pattern="[0-9]*" minlength="4" maxlength="6" autocomplete="off" required>
+        <p class="notice error" id="pinStatus" role="alert"></p>
+        <button class="primary" id="pinSubmit" type="submit">Entrar</button>
+      </form>
+      <p class="muted small center">Esqueceu o PIN? Peça ao administrador para redefinir.</p>
+    </section>
+
+    <!-- Nova venda -->
+    <section class="screen screen-sale" id="screenSale" hidden aria-labelledby="stepTitle">
+      <header class="sale-top">
+        <button class="back" id="saleBack" type="button">Voltar</button>
+        <div class="sale-top-text">
+          <span class="step-count" id="stepCount">Passo 1 de 3</span>
+          <h1 id="stepTitle">Endereço</h1>
+        </div>
+        <button class="seller-chip" id="sellerChip" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="sellerMenu">
+          <span class="avatar" id="sellerAvatar" aria-hidden="true">A</span>
+          <span class="sr-only" id="sellerChipLabel">Conta</span>
+        </button>
+        <div class="seller-menu" id="sellerMenu" hidden>
+          <strong id="sellerMenuName">Funcionário</strong>
+          <span class="muted small" id="todaySummary">Hoje: nenhuma venda</span>
+          <button class="link-button" id="logoutButton" type="button">Trocar de funcionário</button>
+        </div>
+      </header>
+      <div class="progress" aria-hidden="true"><span id="progressBar"></span></div>
+
+      <form id="saleForm" novalidate>
+        <!-- Passo 1 -->
+        <fieldset class="step" id="step1">
+          <legend class="sr-only">Endereço da entrega</legend>
+          <label class="field-label" for="addressInput">Para onde foi a venda?</label>
+          <textarea class="text-input" id="addressInput" rows="3" maxlength="200" placeholder="Rua, número, bairro ou nome do cliente" autocomplete="street-address"></textarea>
+          <label class="check">
+            <input id="portariaCheck" type="checkbox">
+            <span>Venda na portaria</span>
+          </label>
+        </fieldset>
+
+        <!-- Passo 2 -->
+        <fieldset class="step" id="step2" hidden>
+          <legend class="field-label">O que foi vendido?</legend>
+          <div class="choice-row" role="radiogroup" aria-label="Produto">
+            <label class="choice"><input type="radio" name="product" value="ice"><span>Gelo</span></label>
+            <label class="choice"><input type="radio" name="product" value="water"><span>Água</span></label>
+            <label class="choice"><input type="radio" name="product" value="both"><span>Gelo e água</span></label>
+          </div>
+
+          <div class="item-card" id="iceCard" hidden>
+            <h2>Gelo</h2>
+            <div class="item-grid">
+              <div>
+                <span class="field-label small" id="iceQtyLabel">Quantidade (sacos)</span>
+                <div class="stepper" role="group" aria-labelledby="iceQtyLabel">
+                  <button type="button" data-step="ice" data-delta="-1" aria-label="Diminuir gelo">−</button>
+                  <input id="iceQty" type="number" inputmode="numeric" min="1" max="100000" value="1" aria-labelledby="iceQtyLabel">
+                  <button type="button" data-step="ice" data-delta="1" aria-label="Aumentar gelo">+</button>
+                </div>
+              </div>
+              <label class="money">
+                <span class="field-label small">Valor de cada saco</span>
+                <span class="money-input"><span aria-hidden="true">R$</span><input id="iceUnit" type="text" inputmode="decimal" placeholder="0,00" autocomplete="off"></span>
+              </label>
+            </div>
+            <div class="quick" id="iceQuick" aria-label="Valores rápidos do gelo"></div>
+          </div>
+
+          <div class="item-card" id="waterCard" hidden>
+            <h2>Água</h2>
+            <div class="item-grid">
+              <div>
+                <span class="field-label small" id="waterQtyLabel">Quantidade</span>
+                <div class="stepper" role="group" aria-labelledby="waterQtyLabel">
+                  <button type="button" data-step="water" data-delta="-1" aria-label="Diminuir água">−</button>
+                  <input id="waterQty" type="number" inputmode="numeric" min="1" max="100000" value="1" aria-labelledby="waterQtyLabel">
+                  <button type="button" data-step="water" data-delta="1" aria-label="Aumentar água">+</button>
+                </div>
+              </div>
+              <label class="money">
+                <span class="field-label small">Valor de cada uma</span>
+                <span class="money-input"><span aria-hidden="true">R$</span><input id="waterUnit" type="text" inputmode="decimal" placeholder="0,00" autocomplete="off"></span>
+              </label>
+            </div>
+            <div class="quick" id="waterQuick" aria-label="Valores rápidos da água"></div>
+          </div>
+        </fieldset>
+
+        <!-- Passo 3 -->
+        <fieldset class="step" id="step3" hidden>
+          <legend class="field-label">Como o cliente pagou?</legend>
+          <div class="pay-grid" role="radiogroup" aria-label="Forma de pagamento">
+            <label class="choice"><input type="radio" name="payment" value="dinheiro"><span>Dinheiro</span></label>
+            <label class="choice"><input type="radio" name="payment" value="pix"><span>PIX</span></label>
+            <label class="choice"><input type="radio" name="payment" value="cartao"><span>Cartão</span></label>
+            <label class="choice"><input type="radio" name="payment" value="a_receber"><span>A receber</span></label>
+            <label class="choice"><input type="radio" name="payment" value="boleto"><span>Boleto</span></label>
+          </div>
+          <details class="more">
+            <summary>Observação ou outra data</summary>
+            <label class="field-label small" for="notesInput">Observação (opcional)</label>
+            <input class="text-input" id="notesInput" type="text" maxlength="200" placeholder="Ex.: tem R$ 2,00 na casa">
+            <label class="field-label small" for="dateInput">Data da venda</label>
+            <input class="text-input" id="dateInput" type="date">
+          </details>
+          <dl class="review" id="review"></dl>
+        </fieldset>
+
+        <p class="notice error" id="saleStatus" role="alert"></p>
+        <div class="bottom-bar">
+          <div class="total"><span>Total</span><strong id="totalValue">R$ 0,00</strong></div>
+          <button class="primary" id="nextButton" type="submit">Continuar</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- Venda registrada -->
+    <section class="screen screen-center" id="screenDone" hidden aria-labelledby="doneHeading">
+      <div class="done-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none"><path d="m5 12.5 4.2 4.2L19 7" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </div>
+      <h1 id="doneHeading" tabindex="-1">Venda registrada</h1>
+      <p class="muted" id="doneSheet"></p>
+      <dl class="review" id="doneReview"></dl>
+      <button class="primary" id="newSaleButton" type="button">Nova venda</button>
+      <p class="muted small" id="doneToday"></p>
+    </section>
+  </main>
+
+  <script src="/vendas/app.js"></script>
+</body>
+</html>

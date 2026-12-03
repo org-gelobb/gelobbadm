@@ -48,6 +48,7 @@
             <div class="sidebar-submenu" id="financeSubmenu" aria-label="Seções financeiras">
               <button class="sidebar-sublink" id="sidebarCompras" type="button" aria-controls="moduleView">Compras</button>
               <button class="sidebar-sublink" id="sidebarVendas" type="button" aria-controls="moduleView">Vendas</button>
+              <button class="sidebar-sublink" id="sidebarSalesApp" type="button" aria-controls="salesAppPage" hidden>App de vendas</button>
               <button class="sidebar-sublink" id="sidebarNotasFiscais" type="button" aria-controls="invoicePage">Notas fiscais</button>
               <button class="sidebar-sublink" id="sidebarAvisos" type="button" aria-controls="billsPopover">Avisos de contas <span class="sidebar-badge" id="sidebarBillsBadge" hidden></span></button>
             </div>
@@ -365,6 +366,85 @@
           <div class="account-users-list" id="accountUsersList" aria-live="polite"></div>
         </section>
       </div>
+    </section>
+
+    <section class="contracts-page sales-app-page" id="salesAppPage" aria-labelledby="salesAppHeading" hidden>
+      <header class="sales-app-heading">
+        <div class="contracts-heading">
+          <h1 id="salesAppHeading">App de vendas</h1>
+          <p>Vendas registradas pelos funcionários em <a href="/vendas" target="_blank" rel="noopener">gelobbadm.vercel.app/vendas</a>. Cada venda vai direto para a planilha.</p>
+        </div>
+        <div class="sales-sheet-status" id="salesSheetStatus" role="status">Verificando a planilha…</div>
+      </header>
+      <div class="contract-tabs" role="tablist" aria-label="App de vendas">
+        <button class="contract-tab" id="salesAppSalesTab" type="button" role="tab" aria-selected="true" aria-controls="salesAppSalesPanel">Lançamentos</button>
+        <button class="contract-tab" id="salesAppEmployeesTab" type="button" role="tab" aria-selected="false" aria-controls="salesAppEmployeesPanel">Funcionários</button>
+      </div>
+
+      <section class="card contract-panel" id="salesAppSalesPanel" role="tabpanel" aria-labelledby="salesAppSalesTab">
+        <div class="contract-panel-heading">
+          <div><h2>Vendas do mês</h2><p id="salesAppSummary">—</p></div>
+          <div class="contract-panel-actions">
+            <label class="filter-field"><span>Mês</span><input id="salesAppMonth" type="month"></label>
+            <button class="button" id="salesAppRefresh" type="button">Atualizar</button>
+          </div>
+        </div>
+        <p class="account-status" id="salesAppStatus" role="status" aria-live="polite"></p>
+        <form class="card sales-edit-form" id="salesEditForm" aria-labelledby="salesEditHeading" hidden>
+          <h3 id="salesEditHeading">Corrigir venda</h3>
+          <div class="contract-form-grid">
+            <label class="contract-field" for="salesEditDate">Data<input id="salesEditDate" type="date" required></label>
+            <label class="contract-field" for="salesEditSeller">Funcionário<input id="salesEditSeller" type="text" maxlength="40" required></label>
+            <label class="contract-field full-width" for="salesEditAddress">Endereço<input id="salesEditAddress" type="text" maxlength="200" required></label>
+            <label class="contract-field" for="salesEditIceQty">Gelo · quantidade<input id="salesEditIceQty" type="number" min="0" step="1" inputmode="numeric"></label>
+            <label class="contract-field" for="salesEditIceUnit">Gelo · valor unitário (R$)<input id="salesEditIceUnit" type="number" min="0" step="0.01" inputmode="decimal"></label>
+            <label class="contract-field" for="salesEditWaterQty">Água · quantidade<input id="salesEditWaterQty" type="number" min="0" step="1" inputmode="numeric"></label>
+            <label class="contract-field" for="salesEditWaterUnit">Água · valor unitário (R$)<input id="salesEditWaterUnit" type="number" min="0" step="0.01" inputmode="decimal"></label>
+            <label class="contract-field" for="salesEditPayment">Pagamento
+              <select id="salesEditPayment">
+                <option value="dinheiro">Dinheiro</option>
+                <option value="pix">PIX</option>
+                <option value="cartao">Cartão</option>
+                <option value="a_receber">A receber</option>
+                <option value="boleto">Boleto</option>
+              </select>
+            </label>
+            <label class="contract-field" for="salesEditNotes">Observação<input id="salesEditNotes" type="text" maxlength="200"></label>
+          </div>
+          <p class="account-status" id="salesEditStatus" role="status" aria-live="polite"></p>
+          <div class="sales-edit-actions">
+            <button class="button" id="salesEditCancel" type="button">Cancelar</button>
+            <button class="button button-primary" type="submit">Salvar e atualizar a planilha</button>
+          </div>
+        </form>
+        <div class="table-scroll sales-app-table">
+          <table>
+            <thead><tr><th scope="col">Data</th><th scope="col">Funcionário</th><th scope="col">Endereço</th><th scope="col">Gelo</th><th scope="col">Água</th><th scope="col">Total</th><th scope="col">Pagamento</th><th scope="col">Planilha</th><th scope="col"><span class="sr-only">Ações</span></th></tr></thead>
+            <tbody id="salesAppBody"><tr><td class="empty-row" colspan="9">Carregando…</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card contract-panel" id="salesAppEmployeesPanel" role="tabpanel" aria-labelledby="salesAppEmployeesTab" hidden>
+        <div class="contract-panel-heading">
+          <div><h2>Funcionários do app</h2><p>Cada funcionário entra no app tocando no próprio nome e digitando o PIN.</p></div>
+          <span class="contract-count" id="salesEmployeesCount">0 ativos</span>
+        </div>
+        <form class="account-form sales-employee-form" id="salesEmployeeForm">
+          <div class="account-form-grid">
+            <label class="account-field" for="salesEmployeeName">Nome que aparece no app e na planilha
+              <input id="salesEmployeeName" type="text" maxlength="40" autocomplete="off" required>
+            </label>
+            <label class="account-field" for="salesEmployeePin">PIN (4 a 6 números)
+              <input id="salesEmployeePin" type="text" inputmode="numeric" pattern="[0-9]{4,6}" minlength="4" maxlength="6" autocomplete="off" required>
+            </label>
+          </div>
+          <p class="account-notice">Anote o PIN e entregue ao funcionário. Por segurança, ele não fica visível depois.</p>
+          <p class="account-status" id="salesEmployeeStatus" role="status" aria-live="polite"></p>
+          <div><button class="button button-primary" type="submit">Cadastrar funcionário</button></div>
+        </form>
+        <div class="account-users-list sales-employee-list" id="salesEmployeeList" aria-live="polite"></div>
+      </section>
     </section>
 
     <div id="moduleView" hidden>

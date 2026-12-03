@@ -1,0 +1,233 @@
+/**
+ * Gelo BB · Ligação entre o app de vendas e a planilha de vendas.
+ *
+ * Cole este código em: planilha > Extensões > Apps Script (substituindo o conteúdo de Código.gs).
+ * Depois siga o passo a passo do SETUP.md ("App de vendas"). Não precisa editar nada aqui:
+ * a senha fica em Configurações do projeto > Propriedades do script > GELOBB_SECRET.
+ *
+ * O que ele faz:
+ *  - grava cada venda na aba do mês ("SAÍDA - DEZ26"), na primeira linha livre acima dos totais;
+ *  - cria a aba do mês quando ela ainda não existe, copiando a última aba de SAÍDA;
+ *  - guarda o código da venda na coluna L (oculta) para o administrador poder corrigir ou excluir.
+ */
+
+var SECRET_PROPERTY = 'GELOBB_SECRET';
+var MONTHS = ['JAN', 'FEV', 'MAR', 'ABR', 'MAI', 'JUN', 'JUL', 'AGO', 'SET', 'OUT', 'NOV', 'DEZ'];
+var FIRST_DATA_ROW = 4;
+var ID_COLUMN = 12; // L
+var EXTRA_ROWS = 50;
+
+function doPost(e) {
+  var body;
+  try {
+    body = JSON.parse(e.postData.contents);
+  } catch (error) {
+    return reply({ ok: false, error: 'Requisição inválida.' });
+  }
+  var secret = PropertiesService.getScriptProperties().getProperty(SECRET_PROPERTY);
+  if (!secret || typeof body.secret !== 'string' || !sameText(body.secret, secret)) {
+    return reply({ ok: false, error: 'Senha da planilha não confere (GELOBB_SECRET).' });
+  }
+
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) return reply({ ok: false, error: 'Planilha ocupada. Tente novamente.' });
+  try {
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    if (body.action === 'ping') return reply({ ok: true, name: ss.getName(), url: ss.getUrl() });
+    if (body.action === 'upsert') return reply(upsertSale(ss, body.sale));
+    if (body.action === 'delete') return reply(deleteSale(ss, body.id, body.hintTab));
+    return reply({ ok: false, error: 'Ação desconhecida.' });
+  } catch (error) {
+    return reply({ ok: false, error: String((error && error.message) || error) });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function doGet() {
+  return reply({ ok: false, error: 'Use o app de vendas para registrar vendas.' });
+}
+
+function reply(data) {
+  return ContentService.createTextOutput(JSON.stringify(data)).setMimeType(ContentService.MimeType.JSON);
+}
+
+function sameText(a, b) {
+  if (a.length !== b.length) return false;
+  var diff = 0;
+  for (var i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+// ---------- Vendas ----------
+
+function upsertSale(ss, sale) {
+  if (!sale || !/^[0-9a-f-]{36}$/i.test(sale.id || '') || !/^\d{4}-\d{2}-\d{2}$/.test(sale.date || '') ||
+      !Array.isArray(sale.row) || sale.row.length !== 10) {
+    throw new Error('Dados da venda incompletos.');
+  }
+  var target = getMonthSheet(ss, sale.date);
+  var found = findSaleRow(ss, sale.id, sale.hintTab);
+  if (found && found.sheet.getSheetId() === target.getSheetId()) {
+    writeSale(target, found.row, sale);
+    return { ok: true, tab: target.getName(), row: found.row };
+  }
+  // Mudou de mês (ou é nova): remove a linha antiga e grava na aba certa.
+  if (found) found.sheet.deleteRow(found.row);
+  var row = nextFreeRow(target);
+  writeSale(target, row, sale);
+  return { ok: true, tab: target.getName(), row: row };
+}
+
+function deleteSale(ss, id, hintTab) {
+  if (!/^[0-9a-f-]{36}$/i.test(id || '')) throw new Error('Venda inválida.');
+  var found = findSaleRow(ss, id, hintTab);
+  if (!found) return { ok: true, notFound: true };
+  found.sheet.deleteRow(found.row);
+  return { ok: true, tab: found.sheet.getName() };
+}
+
+function writeSale(sheet, row, sale) {
+  var timeZone = sheet.getParent().getSpreadsheetTimeZone() || 'America/Sao_Paulo';
+  var date = Utilities.parseDate(sale.date, timeZone, 'yyyy-MM-dd');
+  sheet.getRange(row, 1, 1, 11).setValues([[date].concat(sale.row)]);
+  // Linha sem formatação de data (ex.: linha nova): aplica dd/MM/yyyy.
+  if (!/[dy]/i.test(String(sheet.getRange(row, 1).getNumberFormat()))) {
+    sheet.getRange(row, 1).setNumberFormat('dd/MM/yyyy');
+  }
+  ensureIdColumn(sheet);
+  sheet.getRange(row, ID_COLUMN).setValue(sale.id);
+}
+
+function ensureIdColumn(sheet) {
+  var header = sheet.getRange(FIRST_DATA_ROW - 1, ID_COLUMN);
+  if (header.getValue() === 'ID app de vendas') return;
+  header.setValue('ID app de vendas');
+  sheet.hideColumns(ID_COLUMN);
+}
+
+function findSaleRow(ss, id, hintTab) {
+  var sheets = [];
+  var hint = hintTab ? ss.getSheetByName(hintTab) : null;
+  if (hint) sheets.push(hint);
+  ss.getSheets().forEach(function (sheet) {
+    if (parseMonthTab(sheet.getName()) && (!hint || sheet.getSheetId() !== hint.getSheetId())) sheets.push(sheet);
+  });
+  for (var i = 0; i < sheets.length; i++) {
+    var lastRow = sheets[i].getLastRow();
+    if (lastRow < FIRST_DATA_ROW) continue;
+    var cell = sheets[i].getRange(FIRST_DATA_ROW, ID_COLUMN, lastRow - FIRST_DATA_ROW + 1, 1)
+      .createTextFinder(id).matchEntireCell(true).findNext();
+    if (cell) return { sheet: sheets[i], row: cell.getRow() };
+  }
+  return null;
+}
+
+// ---------- Linhas e totais ----------
+
+// Linha dos totais: primeira célula da coluna C com =SUM(C..:C..) abaixo dos dados.
+function totalsInfo(sheet) {
+  var lastRow = sheet.getLastRow();
+  if (lastRow < FIRST_DATA_ROW) return null;
+  var formulas = sheet.getRange(FIRST_DATA_ROW, 3, lastRow - FIRST_DATA_ROW + 1, 1).getFormulas();
+  for (var i = 0; i < formulas.length; i++) {
+    var match = /^=SUM\(\$?C\$?(\d+):\$?C\$?(\d+)\)$/i.exec(formulas[i][0]);
+    if (match) return { row: FIRST_DATA_ROW + i, start: Number(match[1]), end: Number(match[2]) };
+  }
+  return null;
+}
+
+// Fim da área de vendas: a última linha somada pelos totais (ex.: SUM(C8:C860) → 860).
+function dataEndRow(sheet, totals) {
+  if (!totals || totals.end >= totals.row) return Math.max(sheet.getMaxRows(), FIRST_DATA_ROW);
+  return Math.max(totals.end, FIRST_DATA_ROW);
+}
+
+function nextFreeRow(sheet) {
+  var totals = totalsInfo(sheet);
+  var end = dataEndRow(sheet, totals);
+  var count = end - FIRST_DATA_ROW + 1;
+  var values = sheet.getRange(FIRST_DATA_ROW, 1, count, 2).getValues();
+  var last = -1;
+  for (var i = 0; i < values.length; i++) {
+    if (String(values[i][0]).trim() !== '' || String(values[i][1]).trim() !== '') last = i;
+  }
+  var row = FIRST_DATA_ROW + last + 1;
+  if (row <= end) return row;
+  // Área cheia: abre mais linhas acima dos totais e estende as somas.
+  sheet.insertRowsAfter(end, EXTRA_ROWS);
+  if (totals) extendTotals(sheet, totals.row + EXTRA_ROWS, end, end + EXTRA_ROWS);
+  return end + 1;
+}
+
+function extendTotals(sheet, totalsRow, oldEnd, newEnd) {
+  var range = sheet.getRange(totalsRow, 1, 1, Math.min(sheet.getMaxColumns(), 11));
+  var formulas = range.getFormulas()[0];
+  var pattern = new RegExp(':(\\$?[A-Z]{1,2}\\$?)' + oldEnd + '\\b', 'g');
+  formulas.forEach(function (formula, index) {
+    var updated = formula ? formula.replace(pattern, ':$1' + newEnd) : formula;
+    if (updated !== formula) sheet.getRange(totalsRow, index + 1).setFormula(updated);
+  });
+}
+
+// ---------- Abas de cada mês ----------
+
+function normalizeName(name) {
+  return String(name).normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+// "SAÍDA - DEZ26", "SAÍDA-JUL26" → { month: 12, year: 2026 }
+function parseMonthTab(name) {
+  var match = /^SAIDA([A-Z]{3})(\d{2})$/.exec(normalizeName(name));
+  if (!match) return null;
+  var month = MONTHS.indexOf(match[1]);
+  return month < 0 ? null : { month: month + 1, year: 2000 + Number(match[2]) };
+}
+
+function getMonthSheet(ss, isoDate) {
+  var parts = isoDate.split('-');
+  var year = Number(parts[0]);
+  var month = Number(parts[1]);
+  var latest = null;
+  var sheets = ss.getSheets();
+  for (var i = 0; i < sheets.length; i++) {
+    var info = parseMonthTab(sheets[i].getName());
+    if (!info) continue;
+    if (info.year === year && info.month === month) return sheets[i];
+    var order = info.year * 12 + info.month;
+    if (!latest || order > latest.order) latest = { sheet: sheets[i], order: order };
+  }
+  if (!latest) throw new Error('Nenhuma aba "SAÍDA - MÊSANO" encontrada para usar de modelo.');
+  return createMonthSheet(ss, latest.sheet, month, year);
+}
+
+// Copia a última aba de SAÍDA, limpa as vendas e acerta as somas para começarem na linha 4.
+function createMonthSheet(ss, template, month, year) {
+  var name = 'SAÍDA - ' + MONTHS[month - 1] + String(year).slice(-2);
+  var sheet = template.copyTo(ss).setName(name);
+  ss.setActiveSheet(sheet);
+  ss.moveActiveSheet(ss.getSheets().length);
+  var totals = totalsInfo(sheet);
+  var end = dataEndRow(sheet, totals);
+  if (end >= FIRST_DATA_ROW) {
+    sheet.getRange(FIRST_DATA_ROW, 1, end - FIRST_DATA_ROW + 1, ID_COLUMN).clearContent();
+  }
+  if (totals) {
+    var formulas = sheet.getRange(totals.row, 1, 1, 11).getFormulas()[0];
+    formulas.forEach(function (formula, index) {
+      var match = /^=SUM\(\$?([A-Z]{1,2})\$?\d+:\$?[A-Z]{1,2}\$?\d+\)$/i.exec(formula);
+      if (match) sheet.getRange(totals.row, index + 1).setFormula('=SUM(' + match[1] + FIRST_DATA_ROW + ':' + match[1] + end + ')');
+    });
+  }
+  return sheet;
+}
+
+/** Rode esta função uma vez pelo editor para autorizar o script e testar a ligação. */
+function testarLigacao() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var secret = PropertiesService.getScriptProperties().getProperty(SECRET_PROPERTY);
+  Logger.log('Planilha: ' + ss.getName());
+  Logger.log(secret ? 'GELOBB_SECRET configurada.' : 'Falta criar a propriedade GELOBB_SECRET.');
+  var sheet = getMonthSheet(ss, Utilities.formatDate(new Date(), ss.getSpreadsheetTimeZone(), 'yyyy-MM-dd'));
+  Logger.log('Aba do mês: ' + sheet.getName() + ' · próxima linha livre: ' + nextFreeRow(sheet));
+}

@@ -1,0 +1,13 @@
+{
+  "name": "Vendas · Gelo BB",
+  "short_name": "Vendas Gelo BB",
+  "start_url": "/vendas",
+  "scope": "/vendas",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#1d3290",
+  "lang": "pt-BR",
+  "icons": [
+    { "src": "/logo-gelo-bb.png", "sizes": "640x640", "type": "image/png", "purpose": "any" }
+  ]
+}
