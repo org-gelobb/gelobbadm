@@ -221,8 +221,26 @@ function getMonthSheet(ss, isoDate) {
     var order = info.year * 12 + info.month;
     if (!latest || order > latest.order) latest = { sheet: sheets[i], order: order };
   }
-  if (!latest) throw new Error('Nenhuma aba "SAÍDA - MÊSANO" encontrada para usar de modelo.');
-  return createMonthSheet(ss, latest.sheet, month, year);
+  if (latest) return createMonthSheet(ss, latest.sheet, month, year);
+  // Planilha nova, ainda sem abas de mês: usa como molde a aba com o layout "Controle de Vendas".
+  var template = findLayoutTemplate(ss);
+  if (!template) {
+    throw new Error('Nenhuma aba de vendas encontrada para usar de modelo (cabeçalho na linha 3: Data, Endereço, Quantidade Gelo…).');
+  }
+  return createMonthSheet(ss, template, month, year);
+}
+
+function findLayoutTemplate(ss) {
+  var sheets = ss.getSheets();
+  for (var i = 0; i < sheets.length; i++) {
+    if (sheets[i].getLastRow() < FIRST_DATA_ROW - 1) continue;
+    var header = sheets[i].getRange(FIRST_DATA_ROW - 1, 1, 1, 11).getValues()[0].map(normalizeName);
+    if (header[0] === 'DATA' && header[1].indexOf('ENDERECO') === 0 && header[2] === 'QUANTIDADEGELO' &&
+        header[6] === 'QUANTIDADEAGUA' && header[9] === 'RESPENTREGA') {
+      return sheets[i];
+    }
+  }
+  return null;
 }
 
 // Copia a última aba de SAÍDA, limpa as vendas e acerta as somas para começarem na linha 4.
