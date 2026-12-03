@@ -205,7 +205,7 @@ function sheetConfigured() {
 
 async function callSheet(action, payload = {}) {
   if (!sheetConfigured()) throw new Error('Planilha ainda não conectada (variáveis SHEETS_WEBHOOK_URL e SHEETS_WEBHOOK_SECRET no Vercel).');
-  const url = process.env.SHEETS_WEBHOOK_URL;
+  const url = String(process.env.SHEETS_WEBHOOK_URL).trim();
   if (!/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(url)) {
     throw new Error('SHEETS_WEBHOOK_URL inválida: use o endereço do app da Web do Apps Script (termina em /exec).');
   }
@@ -214,7 +214,7 @@ async function callSheet(action, payload = {}) {
     response = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({ secret: process.env.SHEETS_WEBHOOK_SECRET, action, ...payload }),
+      body: JSON.stringify({ secret: String(process.env.SHEETS_WEBHOOK_SECRET).trim(), action, ...payload }),
       redirect: 'follow',
       signal: AbortSignal.timeout(25000)
     });
