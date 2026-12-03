@@ -74,6 +74,78 @@ h1, h2, h3 { font-weight: 600; letter-spacing: 0; }
 .icon-button { width: 40px; min-width: 40px; height: 40px; padding: 0; }
 .icon-button svg { width: 18px; height: 18px; }
 
+/* ---------- Avisos de contas ---------- */
+.topbar-bell {
+  position: relative; display: grid; width: 44px; height: 44px; flex: 0 0 auto; place-items: center; padding: 0;
+  border: 0; border-radius: 999px; background: transparent; color: var(--navy);
+}
+.topbar-bell:hover, .topbar-bell.is-open { background: rgba(29, 50, 144, .1); }
+.topbar-bell svg { width: 22px; height: 22px; }
+.bell-badge {
+  position: absolute; top: 4px; right: 2px; display: grid; min-width: 20px; height: 20px; place-items: center; padding: 0 5px;
+  border: 2px solid #eef1fb; border-radius: 999px; background: var(--red); color: #fff; font-size: 11px; font-weight: 700; line-height: 1;
+}
+.sidebar-badge {
+  min-width: 22px; padding: 2px 8px; margin-left: auto; border-radius: 999px; background: var(--amber-soft); color: var(--amber);
+  font-size: 12px; font-weight: 600; text-align: center;
+}
+#sidebarAvisos { justify-content: space-between; gap: 8px; }
+.bills-popover {
+  position: absolute; z-index: 30; top: calc(100% + 8px); right: clamp(12px, 3vw, 32px); display: flex;
+  width: 420px; max-width: calc(100vw - 24px); max-height: calc(100vh - 96px); flex-direction: column; overflow: hidden;
+  border: 1px solid var(--line); border-radius: 12px; background: #fff; box-shadow: 0 12px 32px rgba(20, 24, 36, .18);
+}
+.bills-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 18px 20px 12px; }
+.bills-head h2 { margin: 0; font-size: 17px; font-weight: 700; }
+.bills-sub { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+.bills-icon-button {
+  display: grid; width: 36px; height: 36px; flex: 0 0 36px; place-items: center; padding: 0;
+  border: 1px solid var(--line); border-radius: 999px; background: #fff; color: #48546a;
+}
+.bills-icon-button:hover { background: var(--canvas); }
+.bills-icon-button svg { width: 16px; height: 16px; }
+.bills-list { margin: 0; padding: 0; overflow-y: auto; border-top: 1px solid var(--line-soft); list-style: none; }
+.bills-item { display: flex; align-items: center; gap: 12px; padding: 12px 20px; border-bottom: 1px solid var(--line-soft); }
+.bills-date {
+  display: flex; width: 44px; flex: 0 0 44px; flex-direction: column; align-items: center; padding: 4px 0;
+  border-radius: var(--radius); background: var(--blue-soft); color: var(--navy);
+}
+.bills-date strong { font-size: 17px; line-height: 1.1; }
+.bills-date span { font-size: 11px; font-weight: 600; }
+.tone-late .bills-date { background: var(--red-soft); color: var(--red); }
+.tone-today .bills-date, .tone-soon .bills-date { background: var(--amber-soft); color: var(--amber); }
+.tone-paid .bills-date { background: var(--green-soft); color: var(--green); }
+.bills-text { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 2px; }
+.bills-title { overflow-wrap: anywhere; font-size: 14px; font-weight: 600; }
+.tone-paid .bills-title { color: var(--muted); text-decoration: line-through; }
+.bills-meta { color: var(--muted); font-size: 13px; }
+.tone-late .bills-meta strong { color: var(--red); }
+.tone-today .bills-meta strong, .tone-soon .bills-meta strong { color: var(--amber); }
+.tone-paid .bills-meta strong { color: var(--green); }
+.bills-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 6px; }
+.bills-paid-button, .bills-calendar-link {
+  display: inline-flex; min-height: 36px; align-items: center; padding: 0 10px; border: 1px solid #b9c4ee;
+  border-radius: var(--radius); background: var(--blue-soft); color: var(--navy); font-size: 13px; font-weight: 600; text-decoration: none;
+}
+.bills-paid-button[aria-pressed="true"] { border-color: var(--line); background: #fff; color: #48546a; }
+.bills-calendar-link { border-color: var(--line); background: #fff; color: var(--blue); }
+.bills-calendar-link:hover, .bills-paid-button:hover { border-color: var(--blue); }
+.bills-delete:hover { border-color: #ecc8c4; background: var(--red-soft); color: var(--red); }
+.bills-empty { padding: 20px; color: var(--muted); font-size: 13px; text-align: center; }
+.bills-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; padding: 14px 20px; border-bottom: 1px solid var(--line-soft); background: #fafbfc; }
+.bills-field { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: #48546a; }
+.bills-field-wide, .bills-form-status, .bills-form-actions { grid-column: 1 / -1; }
+.bills-field input { min-height: 40px; padding: 0 10px; border: 1px solid #c9ced8; border-radius: var(--radius); background: #fff; color: var(--ink); font-weight: 400; }
+.bills-field input:focus { border-color: var(--blue); box-shadow: 0 0 0 1px var(--blue); outline: none; }
+.bills-form-status { min-height: 18px; margin: 0; color: var(--red); font-size: 13px; }
+.bills-form-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.bills-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 20px 16px; color: var(--muted); font-size: 13px; }
+@media (max-width: 600px) {
+  .bills-item { flex-wrap: wrap; }
+  .bills-actions { width: 100%; justify-content: flex-end; }
+  .bills-form { grid-template-columns: 1fr; }
+}
+
 /* ---------- Menu lateral ---------- */
 .sidebar-toggle {
   display: grid; width: 44px; height: 44px; flex: 0 0 auto; place-items: center; padding: 0;

@@ -433,6 +433,7 @@
   async function loadDashboardData() {
     const areas = ['finance', 'people', 'suppliers'].filter(hasPermission);
     await Promise.all(areas.map(loadDashboardArea));
+    if (hasPermission('finance')) await loadBills();
     renderContractRecords();
     if (hasPermission('people')) {
       renderTimesheetPage();
@@ -667,6 +668,9 @@
     elements.sidebarCompras.hidden = !canFinance;
     elements.sidebarVendas.hidden = !canFinance;
     elements.sidebarNotasFiscais.hidden = !canInvoice;
+    billElements.bell.hidden = !canFinance;
+    billElements.sidebarLink.hidden = !canFinance;
+    if (!canFinance) setBillsOpen(false);
     elements.sidebarPeopleGroup.hidden = !canPeople;
     elements.sidebarSupplierGroup.hidden = !canSuppliers;
     elements.homeFinance.querySelector('.home-choice-description').textContent = canFinance
@@ -1285,6 +1289,303 @@
     }
     updateSidebarExpanded();
   }
+
+  // ---------- Avisos de contas ----------
+  const billElements = {
+    bell: document.getElementById('billsBellButton'),
+    badge: document.getElementById('billsBadge'),
+    sidebarLink: document.getElementById('sidebarAvisos'),
+    sidebarBadge: document.getElementById('sidebarBillsBadge'),
+    popover: document.getElementById('billsPopover'),
+    close: document.getElementById('billsCloseButton'),
+    list: document.getElementById('billsList'),
+    summary: document.getElementById('billsSummary'),
+    newButton: document.getElementById('billsNewButton'),
+    form: document.getElementById('billsForm'),
+    title: document.getElementById('billTitle'),
+    amount: document.getElementById('billAmount'),
+    dueDate: document.getElementById('billDueDate'),
+    formStatus: document.getElementById('billsFormStatus'),
+    cancel: document.getElementById('billsCancelButton')
+  };
+  let bills = [];
+  let billsLoadError = '';
+  const monthShort = ['JAN', 'FEV', 'MAR', 'ABR', 'MAI', 'JUN', 'JUL', 'AGO', 'SET', 'OUT', 'NOV', 'DEZ'];
+
+  function parseIsoDate(value) {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value || '');
+    return match ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])) : null;
+  }
+
+  function daysUntil(value) {
+    const due = parseIsoDate(value);
+    if (!due) return 0;
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    return Math.round((due - today) / 86400000);
+  }
+
+  function billStatus(bill) {
+    if (bill.paid_at) return { text: 'Paga', tone: 'paid' };
+    const days = daysUntil(bill.due_date);
+    if (days < 0) return { text: days === -1 ? 'Venceu ontem' : `Vencida há ${-days} dias`, tone: 'late' };
+    if (days === 0) return { text: 'Vence hoje', tone: 'today' };
+    if (days === 1) return { text: 'Vence amanhã', tone: 'soon' };
+    return { text: `Vence em ${days} dias`, tone: days <= 7 ? 'soon' : 'later' };
+  }
+
+  function googleCalendarUrl(bill) {
+    const due = parseIsoDate(bill.due_date);
+    const next = new Date(due);
+    next.setDate(next.getDate() + 1);
+    const compact = date => `${date.getFullYear()}${String(date.getMonth() + 1).padStart(2, '0')}${String(date.getDate()).padStart(2, '0')}`;
+    const details = [
+      bill.amount !== null && bill.amount !== undefined ? `Valor: ${money.format(Number(bill.amount))}` : '',
+      'Aviso criado no Painel Gelo BB.'
+    ].filter(Boolean).join('\n');
+    const params = new URLSearchParams({
+      action: 'TEMPLATE',
+      text: `Pagar: ${bill.title}`,
+      dates: `${compact(due)}/${compact(next)}`,
+      details
+    });
+    return `https://calendar.google.com/calendar/render?${params.toString()}`;
+  }
+
+  function billsNeedingAttention() {
+    return bills.filter(bill => !bill.paid_at && daysUntil(bill.due_date) <= 7).length;
+  }
+
+  function renderBills() {
+    const attention = billsNeedingAttention();
+    const pending = bills.filter(bill => !bill.paid_at).length;
+    [billElements.badge, billElements.sidebarBadge].forEach(badge => {
+      badge.hidden = attention === 0;
+      badge.textContent = String(attention);
+    });
+    billElements.bell.setAttribute('aria-label', attention
+      ? `Avisos de contas, ${attention} ${attention === 1 ? 'precisa' : 'precisam'} de atenção`
+      : 'Avisos de contas');
+    billElements.summary.textContent = billsLoadError
+      ? ''
+      : pending === 0 ? 'Nenhuma conta pendente.' : `${pending} ${pending === 1 ? 'conta pendente' : 'contas pendentes'}`;
+
+    billElements.list.replaceChildren();
+    if (billsLoadError) {
+      const item = document.createElement('li');
+      item.className = 'bills-empty';
+      item.textContent = billsLoadError;
+      billElements.list.append(item);
+      return;
+    }
+    const recentPaidLimit = Date.now() - 30 * 86400000;
+    const visible = bills
+      .filter(bill => !bill.paid_at || new Date(bill.paid_at).getTime() >= recentPaidLimit)
+      .sort((a, b) => (Boolean(a.paid_at) - Boolean(b.paid_at)) || a.due_date.localeCompare(b.due_date));
+    if (visible.length === 0) {
+      const item = document.createElement('li');
+      item.className = 'bills-empty';
+      item.textContent = 'Nenhuma conta cadastrada. Use “Nova conta” para criar o primeiro aviso.';
+      billElements.list.append(item);
+      return;
+    }
+    visible.forEach(bill => {
+      const status = billStatus(bill);
+      const due = parseIsoDate(bill.due_date);
+      const item = document.createElement('li');
+      item.className = `bills-item tone-${status.tone}`;
+
+      const dateTile = document.createElement('span');
+      dateTile.className = 'bills-date';
+      const day = document.createElement('strong');
+      day.textContent = String(due.getDate()).padStart(2, '0');
+      const month = document.createElement('span');
+      month.textContent = monthShort[due.getMonth()];
+      dateTile.append(day, month);
+
+      const text = document.createElement('span');
+      text.className = 'bills-text';
+      const title = document.createElement('span');
+      title.className = 'bills-title';
+      title.textContent = bill.title;
+      const meta = document.createElement('span');
+      meta.className = 'bills-meta';
+      const statusText = document.createElement('strong');
+      statusText.textContent = status.text;
+      meta.append(statusText);
+      if (bill.amount !== null && bill.amount !== undefined) meta.append(` · ${money.format(Number(bill.amount))}`);
+      text.append(title, meta);
+
+      const actions = document.createElement('span');
+      actions.className = 'bills-actions';
+      const paidButton = document.createElement('button');
+      paidButton.type = 'button';
+      paidButton.className = 'bills-paid-button';
+      paidButton.dataset.billPaid = bill.id;
+      paidButton.setAttribute('aria-pressed', String(Boolean(bill.paid_at)));
+      paidButton.textContent = bill.paid_at ? 'Desfazer' : 'Paga';
+      paidButton.setAttribute('aria-label', `${bill.paid_at ? 'Marcar como não paga' : 'Marcar como paga'}: ${bill.title}`);
+      actions.append(paidButton);
+      if (!bill.paid_at) {
+        const calendarLink = document.createElement('a');
+        calendarLink.className = 'bills-calendar-link';
+        calendarLink.href = googleCalendarUrl(bill);
+        calendarLink.target = '_blank';
+        calendarLink.rel = 'noopener noreferrer';
+        calendarLink.textContent = 'Agenda';
+        calendarLink.title = 'Adicionar à Google Agenda';
+        calendarLink.setAttribute('aria-label', `Adicionar à Google Agenda: ${bill.title}`);
+        actions.append(calendarLink);
+      }
+      const deleteButton = document.createElement('button');
+      deleteButton.type = 'button';
+      deleteButton.className = 'bills-icon-button bills-delete';
+      deleteButton.dataset.billDelete = bill.id;
+      deleteButton.setAttribute('aria-label', `Excluir conta: ${bill.title}`);
+      deleteButton.title = 'Excluir';
+      deleteButton.innerHTML = '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 7h14M10 11v6m4-6v6M9 7l1-3h4l1 3M7 7l1 13h8l1-13" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+      actions.append(deleteButton);
+
+      item.append(dateTile, text, actions);
+      billElements.list.append(item);
+    });
+  }
+
+  async function loadBills() {
+    billsLoadError = '';
+    try {
+      const { data, error } = await supabaseClient
+        .from('bill_reminders')
+        .select('id, title, amount, due_date, paid_at')
+        .order('due_date', { ascending: true })
+        .limit(500);
+      if (error) throw error;
+      bills = data || [];
+    } catch (error) {
+      bills = [];
+      billsLoadError = 'Não foi possível carregar os avisos. Verifique se o script de avisos de contas foi executado no Supabase.';
+    }
+    renderBills();
+  }
+
+  function setBillsOpen(open) {
+    billElements.popover.hidden = !open;
+    billElements.bell.setAttribute('aria-expanded', String(open));
+    billElements.bell.classList.toggle('is-open', open);
+    if (!open) closeBillForm();
+  }
+
+  function openBillForm() {
+    billElements.form.hidden = false;
+    billElements.newButton.hidden = true;
+    billElements.formStatus.textContent = '';
+    billElements.form.reset();
+    billElements.title.focus();
+  }
+
+  function closeBillForm() {
+    billElements.form.hidden = true;
+    billElements.newButton.hidden = false;
+    billElements.formStatus.textContent = '';
+  }
+
+  billElements.bell.addEventListener('click', () => setBillsOpen(billElements.popover.hidden));
+  billElements.close.addEventListener('click', () => {
+    setBillsOpen(false);
+    billElements.bell.focus();
+  });
+  billElements.sidebarLink.addEventListener('click', () => {
+    if (elements.sidebarShell.classList.contains('open')) setSidebarOpen(false);
+    setBillsOpen(true);
+    billElements.close.focus();
+  });
+  billElements.newButton.addEventListener('click', openBillForm);
+  billElements.cancel.addEventListener('click', () => {
+    closeBillForm();
+    billElements.newButton.focus();
+  });
+
+  billElements.form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const title = billElements.title.value.trim();
+    const dueDate = billElements.dueDate.value;
+    const amountText = billElements.amount.value.trim();
+    const amount = amountText === '' ? null : Number(amountText);
+    if (!title) {
+      billElements.formStatus.textContent = 'Informe a descrição da conta.';
+      billElements.title.focus();
+      return;
+    }
+    if (!parseIsoDate(dueDate)) {
+      billElements.formStatus.textContent = 'Informe a data de vencimento.';
+      billElements.dueDate.focus();
+      return;
+    }
+    if (amount !== null && (!Number.isFinite(amount) || amount < 0)) {
+      billElements.formStatus.textContent = 'Informe um valor válido ou deixe em branco.';
+      billElements.amount.focus();
+      return;
+    }
+    const submitButton = billElements.form.querySelector('[type="submit"]');
+    submitButton.disabled = true;
+    billElements.formStatus.textContent = 'Salvando…';
+    try {
+      const { data, error } = await supabaseClient
+        .from('bill_reminders')
+        .insert({ title: title.slice(0, 120), amount: amount === null ? null : Math.round(amount * 100) / 100, due_date: dueDate })
+        .select('id, title, amount, due_date, paid_at')
+        .single();
+      if (error) throw error;
+      bills.push(data);
+      closeBillForm();
+      renderBills();
+      billElements.newButton.focus();
+    } catch (error) {
+      billElements.formStatus.textContent = 'Não foi possível salvar a conta. Tente novamente.';
+    } finally {
+      submitButton.disabled = false;
+    }
+  });
+
+  billElements.list.addEventListener('click', async event => {
+    const paidButton = event.target.closest('[data-bill-paid]');
+    const deleteButton = event.target.closest('[data-bill-delete]');
+    const id = paidButton ? paidButton.dataset.billPaid : deleteButton ? deleteButton.dataset.billDelete : '';
+    const bill = bills.find(entry => entry.id === id);
+    if (!bill) return;
+    if (deleteButton && !window.confirm(`Excluir a conta “${bill.title}”?`)) return;
+    const button = paidButton || deleteButton;
+    button.disabled = true;
+    try {
+      if (paidButton) {
+        const paidAt = bill.paid_at ? null : new Date().toISOString();
+        const { error } = await supabaseClient.from('bill_reminders').update({ paid_at: paidAt }).eq('id', id);
+        if (error) throw error;
+        bill.paid_at = paidAt;
+      } else {
+        const { error } = await supabaseClient.from('bill_reminders').delete().eq('id', id);
+        if (error) throw error;
+        bills = bills.filter(entry => entry.id !== id);
+      }
+      renderBills();
+    } catch (error) {
+      button.disabled = false;
+      billElements.summary.textContent = 'Não foi possível atualizar a conta. Tente novamente.';
+    }
+  });
+
+  document.addEventListener('click', event => {
+    if (billElements.popover.hidden) return;
+    if (billElements.popover.contains(event.target) || billElements.bell.contains(event.target) ||
+        billElements.sidebarLink.contains(event.target) || !event.target.isConnected) return;
+    setBillsOpen(false);
+  });
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !billElements.popover.hidden) {
+      setBillsOpen(false);
+      billElements.bell.focus();
+    }
+  });
 
   function closeSidebar() {
     if (elements.sidebarShell.classList.contains('open')) setSidebarOpen(false);
