@@ -58,6 +58,10 @@ async function getAdminContext(request, response, clients) {
   }
 
   const { data: authData, error: authError } = await clients.authClient.auth.getUser(match[1]);
+  if (authError && authError.status !== 401 && authError.status !== 403) {
+    authError.publicDetail = `Falha ao validar o login no Supabase: ${authError.message}`;
+    throw authError;
+  }
   if (authError || !authData.user) {
     sendError(response, 401, 'Sua sessão expirou. Entre novamente.');
     return null;
@@ -250,8 +254,9 @@ module.exports = async function handler(request, response) {
   } catch (error) {
     console.error('User management request failed:', step, error);
     if (response.headersSent) return;
-    // Detalhe técnico só para a configuração ausente ou para administradores já verificados.
-    const rawDetail = error && (error.publicDetail || (context && [error.code, error.message].filter(Boolean).join(' · ')));
+    // Só chega às etapas com Supabase quem enviou um login válido; o detalhe não contém chaves.
+    const reachedSupabase = step !== 'configuração';
+    const rawDetail = error && (error.publicDetail || (reachedSupabase && [error.code, error.message, error.hint].filter(Boolean).join(' · ')));
     const detail = typeof rawDetail === 'string' ? rawDetail.slice(0, 300) : '';
     sendError(response, 500, detail
       ? `Erro na etapa "${step}": ${detail}`
