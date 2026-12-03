@@ -1437,7 +1437,7 @@
       }
       if (!result.ok) {
         node.classList.add('warning');
-        node.textContent = `Planilha com problema: ${result.error}`;
+        node.textContent = `Planilha com problema: ${result.error}${result.diagnostic ? ` (${result.diagnostic})` : ''}`;
         return;
       }
       node.classList.add('ok');

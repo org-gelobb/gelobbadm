@@ -237,7 +237,10 @@ module.exports = async function handler(request, response) {
           const result = await callSheet('ping');
           response.status(200).json({ configured: true, ok: true, name: result.name, url: result.url, salesAppUrl });
         } catch (error) {
-          response.status(200).json({ configured: true, ok: false, error: error.message, salesAppUrl });
+          // Diagnóstico sem revelar a senha: tamanho e começo do hash do que o Vercel envia.
+          const sent = String(process.env.SHEETS_WEBHOOK_SECRET).trim();
+          const diagnostic = `senha no Vercel: ${sent.length} caracteres, código ${require('crypto').createHash('sha256').update(sent).digest('hex').slice(0, 8)}; endereço termina em …${String(process.env.SHEETS_WEBHOOK_URL).trim().slice(-14)}`;
+          response.status(200).json({ configured: true, ok: false, error: error.message, diagnostic, salesAppUrl });
         }
         return;
       }
