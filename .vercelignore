@@ -1,6 +1,0 @@
-# Arquivos que não precisam ser publicados no site.
-.env
-.env.*
-SETUP.md
-supabase/
-*.backup.html
