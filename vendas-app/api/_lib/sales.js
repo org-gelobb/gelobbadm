@@ -1,0 +1,312 @@
+// Funções do app de vendas, usadas pelo painel (api/sales-admin.js) e pelo site dos
+// funcionários (vendas-app/api/sales.js). Os dois sites são projetos separados no Vercel,
+// então este arquivo existe nos dois lugares: api/_lib/sales.js e vendas-app/api/_lib/sales.js.
+// Ao alterar um, copie para o outro. Arquivos em api/_lib não viram rotas no Vercel.
+const crypto = require('crypto');
+const { createClient } = require('@supabase/supabase-js');
+
+const PAYMENTS = {
+  dinheiro: 'DINHEIRO',
+  pix: 'PIX',
+  cartao: 'CARTÃO',
+  a_receber: 'À RECEBER',
+  boleto: 'BOLETO'
+};
+const SESSION_DAYS = 30;
+const SALE_COLUMNS = 'id, sale_date, employee_id, seller_name, address, ice_qty, ice_unit, water_qty, water_unit, payment, notes, sheet_status, sheet_error, sheet_tab, created_at, updated_at';
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const isoDatePattern = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+class PublicError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+    this.publicMessage = message;
+  }
+}
+
+function sendError(response, status, message) {
+  response.status(status).json({ error: message });
+}
+
+function baseHeaders(response) {
+  response.setHeader('Cache-Control', 'no-store');
+  response.setHeader('X-Content-Type-Options', 'nosniff');
+}
+
+function requireEnv(...names) {
+  const missing = names.filter(name => !process.env[name]);
+  if (missing.length) throw new PublicError(500, `Variáveis ausentes no Vercel: ${missing.join(', ')}.`);
+  return {
+    url: process.env.SUPABASE_URL,
+    anonKey: process.env.SUPABASE_ANON_KEY,
+    serviceRoleKey: process.env.SUPABASE_SERVICE_ROLE_KEY
+  };
+}
+
+function createAdminClient() {
+  const { url, serviceRoleKey } = requireEnv('SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY');
+  return createClient(url, serviceRoleKey, { auth: { persistSession: false, autoRefreshToken: false } });
+}
+
+function createAuthClient() {
+  const { url, anonKey } = requireEnv('SUPABASE_URL', 'SUPABASE_ANON_KEY');
+  return createClient(url, anonKey, { auth: { persistSession: false, autoRefreshToken: false } });
+}
+
+// ---------- Sessão dos funcionários ----------
+// Token assinado com uma chave derivada da chave secreta do Supabase (nunca sai do servidor).
+function sessionKey() {
+  return crypto.createHmac('sha256', requireEnv('SUPABASE_SERVICE_ROLE_KEY').serviceRoleKey).update('gelobb-sales-session-v1').digest();
+}
+
+function signSession(employee) {
+  const payload = Buffer.from(JSON.stringify({
+    sub: employee.id,
+    v: employee.session_version,
+    exp: Math.floor(Date.now() / 1000) + SESSION_DAYS * 86400
+  })).toString('base64url');
+  const signature = crypto.createHmac('sha256', sessionKey()).update(payload).digest('base64url');
+  return `${payload}.${signature}`;
+}
+
+function readSession(request) {
+  const match = (request.headers.authorization || '').match(/^Bearer\s+([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)$/);
+  if (!match) return null;
+  const expected = crypto.createHmac('sha256', sessionKey()).update(match[1]).digest();
+  const given = Buffer.from(match[2], 'base64url');
+  if (given.length !== expected.length || !crypto.timingSafeEqual(given, expected)) return null;
+  try {
+    const claims = JSON.parse(Buffer.from(match[1], 'base64url').toString('utf8'));
+    if (!claims || typeof claims.sub !== 'string' || !uuidPattern.test(claims.sub)) return null;
+    if (!Number.isInteger(claims.v) || !Number.isInteger(claims.exp) || claims.exp * 1000 < Date.now()) return null;
+    return claims;
+  } catch {
+    return null;
+  }
+}
+
+// ---------- PIN ----------
+function hashPin(pin) {
+  const salt = crypto.randomBytes(16);
+  const hash = crypto.scryptSync(pin, salt, 32, { N: 16384, r: 8, p: 1 });
+  return `scrypt$${salt.toString('base64url')}$${hash.toString('base64url')}`;
+}
+
+function verifyPin(pin, stored) {
+  const parts = String(stored || '').split('$');
+  if (parts.length !== 3 || parts[0] !== 'scrypt') return false;
+  const salt = Buffer.from(parts[1], 'base64url');
+  const expected = Buffer.from(parts[2], 'base64url');
+  const hash = crypto.scryptSync(String(pin), salt, expected.length, { N: 16384, r: 8, p: 1 });
+  return crypto.timingSafeEqual(hash, expected);
+}
+
+function validPin(pin) {
+  return typeof pin === 'string' && /^\d{4,6}$/.test(pin);
+}
+
+function cleanName(value) {
+  const name = typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : '';
+  return /^[\p{L}\p{N} .'-]{2,40}$/u.test(name) ? name : '';
+}
+
+// ---------- Datas (fuso de São Paulo) ----------
+function todayInSaoPaulo() {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+}
+
+function isValidIsoDate(value) {
+  const match = isoDatePattern.exec(value || '');
+  if (!match) return false;
+  const date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+  return date.getUTCFullYear() === Number(match[1]) && date.getUTCMonth() === Number(match[2]) - 1 && date.getUTCDate() === Number(match[3]);
+}
+
+function addDays(iso, days) {
+  const [year, month, day] = iso.split('-').map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day + days));
+  return date.toISOString().slice(0, 10);
+}
+
+// ---------- Venda ----------
+function toMoney(value) {
+  const number = typeof value === 'number' ? value : Number(String(value ?? '').replace(',', '.'));
+  return Number.isFinite(number) ? Math.round(number * 100) / 100 : NaN;
+}
+
+function toQty(value) {
+  const number = typeof value === 'number' ? value : Number(String(value ?? ''));
+  return Number.isInteger(number) ? number : NaN;
+}
+
+// Valida os campos de uma venda. Devolve { sale } ou { error }.
+function parseSaleInput(body) {
+  const address = typeof body.address === 'string' ? body.address.trim().replace(/\s+/g, ' ') : '';
+  const iceQty = toQty(body.iceQty ?? 0);
+  const waterQty = toQty(body.waterQty ?? 0);
+  const iceUnit = iceQty > 0 ? toMoney(body.iceUnit) : 0;
+  const waterUnit = waterQty > 0 ? toMoney(body.waterUnit) : 0;
+  const notes = typeof body.notes === 'string' ? body.notes.trim().replace(/\s+/g, ' ') : '';
+
+  if (!address || address.length > 200) return { error: 'Informe o endereço (até 200 caracteres).' };
+  if (!Number.isInteger(iceQty) || !Number.isInteger(waterQty) || iceQty < 0 || waterQty < 0 || iceQty > 100000 || waterQty > 100000) {
+    return { error: 'Informe quantidades válidas.' };
+  }
+  if (iceQty === 0 && waterQty === 0) return { error: 'Informe a quantidade de gelo ou de água.' };
+  if (iceQty > 0 && !(iceUnit > 0 && iceUnit <= 100000)) return { error: 'Informe o valor unitário do gelo.' };
+  if (waterQty > 0 && !(waterUnit > 0 && waterUnit <= 100000)) return { error: 'Informe o valor unitário da água.' };
+  if (!Object.prototype.hasOwnProperty.call(PAYMENTS, body.payment)) return { error: 'Escolha a forma de pagamento.' };
+  if (notes.length > 200) return { error: 'A observação pode ter até 200 caracteres.' };
+  if (!isValidIsoDate(body.saleDate)) return { error: 'Informe uma data válida.' };
+
+  return {
+    sale: {
+      sale_date: body.saleDate,
+      address,
+      ice_qty: iceQty,
+      ice_unit: iceUnit,
+      water_qty: waterQty,
+      water_unit: waterUnit,
+      payment: body.payment,
+      notes
+    }
+  };
+}
+
+function saleTotal(sale) {
+  return Math.round((Number(sale.ice_qty) * Number(sale.ice_unit) + Number(sale.water_qty) * Number(sale.water_unit)) * 100) / 100;
+}
+
+// Linha no formato da planilha "SAÍDA": colunas B a K (a data, coluna A, vai separada).
+function sheetRow(sale) {
+  const iceQty = Number(sale.ice_qty);
+  const waterQty = Number(sale.water_qty);
+  const iceUnit = Number(sale.ice_unit);
+  const waterUnit = Number(sale.water_unit);
+  return [
+    sale.address.toLocaleUpperCase('pt-BR'),
+    iceQty > 0 ? iceQty : '-',
+    iceQty > 0 ? Math.round(iceQty * iceUnit * 100) / 100 : 0,
+    iceQty > 0 ? iceUnit : 0,
+    sale.notes ? sale.notes.toLocaleUpperCase('pt-BR') : '-',
+    waterQty > 0 ? waterQty : '-',
+    waterQty > 0 ? Math.round(waterQty * waterUnit * 100) / 100 : 0,
+    waterQty > 0 ? waterUnit : 0,
+    sale.seller_name.toLocaleUpperCase('pt-BR'),
+    PAYMENTS[sale.payment] || String(sale.payment).toLocaleUpperCase('pt-BR')
+  ];
+}
+
+// ---------- Planilha (Google Apps Script) ----------
+function sheetConfigured() {
+  return Boolean(process.env.SHEETS_WEBHOOK_URL && process.env.SHEETS_WEBHOOK_SECRET);
+}
+
+async function callSheet(action, payload = {}) {
+  if (!sheetConfigured()) throw new Error('Planilha ainda não conectada (variáveis SHEETS_WEBHOOK_URL e SHEETS_WEBHOOK_SECRET no Vercel).');
+  const url = process.env.SHEETS_WEBHOOK_URL;
+  if (!/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(url)) {
+    throw new Error('SHEETS_WEBHOOK_URL inválida: use o endereço do app da Web do Apps Script (termina em /exec).');
+  }
+  let response;
+  try {
+    response = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ secret: process.env.SHEETS_WEBHOOK_SECRET, action, ...payload }),
+      redirect: 'follow',
+      signal: AbortSignal.timeout(25000)
+    });
+  } catch (error) {
+    throw new Error(error && error.name === 'TimeoutError' ? 'A planilha demorou para responder.' : 'Não foi possível falar com a planilha.');
+  }
+  const text = await response.text();
+  let result;
+  try {
+    result = JSON.parse(text);
+  } catch {
+    throw new Error(`A planilha respondeu de forma inesperada (HTTP ${response.status}). Confira se o app da Web foi implantado com acesso "Qualquer pessoa".`);
+  }
+  if (!result || result.ok !== true) throw new Error(String((result && result.error) || 'Erro desconhecido na planilha.').slice(0, 200));
+  return result;
+}
+
+// Grava (ou atualiza) a venda na planilha e registra o resultado no banco. Nunca lança erro.
+async function syncSaleToSheet(client, sale) {
+  let update;
+  try {
+    const result = await callSheet('upsert', {
+      sale: { id: sale.id, date: sale.sale_date, hintTab: sale.sheet_tab || '', row: sheetRow(sale) }
+    });
+    update = { sheet_status: 'synced', sheet_error: null, sheet_tab: result.tab || null };
+  } catch (error) {
+    update = { sheet_status: 'error', sheet_error: String(error.message || error).slice(0, 300) };
+  }
+  const { data, error } = await client.from('sales').update(update).eq('id', sale.id).select(SALE_COLUMNS).single();
+  if (error) {
+    console.error('Failed to store sheet status:', error.message);
+    return { ...sale, ...update };
+  }
+  return data;
+}
+
+function publicSale(sale) {
+  return {
+    id: sale.id,
+    saleDate: sale.sale_date,
+    employeeId: sale.employee_id,
+    sellerName: sale.seller_name,
+    address: sale.address,
+    iceQty: Number(sale.ice_qty),
+    iceUnit: Number(sale.ice_unit),
+    waterQty: Number(sale.water_qty),
+    waterUnit: Number(sale.water_unit),
+    payment: sale.payment,
+    notes: sale.notes,
+    total: saleTotal(sale),
+    sheetStatus: sale.sheet_status,
+    sheetError: sale.sheet_error,
+    sheetTab: sale.sheet_tab,
+    createdAt: sale.created_at
+  };
+}
+
+function handleFailure(response, error, context) {
+  console.error(context, error);
+  if (response.headersSent) return;
+  if (error instanceof PublicError) {
+    sendError(response, error.status, error.publicMessage);
+    return;
+  }
+  const detail = error && [error.code, error.message, error.hint].filter(Boolean).join(' · ');
+  sendError(response, 500, detail ? `Erro no servidor: ${String(detail).slice(0, 300)}` : 'Não foi possível concluir a operação. Tente novamente.');
+}
+
+module.exports = {
+  PAYMENTS,
+  SALE_COLUMNS,
+  PublicError,
+  uuidPattern,
+  sendError,
+  baseHeaders,
+  createAdminClient,
+  createAuthClient,
+  signSession,
+  readSession,
+  hashPin,
+  verifyPin,
+  validPin,
+  cleanName,
+  todayInSaoPaulo,
+  isValidIsoDate,
+  addDays,
+  parseSaleInput,
+  saleTotal,
+  sheetRow,
+  sheetConfigured,
+  callSheet,
+  syncSaleToSheet,
+  publicSale,
+  handleFailure
+};

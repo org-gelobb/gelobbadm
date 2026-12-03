@@ -1,5 +1,7 @@
-// Funções compartilhadas pelo app de vendas (api/sales.js) e pela gestão do administrador
-// (api/sales-admin.js). Arquivos em api/_lib não viram rotas no Vercel.
+// Funções do app de vendas, usadas pelo painel (api/sales-admin.js) e pelo site dos
+// funcionários (vendas-app/api/sales.js). Os dois sites são projetos separados no Vercel,
+// então este arquivo existe nos dois lugares: api/_lib/sales.js e vendas-app/api/_lib/sales.js.
+// Ao alterar um, copie para o outro. Arquivos em api/_lib não viram rotas no Vercel.
 const crypto = require('crypto');
 const { createClient } = require('@supabase/supabase-js');
 
@@ -32,33 +34,30 @@ function baseHeaders(response) {
   response.setHeader('X-Content-Type-Options', 'nosniff');
 }
 
-function requireEnv() {
-  const url = process.env.SUPABASE_URL;
-  const anonKey = process.env.SUPABASE_ANON_KEY;
-  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  const missing = [
-    ['SUPABASE_URL', url],
-    ['SUPABASE_ANON_KEY', anonKey],
-    ['SUPABASE_SERVICE_ROLE_KEY', serviceRoleKey]
-  ].filter(([, value]) => !value).map(([name]) => name);
+function requireEnv(...names) {
+  const missing = names.filter(name => !process.env[name]);
   if (missing.length) throw new PublicError(500, `Variáveis ausentes no Vercel: ${missing.join(', ')}.`);
-  return { url, anonKey, serviceRoleKey };
+  return {
+    url: process.env.SUPABASE_URL,
+    anonKey: process.env.SUPABASE_ANON_KEY,
+    serviceRoleKey: process.env.SUPABASE_SERVICE_ROLE_KEY
+  };
 }
 
 function createAdminClient() {
-  const { url, serviceRoleKey } = requireEnv();
+  const { url, serviceRoleKey } = requireEnv('SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY');
   return createClient(url, serviceRoleKey, { auth: { persistSession: false, autoRefreshToken: false } });
 }
 
 function createAuthClient() {
-  const { url, anonKey } = requireEnv();
+  const { url, anonKey } = requireEnv('SUPABASE_URL', 'SUPABASE_ANON_KEY');
   return createClient(url, anonKey, { auth: { persistSession: false, autoRefreshToken: false } });
 }
 
 // ---------- Sessão dos funcionários ----------
 // Token assinado com uma chave derivada da chave secreta do Supabase (nunca sai do servidor).
 function sessionKey() {
-  return crypto.createHmac('sha256', requireEnv().serviceRoleKey).update('gelobb-sales-session-v1').digest();
+  return crypto.createHmac('sha256', requireEnv('SUPABASE_SERVICE_ROLE_KEY').serviceRoleKey).update('gelobb-sales-session-v1').digest();
 }
 
 function signSession(employee) {

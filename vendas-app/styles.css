@@ -63,7 +63,6 @@ h2 { margin: 0; font-size: 16px; }
 }
 .person:active { background: var(--blue-soft); border-color: var(--blue); }
 .person span:last-child { min-width: 0; overflow-wrap: anywhere; }
-.admin-link { margin-top: auto; padding-top: 24px; color: var(--muted); font-size: 13px; text-align: center; }
 
 /* PIN */
 .back {

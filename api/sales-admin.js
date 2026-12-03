@@ -226,15 +226,18 @@ module.exports = async function handler(request, response) {
         return;
       }
       if (view === 'sheet') {
+        // Endereço do site dos funcionários (projeto separado no Vercel), só para mostrar o link.
+        const appUrl = String(process.env.SALES_APP_URL || '').trim().replace(/\/+$/, '');
+        const salesAppUrl = /^https:\/\/[a-z0-9.-]+$/i.test(appUrl) ? appUrl : null;
         if (!sheetConfigured()) {
-          response.status(200).json({ configured: false });
+          response.status(200).json({ configured: false, salesAppUrl });
           return;
         }
         try {
           const result = await callSheet('ping');
-          response.status(200).json({ configured: true, ok: true, name: result.name, url: result.url });
+          response.status(200).json({ configured: true, ok: true, name: result.name, url: result.url, salesAppUrl });
         } catch (error) {
-          response.status(200).json({ configured: true, ok: false, error: error.message });
+          response.status(200).json({ configured: true, ok: false, error: error.message, salesAppUrl });
         }
         return;
       }

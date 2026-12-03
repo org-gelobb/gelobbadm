@@ -53,11 +53,5 @@
         }
       ]
     }
-  ],
-  "rewrites": [
-    {
-      "source": "/vendas",
-      "destination": "/vendas/index.html"
-    }
   ]
 }

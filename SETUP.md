@@ -75,7 +75,9 @@ Se usar um domínio próprio no Supabase (em vez de `*.supabase.co`), ajuste o `
 
 ## 9. App de vendas dos funcionários
 
-Endereço: `https://gelobbadm.vercel.app/vendas`. O funcionário toca no próprio nome, digita o PIN (4 a 6 números) e registra a venda em três passos: endereço, produto e pagamento. Ele fica conectado no celular por 30 dias, até o administrador redefinir o PIN ou desativá-lo.
+O app dos funcionários é **um site separado do painel**: fica na pasta `vendas-app/` e é publicado como outro projeto no Vercel, com endereço próprio (ex.: `https://gelobb-vendas.vercel.app`). Ele não tem nenhuma página do painel e o painel não tem nenhuma página dele. O que liga os dois é o banco (Supabase) e a planilha: o administrador gerencia tudo pelo painel.
+
+O funcionário toca no próprio nome, digita o PIN (4 a 6 números) e registra a venda em três passos: endereço, produto e pagamento. Ele fica conectado no celular por 30 dias, até o administrador redefinir o PIN ou desativá-lo.
 
 Cada venda fica gravada no Supabase e entra na hora na planilha, na aba do mês (`SAÍDA - DEZ26`), na primeira linha livre acima dos totais. Quando o mês ainda não tem aba, o script cria uma copiando a última aba de SAÍDA e acerta as somas para começarem na linha 4. O código da venda fica na coluna L, que o script oculta: é ele que permite ao administrador corrigir ou excluir a linha certa pelo painel.
 
@@ -95,14 +97,28 @@ Cada venda fica gravada no Supabase e entra na hora na planilha, na aba do mês 
 
 Se trocar o código do script depois, use **Implantar > Gerenciar implantações > editar > Nova versão**, para manter o mesmo URL.
 
-### 9.2 Variáveis no Vercel
+### 9.2 Criar o site dos funcionários no Vercel (uma vez)
 
-Adicione e faça um novo deploy:
+1. No Vercel: **Add New > Project** > importe o repositório `samandadias/gelobbadm` (o mesmo do painel).
+2. **Project Name:** `gelobb-vendas` (vira `gelobb-vendas.vercel.app`).
+3. **Root Directory:** clique em **Edit** e escolha `vendas-app`. Framework: **Other**.
+4. **Environment Variables:**
+   - `SUPABASE_URL`: o mesmo do painel.
+   - `SUPABASE_SERVICE_ROLE_KEY`: a mesma chave secreta do painel.
+   - `SHEETS_WEBHOOK_URL`: o URL do app da Web (`https://script.google.com/macros/s/.../exec`).
+   - `SHEETS_WEBHOOK_SECRET`: a mesma senha de `GELOBB_SECRET`.
+5. **Deploy.**
 
-- `SHEETS_WEBHOOK_URL`: o URL do app da Web (`https://script.google.com/macros/s/.../exec`).
-- `SHEETS_WEBHOOK_SECRET`: a mesma senha de `GELOBB_SECRET`.
+### 9.3 Variáveis no projeto do painel (gelobbadm)
 
-### 9.3 Uso no dia a dia
+Para o painel corrigir e excluir vendas na planilha, adicione também no projeto **gelobbadm** e faça um novo deploy:
+
+- `SHEETS_WEBHOOK_URL` e `SHEETS_WEBHOOK_SECRET`: os mesmos valores do passo 9.2.
+- `SALES_APP_URL` (opcional): o endereço do site dos funcionários, para o painel mostrar o link (ex.: `https://gelobb-vendas.vercel.app`).
+
+Cada push no GitHub publica os dois projetos. O painel ignora a pasta `vendas-app/` (`.vercelignore`), e o site dos funcionários só enxerga essa pasta. O arquivo `api/_lib/sales.js` existe nas duas pastas: ao alterar um, copie para o outro.
+
+### 9.4 Uso no dia a dia
 
 - **Painel > Financeiro > App de vendas** (só administradores):
   - **Funcionários:** cadastrar com nome e PIN, redefinir PIN, renomear, desativar e excluir. O nome aparece na coluna “Resp. Entrega”.
@@ -110,4 +126,4 @@ Adicione e faça um novo deploy:
 - O topo da página mostra se a planilha está conectada e tem o link para abri-la.
 - Funcionários podem registrar vendas de hoje e dos últimos 7 dias. O administrador corrige qualquer data.
 - Depois de 5 PINs errados seguidos, o funcionário fica bloqueado por 10 minutos.
-- No celular, abra o endereço e use **Adicionar à tela de início** para ter um ícone de app.
+- No celular, abra o endereço do site dos funcionários e use **Adicionar à tela de início** para ter um ícone de app.

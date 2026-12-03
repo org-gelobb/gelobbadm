@@ -1419,6 +1419,16 @@
     node.textContent = 'Verificando a planilha…';
     try {
       const result = await salesAdminRequest('GET', '?view=sheet');
+      const appLink = document.getElementById('salesAppLink');
+      appLink.replaceChildren();
+      if (result.salesAppUrl) {
+        const link = document.createElement('a');
+        link.href = result.salesAppUrl;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.textContent = `Abrir o app dos funcionários (${result.salesAppUrl.replace('https://', '')})`;
+        appLink.append(link);
+      }
       node.replaceChildren();
       if (!result.configured) {
         node.classList.add('warning');
