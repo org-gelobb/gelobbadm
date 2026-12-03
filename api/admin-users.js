@@ -10,8 +10,15 @@ function createClients() {
   const url = process.env.SUPABASE_URL;
   const anonKey = process.env.SUPABASE_ANON_KEY;
   const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!url || !anonKey || !serviceRoleKey) {
-    throw new Error('Supabase server environment is not configured.');
+  const missing = [
+    ['SUPABASE_URL', url],
+    ['SUPABASE_ANON_KEY', anonKey],
+    ['SUPABASE_SERVICE_ROLE_KEY', serviceRoleKey]
+  ].filter(([, value]) => !value).map(([name]) => name);
+  if (missing.length) {
+    const error = new Error(`Variáveis ausentes no Vercel: ${missing.join(', ')}.`);
+    error.publicDetail = error.message;
+    throw error;
   }
 
   return {
@@ -126,10 +133,14 @@ module.exports = async function handler(request, response) {
   }
 
   let clients;
+  let context = null;
+  let step = 'configuração';
   try {
     clients = createClients();
-    const context = await getAdminContext(request, response, clients);
+    step = 'verificação do administrador';
+    context = await getAdminContext(request, response, clients);
     if (!context) return;
+    step = request.method === 'POST' ? 'liberação do acesso' : 'gerenciamento do usuário';
 
     if (request.method === 'GET') {
       const { data, error } = await clients.adminClient
@@ -160,6 +171,7 @@ module.exports = async function handler(request, response) {
         return;
       }
 
+      step = 'verificação de duplicidade';
       const [byEmail, byUsername] = await Promise.all([
         clients.adminClient.from('user_profiles').select('user_id').eq('email', email).limit(1),
         clients.adminClient.from('user_profiles').select('user_id').eq('username', username).limit(1)
@@ -180,10 +192,11 @@ module.exports = async function handler(request, response) {
       });
       if (createError) {
         console.error('Create user failed:', createError.message);
-        sendError(response, 422, 'Não foi possível liberar esse e-mail. Verifique se ele já não está cadastrado.');
+        sendError(response, 422, `Não foi possível liberar esse e-mail. Resposta do Supabase: ${String(createError.message || '').slice(0, 200)}`);
         return;
       }
 
+      step = 'gravação das permissões do perfil';
       const { data: profile, error: profileError } = await clients.adminClient
         .from('user_profiles')
         .update({ username, permissions })
@@ -235,7 +248,13 @@ module.exports = async function handler(request, response) {
     }
     response.status(200).json({ deleted: true });
   } catch (error) {
-    console.error('User management request failed:', error);
-    if (!response.headersSent) sendError(response, 500, 'Não foi possível concluir a operação. Tente novamente.');
+    console.error('User management request failed:', step, error);
+    if (response.headersSent) return;
+    // Detalhe técnico só para a configuração ausente ou para administradores já verificados.
+    const rawDetail = error && (error.publicDetail || (context && [error.code, error.message].filter(Boolean).join(' · ')));
+    const detail = typeof rawDetail === 'string' ? rawDetail.slice(0, 300) : '';
+    sendError(response, 500, detail
+      ? `Erro na etapa "${step}": ${detail}`
+      : 'Não foi possível concluir a operação. Tente novamente.');
   }
 };
