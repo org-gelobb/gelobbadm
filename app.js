@@ -38,6 +38,14 @@
     uploadLabel: document.getElementById('uploadLabel'),
     home: document.getElementById('homeButton'),
     accountButton: document.getElementById('accountButton'),
+    brandHome: document.getElementById('brandHomeButton'),
+    topbarTrail: document.getElementById('topbarTrail'),
+    profileMenu: document.getElementById('profileMenu'),
+    profileMenuAccount: document.getElementById('profileMenuAccount'),
+    profileMenuUsers: document.getElementById('profileMenuUsers'),
+    profileMenuInitial: document.getElementById('profileMenuInitial'),
+    profileMenuName: document.getElementById('profileMenuName'),
+    profileMenuEmail: document.getElementById('profileMenuEmail'),
     sidebarProfileInitial: document.getElementById('sidebarProfileInitial'),
     sidebarProfilePhoto: document.getElementById('sidebarProfilePhoto'),
     sidebarProfileName: document.getElementById('sidebarProfileName'),
@@ -643,7 +651,11 @@
     elements.sidebarProfileName.textContent = username;
     elements.sidebarProfileMeta.textContent = profileRole;
     elements.sidebarProfileHint.textContent = `${username} · ${profileRole}`;
-    elements.accountButton.setAttribute('aria-label', `Abrir conta de ${username}`);
+    elements.accountButton.setAttribute('aria-label', `Menu da conta de ${username}`);
+    elements.profileMenuInitial.textContent = elements.sidebarProfileInitial.textContent;
+    elements.profileMenuName.textContent = username;
+    elements.profileMenuEmail.textContent = currentUser && currentUser.email ? currentUser.email : '';
+    elements.profileMenuUsers.hidden = !currentUser || !currentUser.isAdmin;
     elements.homeFinance.hidden = !canFinance && !canInvoice;
     elements.homePeople.hidden = !canPeople;
     elements.homeSuppliers.hidden = !canSuppliers;
@@ -658,8 +670,8 @@
     elements.sidebarPeopleGroup.hidden = !canPeople;
     elements.sidebarSupplierGroup.hidden = !canSuppliers;
     elements.homeFinance.querySelector('.home-choice-description').textContent = canFinance
-      ? 'Compras e vendas.'
-      : 'Acesse Notas Fiscais.';
+      ? (canInvoice ? 'Compras, vendas e notas fiscais.' : 'Compras e vendas.')
+      : 'Acesse as notas fiscais.';
     elements.accountUsersTab.hidden = !currentUser || !currentUser.isAdmin;
     if (!currentUser || !currentUser.isAdmin) setAccountView('details');
   }
@@ -1213,13 +1225,58 @@
     elements.home.focus();
   }
 
+  const desktopQuery = window.matchMedia('(min-width: 901px)');
+
   function updateSidebarExpanded() {
-    const expanded = elements.sidebarShell.classList.contains('open') ||
-      (window.matchMedia('(hover: hover)').matches && elements.sidebarShell.matches(':hover')) ||
-      elements.sidebarShell.contains(document.activeElement);
-    elements.sidebarToggle.setAttribute('aria-expanded', String(expanded));
-    elements.sidebarToggle.setAttribute('aria-label', expanded ? 'Fechar menu' : 'Abrir menu');
+    const shown = desktopQuery.matches
+      ? !dashboardApp.classList.contains('sidebar-hidden')
+      : elements.sidebarShell.classList.contains('open');
+    elements.sidebarToggle.setAttribute('aria-expanded', String(shown));
+    elements.sidebarToggle.setAttribute('aria-label', shown ? 'Ocultar menu' : 'Mostrar menu');
   }
+
+  function setProfileMenuOpen(open) {
+    elements.profileMenu.hidden = !open;
+    elements.accountButton.setAttribute('aria-expanded', String(open));
+    elements.accountButton.classList.toggle('menu-open', open);
+  }
+
+  const sectionTrails = {
+    main: ['Início'],
+    finance: ['Financeiro'],
+    purchases: ['Financeiro', 'Compras'],
+    sales: ['Financeiro', 'Vendas'],
+    invoice: ['Financeiro', 'Notas fiscais'],
+    people: ['Gestão de pessoas'],
+    timesheet: ['Gestão de pessoas', 'Folha de ponto'],
+    payroll: ['Gestão de pessoas', 'Folha de pagamentos'],
+    collaboratorContracts: ['Gestão de pessoas', 'Contratos de colaboradores'],
+    supplierManagement: ['Gestão de fornecedores'],
+    supplierContracts: ['Gestão de fornecedores', 'Contratos'],
+    account: ['Minha conta']
+  };
+
+  function renderTopbarTrail(section) {
+    const parts = sectionTrails[section] || ['Início'];
+    elements.topbarTrail.replaceChildren();
+    parts.forEach((part, index) => {
+      if (index > 0) elements.topbarTrail.append(' / ');
+      const span = document.createElement('span');
+      span.textContent = part;
+      if (index === parts.length - 1) {
+        span.className = 'current';
+        span.setAttribute('aria-current', 'page');
+      }
+      elements.topbarTrail.append(span);
+    });
+  }
+
+  function renderTodayLabels() {
+    const text = new Intl.DateTimeFormat('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date());
+    const label = text.charAt(0).toLocaleUpperCase('pt-BR') + text.slice(1);
+    document.querySelectorAll('.js-today').forEach(node => { node.textContent = label; });
+  }
+  renderTodayLabels();
 
   function setSidebarOpen(open) {
     elements.sidebarShell.classList.toggle('open', open);
@@ -1230,34 +1287,20 @@
   }
 
   function closeSidebar() {
-    setSidebarOpen(false);
-    elements.sidebarFinanceGroup.classList.remove('expanded');
-    elements.sidebarPeopleGroup.classList.remove('expanded');
-    elements.sidebarSupplierGroup.classList.remove('expanded');
-    updateFinanceExpanded();
-    updatePeopleExpanded();
-    updateSupplierExpanded();
+    if (elements.sidebarShell.classList.contains('open')) setSidebarOpen(false);
+    setProfileMenuOpen(false);
   }
 
   function updateFinanceExpanded() {
-    const expanded = elements.sidebarFinanceGroup.classList.contains('expanded') ||
-      (window.matchMedia('(hover: hover)').matches && elements.sidebarFinanceGroup.matches(':hover')) ||
-      elements.sidebarFinanceGroup.contains(document.activeElement);
-    elements.sidebarFinanceiro.setAttribute('aria-expanded', String(expanded));
+    elements.sidebarFinanceiro.setAttribute('aria-expanded', String(elements.sidebarFinanceGroup.classList.contains('expanded')));
   }
 
   function updatePeopleExpanded() {
-    const expanded = elements.sidebarPeopleGroup.classList.contains('expanded') ||
-      (window.matchMedia('(hover: hover)').matches && elements.sidebarPeopleGroup.matches(':hover')) ||
-      elements.sidebarPeopleGroup.contains(document.activeElement);
-    elements.sidebarGestaoPessoas.setAttribute('aria-expanded', String(expanded));
+    elements.sidebarGestaoPessoas.setAttribute('aria-expanded', String(elements.sidebarPeopleGroup.classList.contains('expanded')));
   }
 
   function updateSupplierExpanded() {
-    const expanded = elements.sidebarSupplierGroup.classList.contains('expanded') ||
-      (window.matchMedia('(hover: hover)').matches && elements.sidebarSupplierGroup.matches(':hover')) ||
-      elements.sidebarSupplierGroup.contains(document.activeElement);
-    elements.sidebarContratos.setAttribute('aria-expanded', String(expanded));
+    elements.sidebarContratos.setAttribute('aria-expanded', String(elements.sidebarSupplierGroup.classList.contains('expanded')));
   }
 
   function setSidebarSelection(section) {
@@ -1284,6 +1327,13 @@
     elements.sidebarFinanceiro.classList.toggle('group-active', section === 'purchases' || section === 'sales' || section === 'invoice');
     elements.sidebarGestaoPessoas.classList.toggle('group-active', section === 'timesheet' || section === 'payroll' || section === 'collaboratorContracts');
     elements.sidebarContratos.classList.toggle('group-active', section === 'supplierManagement' || section === 'supplierContracts');
+    if (['purchases', 'sales', 'invoice'].includes(section)) elements.sidebarFinanceGroup.classList.add('expanded');
+    if (['timesheet', 'payroll', 'collaboratorContracts'].includes(section)) elements.sidebarPeopleGroup.classList.add('expanded');
+    if (section === 'supplierContracts') elements.sidebarSupplierGroup.classList.add('expanded');
+    updateFinanceExpanded();
+    updatePeopleExpanded();
+    updateSupplierExpanded();
+    renderTopbarTrail(section);
   }
 
   function saveContractDraft() {
@@ -2284,8 +2334,36 @@
   }
 
   elements.home.addEventListener('click', showHome);
+  elements.brandHome.addEventListener('click', showHome);
   elements.sidebarHome.addEventListener('click', showHome);
-  elements.accountButton.addEventListener('click', showAccountPage);
+  elements.accountButton.addEventListener('click', () => {
+    setProfileMenuOpen(elements.profileMenu.hidden);
+  });
+  elements.profileMenuAccount.addEventListener('click', () => {
+    setProfileMenuOpen(false);
+    showAccountPage();
+  });
+  elements.profileMenuUsers.addEventListener('click', () => {
+    setProfileMenuOpen(false);
+    showAccountPage();
+    setAccountView('users');
+    elements.accountUsersTab.focus();
+  });
+  document.addEventListener('keydown', event => {
+    if (event.key !== 'Escape') return;
+    if (!elements.profileMenu.hidden) {
+      setProfileMenuOpen(false);
+      elements.accountButton.focus();
+    } else if (elements.sidebarShell.classList.contains('open')) {
+      setSidebarOpen(false);
+      elements.sidebarToggle.focus();
+    }
+  });
+  desktopQuery.addEventListener('change', () => {
+    elements.sidebarShell.classList.remove('open');
+    updateSidebarExpanded();
+  });
+  updateSidebarExpanded();
   elements.accountDetailsTab.addEventListener('click', () => setAccountView('details'));
   elements.accountUsersTab.addEventListener('click', () => setAccountView('users'));
   elements.homeFinance.addEventListener('click', showFinanceHome);
@@ -2299,7 +2377,12 @@
   elements.homeSales.addEventListener('click', () => showModule('sales'));
   elements.homePurchases.addEventListener('click', () => showModule('expenses'));
   elements.sidebarToggle.addEventListener('click', () => {
-    setSidebarOpen(!elements.sidebarShell.classList.contains('open'));
+    if (desktopQuery.matches) {
+      dashboardApp.classList.toggle('sidebar-hidden');
+      updateSidebarExpanded();
+    } else {
+      setSidebarOpen(!elements.sidebarShell.classList.contains('open'));
+    }
   });
   elements.sidebarRailToggle.addEventListener('click', () => {
     const expanded = !elements.sidebarShell.classList.contains('expanded');
@@ -2307,27 +2390,8 @@
     dashboardApp.classList.toggle('sidebar-expanded', expanded);
     elements.sidebarRailToggle.setAttribute('aria-expanded', String(expanded));
     elements.sidebarRailToggle.setAttribute('aria-label', expanded ? 'Recolher menu' : 'Expandir menu');
+    elements.sidebarRailToggle.setAttribute('title', expanded ? 'Recolher menu' : 'Expandir menu');
   });
-  elements.sidebarShell.addEventListener('mouseenter', updateSidebarExpanded);
-  elements.sidebarShell.addEventListener('mouseleave', updateSidebarExpanded);
-  elements.sidebarShell.addEventListener('focusin', updateSidebarExpanded);
-  elements.sidebarShell.addEventListener('focusout', event => {
-    if (!elements.sidebarShell.contains(event.relatedTarget)) updateSidebarExpanded();
-  });
-  elements.sidebarFinanceGroup.addEventListener('mouseenter', () => {
-    updateFinanceExpanded();
-  });
-  elements.sidebarFinanceGroup.addEventListener('mouseleave', updateFinanceExpanded);
-  elements.sidebarFinanceGroup.addEventListener('focusin', updateFinanceExpanded);
-  elements.sidebarFinanceGroup.addEventListener('focusout', updateFinanceExpanded);
-  elements.sidebarPeopleGroup.addEventListener('mouseenter', updatePeopleExpanded);
-  elements.sidebarPeopleGroup.addEventListener('mouseleave', updatePeopleExpanded);
-  elements.sidebarPeopleGroup.addEventListener('focusin', updatePeopleExpanded);
-  elements.sidebarPeopleGroup.addEventListener('focusout', updatePeopleExpanded);
-  elements.sidebarSupplierGroup.addEventListener('mouseenter', updateSupplierExpanded);
-  elements.sidebarSupplierGroup.addEventListener('mouseleave', updateSupplierExpanded);
-  elements.sidebarSupplierGroup.addEventListener('focusin', updateSupplierExpanded);
-  elements.sidebarSupplierGroup.addEventListener('focusout', updateSupplierExpanded);
   elements.sidebarFinanceiro.addEventListener('click', () => {
     const expanded = !elements.sidebarFinanceGroup.classList.contains('expanded');
     elements.sidebarFinanceGroup.classList.toggle('expanded', expanded);
@@ -2357,9 +2421,13 @@
   elements.sidebarCollaboratorContracts.addEventListener('click', () => showPlaceholder('collaboratorContracts'));
   elements.sidebarSupplierContracts.addEventListener('click', () => showPlaceholder('supplierContracts'));
   document.addEventListener('click', event => {
+    if (!elements.profileMenu.hidden && !event.target.closest('.sidebar-profile')) {
+      setProfileMenuOpen(false);
+    }
     if (!elements.sidebarShell.contains(event.target) &&
+        !elements.sidebarToggle.contains(event.target) &&
         elements.sidebarShell.classList.contains('open')) {
-      closeSidebar();
+      setSidebarOpen(false);
     }
   });
   elements.collaboratorContractsTab.addEventListener('click', () => setContractCategory('collaborators'));

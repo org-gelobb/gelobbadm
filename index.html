@@ -24,107 +24,148 @@
     </div>
   </section>
 
-  <div class="app" id="dashboardApp" hidden>
-    <header class="topbar">
-      <div class="topbar-brand-group">
-        <div class="sidebar-shell" id="sidebarShell">
-          <button class="sidebar-toggle" id="sidebarToggle" type="button" aria-label="Abrir menu" aria-expanded="false" aria-controls="sidebarMenu">
-            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+  <div class="app sidebar-expanded" id="dashboardApp" hidden>
+    <div class="sidebar-shell expanded" id="sidebarShell">
+      <aside class="sidebar" id="sidebarMenu" aria-label="Menu">
+        <div class="sidebar-top">
+          <span class="sidebar-caption">MENU</span>
+          <button class="sidebar-rail-toggle" id="sidebarRailToggle" type="button" aria-label="Recolher menu" title="Recolher menu" aria-expanded="true" aria-controls="sidebarMenu">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m11 17-5-5 5-5M18 17l-5-5 5-5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </button>
-          <aside class="sidebar" id="sidebarMenu" aria-label="Navegação do painel">
-            <button class="sidebar-rail-toggle" id="sidebarRailToggle" type="button" aria-label="Expandir menu" aria-expanded="false" aria-controls="sidebarMenu">
-              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        </div>
+        <nav class="sidebar-nav" aria-label="Seções do painel">
+          <button class="sidebar-link sidebar-home" id="sidebarHome" type="button" aria-controls="homePage">
+            <span class="sidebar-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="m3.5 10 8.5-7 8.5 7v9a1.5 1.5 0 0 1-1.5 1.5h-5v-6h-4v6H5A1.5 1.5 0 0 1 3.5 19v-9Z" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+            <span class="sidebar-label">Início</span>
+          </button>
+          <div class="sidebar-finance-group" id="sidebarFinanceGroup">
+            <button class="sidebar-link" id="sidebarFinanceiro" type="button" aria-controls="financeSubmenu" aria-expanded="false">
+              <span class="sidebar-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M4 19.5h16M6.5 16V10m5 6V5.5m5 10.5v-8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span>
+              <span class="sidebar-label">Financeiro</span>
+              <svg class="sidebar-chevron" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
             </button>
-            <nav class="sidebar-nav" aria-label="Seções do painel">
-              <button class="sidebar-link sidebar-home" id="sidebarHome" type="button" aria-label="Início" aria-controls="homePage">
-                <span class="sidebar-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="m3.5 10 8.5-7 8.5 7v9a1.5 1.5 0 0 1-1.5 1.5h-5v-6h-4v6H5A1.5 1.5 0 0 1 3.5 19v-9Z" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-                <span class="sidebar-label">Início</span>
-              </button>
-              <div class="sidebar-finance-group" id="sidebarFinanceGroup">
-                <button class="sidebar-link" id="sidebarFinanceiro" type="button" aria-label="Financeiro" aria-controls="financeSubmenu" aria-expanded="false">
-                  <span class="sidebar-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M4 19.5h16M6.5 16V10m5 6V5.5m5 10.5v-8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="6.5" cy="8" r="1" fill="currentColor"/><circle cx="11.5" cy="3.5" r="1" fill="currentColor"/><circle cx="16.5" cy="6.5" r="1" fill="currentColor"/></svg></span>
-                  <span class="sidebar-label">Financeiro</span>
-                </button>
-                <div class="sidebar-submenu" id="financeSubmenu" aria-label="Seções financeiras">
-                  <button class="sidebar-sublink" id="sidebarCompras" type="button" aria-controls="moduleView">Compras</button>
-                  <button class="sidebar-sublink" id="sidebarVendas" type="button" aria-controls="moduleView">Vendas</button>
-                  <button class="sidebar-sublink" id="sidebarNotasFiscais" type="button" aria-controls="invoicePage">Notas Fiscais</button>
-                </div>
-              </div>
-              <div class="sidebar-people-group" id="sidebarPeopleGroup">
-                <button class="sidebar-link" id="sidebarGestaoPessoas" type="button" aria-label="Gestão de pessoas" aria-controls="peopleSubmenu" aria-expanded="false">
-                  <span class="sidebar-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><circle cx="9" cy="8" r="3" stroke="currentColor" stroke-width="1.7"/><path d="M3.5 19v-1.2A4.8 4.8 0 0 1 8.3 13h1.4a4.8 4.8 0 0 1 4.8 4.8V19h-11Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M15 5.3a3 3 0 0 1 0 5.8m2 2.2a4.5 4.5 0 0 1 3.5 4.4V19H17" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-                  <span class="sidebar-label">Gestão de pessoas</span>
-                </button>
-                <div class="sidebar-submenu" id="peopleSubmenu" aria-label="Seções de gestão de pessoas">
-                  <button class="sidebar-sublink" id="sidebarPonto" type="button" aria-controls="timesheetPage">Folha de ponto</button>
-                  <button class="sidebar-sublink" id="sidebarPayroll" type="button" aria-controls="payrollPage">Folha de pagamentos</button>
-                  <button class="sidebar-sublink" id="sidebarCollaboratorContracts" type="button" aria-controls="contractsPage">Contratos de colaboradores</button>
-                </div>
-              </div>
-              <div class="sidebar-supplier-group" id="sidebarSupplierGroup">
-                <button class="sidebar-link" id="sidebarContratos" type="button" aria-label="Gestão de fornecedores" aria-controls="supplierPage" aria-expanded="false">
-                  <span class="sidebar-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M7 3.5h7l4 4v13H7a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M14 4v4h4M8 13h8m-8 3.5h6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></span>
-                  <span class="sidebar-label">Gestão de fornecedores</span>
-                </button>
-                <div class="sidebar-submenu" id="supplierSubmenu" aria-label="Seções de gestão de fornecedores">
-                  <button class="sidebar-sublink" id="sidebarSupplierContracts" type="button" aria-controls="contractsPage">Contratos</button>
-                </div>
-              </div>
-              <button class="sidebar-link sidebar-account-link" id="accountButton" type="button" aria-label="Abrir conta" aria-controls="accountPage">
-                <span class="sidebar-profile-avatar" id="sidebarProfileAvatar" aria-hidden="true">
-                  <span id="sidebarProfileInitial">U</span>
-                  <img id="sidebarProfilePhoto" alt="" hidden>
-                </span>
-                <span class="sidebar-profile-details">
-                  <strong class="sidebar-profile-name" id="sidebarProfileName">Usuário</strong>
-                  <small class="sidebar-profile-meta" id="sidebarProfileMeta">Conta do painel</small>
-                </span>
-                <span class="sidebar-profile-hint" id="sidebarProfileHint">Dados da conta</span>
-              </button>
-            </nav>
-          </aside>
+            <div class="sidebar-submenu" id="financeSubmenu" aria-label="Seções financeiras">
+              <button class="sidebar-sublink" id="sidebarCompras" type="button" aria-controls="moduleView">Compras</button>
+              <button class="sidebar-sublink" id="sidebarVendas" type="button" aria-controls="moduleView">Vendas</button>
+              <button class="sidebar-sublink" id="sidebarNotasFiscais" type="button" aria-controls="invoicePage">Notas fiscais</button>
+            </div>
+          </div>
+          <div class="sidebar-people-group" id="sidebarPeopleGroup">
+            <button class="sidebar-link" id="sidebarGestaoPessoas" type="button" aria-controls="peopleSubmenu" aria-expanded="false">
+              <span class="sidebar-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><circle cx="9" cy="8" r="3" stroke="currentColor" stroke-width="1.7"/><path d="M3.5 19v-1.2A4.8 4.8 0 0 1 8.3 13h1.4a4.8 4.8 0 0 1 4.8 4.8V19h-11Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M15 5.3a3 3 0 0 1 0 5.8m2 2.2a4.5 4.5 0 0 1 3.5 4.4V19H17" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+              <span class="sidebar-label">Gestão de pessoas</span>
+              <svg class="sidebar-chevron" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <div class="sidebar-submenu" id="peopleSubmenu" aria-label="Seções de gestão de pessoas">
+              <button class="sidebar-sublink" id="sidebarPonto" type="button" aria-controls="timesheetPage">Folha de ponto</button>
+              <button class="sidebar-sublink" id="sidebarPayroll" type="button" aria-controls="payrollPage">Folha de pagamentos</button>
+              <button class="sidebar-sublink" id="sidebarCollaboratorContracts" type="button" aria-controls="contractsPage">Contratos de colaboradores</button>
+            </div>
+          </div>
+          <div class="sidebar-supplier-group" id="sidebarSupplierGroup">
+            <button class="sidebar-link" id="sidebarContratos" type="button" aria-controls="supplierSubmenu" aria-expanded="false">
+              <span class="sidebar-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M7 3.5h7l4 4v13H7a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M14 4v4h4M8 13h8m-8 3.5h6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></span>
+              <span class="sidebar-label">Gestão de fornecedores</span>
+              <svg class="sidebar-chevron" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <div class="sidebar-submenu" id="supplierSubmenu" aria-label="Seções de gestão de fornecedores">
+              <button class="sidebar-sublink" id="sidebarSupplierContracts" type="button" aria-controls="contractsPage">Contratos</button>
+            </div>
+          </div>
+        </nav>
+        <div class="sidebar-profile">
+          <div class="profile-menu" id="profileMenu" hidden>
+            <div class="profile-menu-heading">
+              <span class="profile-menu-avatar" id="profileMenuInitial" aria-hidden="true">U</span>
+              <span class="profile-menu-identity"><strong id="profileMenuName">Usuário</strong><span id="profileMenuEmail"></span></span>
+            </div>
+            <button class="profile-menu-item" id="profileMenuAccount" type="button">
+              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="8" r="3.5" stroke="currentColor" stroke-width="1.7"/><path d="M5 20a7 7 0 0 1 14 0" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+              Dados da conta
+            </button>
+            <button class="profile-menu-item" id="profileMenuUsers" type="button" hidden>
+              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="9" cy="8" r="3" stroke="currentColor" stroke-width="1.7"/><path d="M3.5 19a5.5 5.5 0 0 1 11 0M16 11l2 2 3.5-4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              Usuários e permissões
+            </button>
+            <span class="profile-menu-divider" aria-hidden="true"></span>
+            <button class="profile-menu-item profile-menu-logout" id="logoutButton" type="button">
+              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 16l-4-4 4-4M6 12h10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              Sair
+            </button>
+          </div>
+          <button class="sidebar-link sidebar-account-link" id="accountButton" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="profileMenu">
+            <span class="sidebar-profile-avatar" id="sidebarProfileAvatar" aria-hidden="true">
+              <span id="sidebarProfileInitial">U</span>
+              <img id="sidebarProfilePhoto" alt="" hidden>
+            </span>
+            <span class="sidebar-profile-details">
+              <strong class="sidebar-profile-name" id="sidebarProfileName">Usuário</strong>
+              <small class="sidebar-profile-meta" id="sidebarProfileMeta">Conta do painel</small>
+            </span>
+            <span class="sidebar-profile-hint" id="sidebarProfileHint">Dados da conta</span>
+            <svg class="sidebar-chevron sidebar-profile-chevron" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m6 15 6-6 6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
         </div>
-        <div class="brand">
-          <img class="brand-logo" src="logo-gelo-bb.png" alt="Logo Gelo BB">
-          <div class="brand-name">Painel Administrativo</div>
-        </div>
-      </div>
-      <div class="top-actions">
-        <button class="button icon-button" id="homeButton" type="button" aria-label="Voltar para a página inicial" title="Voltar para a página inicial" hidden>
-          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m3.5 10 8.5-7 8.5 7v9a1.5 1.5 0 0 1-1.5 1.5h-5v-6h-4v6H5A1.5 1.5 0 0 1 3.5 19v-9Z" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        </button>
-        <button class="button" id="logoutButton" type="button">Sair</button>
-      </div>
+      </aside>
+    </div>
+    <div class="sidebar-backdrop" aria-hidden="true"></div>
+
+    <header class="topbar">
+      <button class="sidebar-toggle" id="sidebarToggle" type="button" aria-label="Ocultar menu" aria-expanded="true" aria-controls="sidebarMenu">
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+      </button>
+      <button class="brand-home" id="brandHomeButton" type="button" aria-label="Ir para a página inicial">
+        <img class="brand-logo" src="logo-gelo-bb.png" alt="">
+      </button>
+      <nav class="topbar-trail" id="topbarTrail" aria-label="Você está em">Início</nav>
+      <span class="topbar-spacer"></span>
+      <span class="topbar-date js-today"></span>
+      <button class="button icon-button home-shortcut" id="homeButton" type="button" aria-label="Voltar para a página inicial" title="Voltar para a página inicial" hidden>
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m3.5 10 8.5-7 8.5 7v9a1.5 1.5 0 0 1-1.5 1.5h-5v-6h-4v6H5A1.5 1.5 0 0 1 3.5 19v-9Z" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
     </header>
 
     <div class="dashboard-shell">
       <div class="workspace-content">
     <section class="home-page" id="homePage" aria-labelledby="homeHeading">
-      <h1 class="home-heading" id="homeHeading">Olá, <span id="currentUserGreeting">usuário</span></h1>
-      <p class="home-description">Selecione uma área.</p>
+      <div class="home-intro">
+        <div>
+          <h1 class="home-heading" id="homeHeading">Olá, <span id="currentUserGreeting">usuário</span></h1>
+          <p class="home-description">Selecione uma área para começar.</p>
+        </div>
+        <span class="date-chip">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="2" stroke="currentColor" stroke-width="1.7"/><path d="M3.5 10h17M8 3v4m8-4v4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+          <span class="js-today"></span>
+        </span>
+      </div>
       <p class="account-status" id="homeAccessMessage" role="status" aria-live="polite"></p>
-      <div class="home-grid">
-        <button class="home-choice" id="homeFinanceButton" type="button" aria-controls="financePage">
-          <span class="home-choice-icon green" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none"><path d="M4 19V9m5 10V5m5 14v-7m5 7V3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      <div class="home-grid area-grid">
+        <button class="home-choice area-card" id="homeFinanceButton" type="button" aria-controls="financePage">
+          <span class="area-card-top">
+            <span class="home-choice-icon tone-blue" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M4 19V9m5 10V5m5 14v-7m5 7V3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span>
+            <span class="area-arrow" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M7 17 17 7M9 7h8v8" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
           </span>
           <span class="home-choice-title">Financeiro</span>
-          <span class="home-choice-description">Compras e vendas.</span>
+          <span class="home-choice-description">Compras, vendas e notas fiscais.</span>
+          <span class="area-tags"><span>Compras</span><span>Vendas</span><span>Notas fiscais</span></span>
         </button>
-        <button class="home-choice" id="homePeopleButton" type="button" aria-controls="peoplePage">
-          <span class="home-choice-icon green" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none"><circle cx="9" cy="8" r="3" stroke="currentColor" stroke-width="1.7"/><path d="M3.5 19v-1.2A4.8 4.8 0 0 1 8.3 13h1.4a4.8 4.8 0 0 1 4.8 4.8V19H3.5Zm12.2-6.1a4.2 4.2 0 0 1 4.8 4.2V19h-4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="M14.2 5.3a3 3 0 0 1 0 5.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+        <button class="home-choice area-card" id="homePeopleButton" type="button" aria-controls="peoplePage">
+          <span class="area-card-top">
+            <span class="home-choice-icon tone-green" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><circle cx="9" cy="8" r="3" stroke="currentColor" stroke-width="1.7"/><path d="M3.5 19v-1.2A4.8 4.8 0 0 1 8.3 13h1.4a4.8 4.8 0 0 1 4.8 4.8V19H3.5Zm12.2-6.1a4.2 4.2 0 0 1 4.8 4.2V19h-4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="M14.2 5.3a3 3 0 0 1 0 5.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></span>
+            <span class="area-arrow" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M7 17 17 7M9 7h8v8" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
           </span>
           <span class="home-choice-title">Gestão de pessoas</span>
-          <span class="home-choice-description">Folha de ponto, pagamentos e contratos de colaboradores.</span>
+          <span class="home-choice-description">Ponto, pagamentos e contratos dos colaboradores.</span>
+          <span class="area-tags"><span>Folha de ponto</span><span>Folha de pagamentos</span><span>Contratos</span></span>
         </button>
-        <button class="home-choice" id="homeSuppliersButton" type="button" aria-controls="supplierPage">
-          <span class="home-choice-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none"><path d="M7 3.5h7l4 4V20a1 1 0 0 1-1 1H7a2 2 0 0 1-2-2V5.5a2 2 0 0 1 2-2Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M14 4v4h4M8 13h8m-8 4h8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+        <button class="home-choice area-card" id="homeSuppliersButton" type="button" aria-controls="supplierPage">
+          <span class="area-card-top">
+            <span class="home-choice-icon tone-amber" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M7 3.5h7l4 4V20a1 1 0 0 1-1 1H7a2 2 0 0 1-2-2V5.5a2 2 0 0 1 2-2Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M14 4v4h4M8 13h8m-8 4h8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></span>
+            <span class="area-arrow" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M7 17 17 7M9 7h8v8" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
           </span>
           <span class="home-choice-title">Gestão de fornecedores</span>
-          <span class="home-choice-description">Consulte e gerencie fornecedores e seus contratos.</span>
+          <span class="home-choice-description">Fornecedores cadastrados e seus contratos.</span>
+          <span class="area-tags"><span>Contratos</span></span>
         </button>
       </div>
       <section class="card birthday-panel" id="birthdaySection" aria-labelledby="birthdayHeading" hidden>
@@ -307,9 +348,9 @@
       <section class="toolbar" aria-label="Filtros do painel">
         <div class="period-label" id="periodLabel">Resumo das despesas</div>
         <div class="filters">
-          <select id="yearFilter" aria-label="Filtrar por ano" disabled><option value="">Ano</option></select>
-          <select id="monthFilter" aria-label="Filtrar por mês" disabled><option value="">Todos os meses</option></select>
-          <select id="categoryFilter" aria-label="Filtrar por categoria" disabled><option value="">Todas as categorias</option></select>
+          <label class="filter-field"><span>Ano</span><select id="yearFilter" aria-label="Filtrar por ano" disabled><option value="">Ano</option></select></label>
+          <label class="filter-field"><span>Mês</span><select id="monthFilter" aria-label="Filtrar por mês" disabled><option value="">Todos os meses</option></select></label>
+          <label class="filter-field"><span>Categoria</span><select id="categoryFilter" aria-label="Filtrar por categoria" disabled><option value="">Todas as categorias</option></select></label>
         </div>
       </section>
 
