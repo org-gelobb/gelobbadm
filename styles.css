@@ -366,6 +366,9 @@ select:focus, .search:focus, .payroll-schedule-select:focus { border-color: var(
 .login-page::before { position: absolute; z-index: -1; inset: -24px; background: radial-gradient(ellipse at 18% 24%, #b9e3f3 0, transparent 42%), radial-gradient(ellipse at 82% 76%, #d2edf7 0, transparent 48%), #f7fafc; content: ""; filter: blur(28px); transform: scale(1.04); }
 .login-card { display: grid; justify-items: center; width: min(100%, 400px); padding: 32px 28px 24px; border: 1px solid var(--line); border-radius: 18px; background: rgba(255, 255, 255, .55); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); text-align: center; }
 .login-logo { display: block; width: 112px; height: 112px; margin-bottom: 8px; object-fit: contain; }
+.login-loading { display: none; margin: 8px 0 4px; color: var(--muted); font-size: 14px; }
+.auth-checking .login-loading { display: block; }
+.auth-checking .login-card > :not(.login-logo):not(.login-loading) { display: none; }
 .login-heading { margin: 0; font-size: 20px; }
 .login-subheading { margin: 4px 0 24px; color: var(--muted); font-size: 13px; }
 .google-button { width: 100%; min-height: 42px; border-color: #c9ced8; font-weight: 500; }

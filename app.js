@@ -3609,5 +3609,7 @@
     if (file) importWorkbook(file);
     else setError('Solte um arquivo .xlsx, .xls ou .csv para importar.');
   });
-  void initializeAuthentication();
+  initializeAuthentication().finally(() => {
+    document.body.classList.remove('auth-checking');
+  });
 })();
