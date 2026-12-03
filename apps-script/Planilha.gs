@@ -173,7 +173,7 @@ function extendTotals(sheet, totalsRow, oldEnd, newEnd) {
 // ---------- Abas de cada mês ----------
 
 function normalizeName(name) {
-  return String(name).normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  return String(name).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 }
 
 // "SAÍDA - DEZ26", "SAÍDA-JUL26" → { month: 12, year: 2026 }
