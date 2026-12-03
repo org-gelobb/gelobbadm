@@ -640,7 +640,8 @@
     const canInvoice = hasPermission('invoice');
     const canPeople = hasPermission('people');
     const canSuppliers = hasPermission('suppliers');
-    elements.currentUserGreeting.textContent = currentUser ? currentUser.username : 'usuário';
+    const registeredFirstName = currentUser && currentUser.fullName ? currentUser.fullName.trim().split(/\s+/)[0] : '';
+    elements.currentUserGreeting.textContent = registeredFirstName || (currentUser ? currentUser.username : 'usuário');
     const username = currentUser ? currentUser.username : 'Usuário';
     const profileRole = currentUser && currentUser.isAdmin ? 'Administrador' : 'Usuário do painel';
     const profilePhotoUrl = currentUser && currentUser.profilePhotoUrl;
