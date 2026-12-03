@@ -12,6 +12,9 @@
  */
 
 var SECRET_PROPERTY = 'GELOBB_SECRET';
+// Opcional: a senha escrita direto no script (fica só no Apps Script, nunca no GitHub).
+// Vazio = usa a propriedade GELOBB_SECRET.
+var EMBEDDED_SECRET = '';
 var MONTHS = ['JAN', 'FEV', 'MAR', 'ABR', 'MAI', 'JUN', 'JUL', 'AGO', 'SET', 'OUT', 'NOV', 'DEZ'];
 var FIRST_DATA_ROW = 4;
 var ID_COLUMN = 12; // L
@@ -24,7 +27,7 @@ function doPost(e) {
   } catch (error) {
     return reply({ ok: false, error: 'Requisição inválida.' });
   }
-  var secret = String(PropertiesService.getScriptProperties().getProperty(SECRET_PROPERTY) || '').trim();
+  var secret = String(EMBEDDED_SECRET || PropertiesService.getScriptProperties().getProperty(SECRET_PROPERTY) || '').trim();
   if (!secret) {
     return reply({ ok: false, error: 'Este projeto do Apps Script não tem a propriedade GELOBB_SECRET. Rode a função configurarSenha neste mesmo projeto.' });
   }
