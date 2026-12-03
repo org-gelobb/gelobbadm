@@ -19,6 +19,10 @@ var MONTHS = ['JAN', 'FEV', 'MAR', 'ABR', 'MAI', 'JUN', 'JUL', 'AGO', 'SET', 'OU
 var FIRST_DATA_ROW = 4;
 var ID_COLUMN = 12; // L
 var EXTRA_ROWS = 50;
+// Aba única de vendas (tabela com cabeçalho na linha 1). Se existir, as vendas vão para ela;
+// se não existir, vão para uma aba por mês ("SAÍDA - DEZ26").
+var TABLE_TAB = 'Entradas';
+var TABLE_ID_HEADER = 'ID app de vendas';
 
 function doPost(e) {
   var body;
@@ -43,6 +47,7 @@ function doPost(e) {
     if (body.action === 'ping') return reply({ ok: true, name: ss.getName(), url: ss.getUrl() });
     if (body.action === 'upsert') return reply(upsertSale(ss, body.sale));
     if (body.action === 'delete') return reply(deleteSale(ss, body.id, body.hintTab));
+    if (body.action === 'dropEmptyMonthTab') return reply(dropEmptyMonthTab(ss, body.name));
     return reply({ ok: false, error: 'Ação desconhecida.' });
   } catch (error) {
     return reply({ ok: false, error: String((error && error.message) || error) });
@@ -90,6 +95,8 @@ function upsertSale(ss, sale) {
       !Array.isArray(sale.row) || sale.row.length !== 10) {
     throw new Error('Dados da venda incompletos.');
   }
+  var table = ss.getSheetByName(TABLE_TAB);
+  if (table) return upsertInTable(ss, table, sale);
   var target = getMonthSheet(ss, sale.date);
   var found = findSaleRow(ss, sale.id, sale.hintTab);
   if (found && found.sheet.getSheetId() === target.getSheetId()) {
@@ -103,12 +110,76 @@ function upsertSale(ss, sale) {
   return { ok: true, tab: target.getName(), row: row };
 }
 
+// Remove uma aba de mês ("SAÍDA - DEZ26") só se ela não tiver nenhuma venda.
+function dropEmptyMonthTab(ss, name) {
+  var sheet = typeof name === 'string' ? ss.getSheetByName(name) : null;
+  if (!sheet || !parseMonthTab(name)) return { ok: false, error: 'Aba de mês não encontrada.' };
+  var totals = totalsInfo(sheet);
+  var end = totals && totals.end < totals.row ? totals.end : sheet.getLastRow();
+  if (end >= FIRST_DATA_ROW) {
+    var values = sheet.getRange(FIRST_DATA_ROW, 1, end - FIRST_DATA_ROW + 1, ID_COLUMN).getValues();
+    var hasData = values.some(function (row) { return row.some(function (v) { return String(v).trim() !== ''; }); });
+    if (hasData) return { ok: false, error: 'A aba tem dados; nada foi removido.' };
+  }
+  ss.deleteSheet(sheet);
+  return { ok: true, removed: name };
+}
+
 function deleteSale(ss, id, hintTab) {
   if (!/^[0-9a-f-]{36}$/i.test(id || '')) throw new Error('Venda inválida.');
   var found = findSaleRow(ss, id, hintTab);
   if (!found) return { ok: true, notFound: true };
   found.sheet.deleteRow(found.row);
   return { ok: true, tab: found.sheet.getName() };
+}
+
+// ---------- Aba única "Entradas" ----------
+// Colunas: Data | Endereço | Gelo qtd | Gelo unit. | Gelo total | Água qtd | Água unit. | Água total |
+//          Resp. Entrega | Forma de pagamento | Observação | (L, oculta) ID app de vendas
+function upsertInTable(ss, table, sale) {
+  var f = sale.fields;
+  if (!f) throw new Error('Atualize o servidor do app de vendas (faltam os campos da venda).');
+  var found = findSaleRow(ss, sale.id, TABLE_TAB);
+  if (found && found.sheet.getSheetId() !== table.getSheetId()) {
+    found.sheet.deleteRow(found.row);
+    found = null;
+  }
+  var row = found ? found.row : nextTableRow(table);
+  var timeZone = ss.getSpreadsheetTimeZone() || 'America/Sao_Paulo';
+  var date = Utilities.parseDate(sale.date + ' ' + (f.time || '12:00:00'), timeZone, 'yyyy-MM-dd HH:mm:ss');
+  var ice = Number(f.iceQty) > 0;
+  var water = Number(f.waterQty) > 0;
+  table.getRange(row, 1, 1, 11).setValues([[
+    date,
+    f.address,
+    ice ? Number(f.iceQty) : '',
+    ice ? Number(f.iceUnit) : '',
+    ice ? Math.round(Number(f.iceQty) * Number(f.iceUnit) * 100) / 100 : '',
+    water ? Number(f.waterQty) : '',
+    water ? Number(f.waterUnit) : '',
+    water ? Math.round(Number(f.waterQty) * Number(f.waterUnit) * 100) / 100 : '',
+    f.seller,
+    f.payment,
+    f.notes || ''
+  ]]);
+  var header = table.getRange(1, ID_COLUMN);
+  if (header.getValue() !== TABLE_ID_HEADER) {
+    header.setValue(TABLE_ID_HEADER);
+    table.hideColumns(ID_COLUMN);
+  }
+  table.getRange(row, ID_COLUMN).setValue(sale.id);
+  return { ok: true, tab: table.getName(), row: row };
+}
+
+// Primeira linha depois da última venda (olha as colunas A e B).
+function nextTableRow(table) {
+  var lastRow = table.getLastRow();
+  if (lastRow < 2) return 2;
+  var values = table.getRange(2, 1, lastRow - 1, 2).getValues();
+  for (var i = values.length - 1; i >= 0; i--) {
+    if (String(values[i][0]).trim() !== '' || String(values[i][1]).trim() !== '') return i + 3;
+  }
+  return 2;
 }
 
 function writeSale(sheet, row, sale) {
@@ -135,12 +206,13 @@ function findSaleRow(ss, id, hintTab) {
   var hint = hintTab ? ss.getSheetByName(hintTab) : null;
   if (hint) sheets.push(hint);
   ss.getSheets().forEach(function (sheet) {
-    if (parseMonthTab(sheet.getName()) && (!hint || sheet.getSheetId() !== hint.getSheetId())) sheets.push(sheet);
+    var candidate = parseMonthTab(sheet.getName()) || sheet.getName() === TABLE_TAB;
+    if (candidate && (!hint || sheet.getSheetId() !== hint.getSheetId())) sheets.push(sheet);
   });
   for (var i = 0; i < sheets.length; i++) {
     var lastRow = sheets[i].getLastRow();
-    if (lastRow < FIRST_DATA_ROW) continue;
-    var cell = sheets[i].getRange(FIRST_DATA_ROW, ID_COLUMN, lastRow - FIRST_DATA_ROW + 1, 1)
+    if (lastRow < 2) continue;
+    var cell = sheets[i].getRange(2, ID_COLUMN, lastRow - 1, 1)
       .createTextFinder(id).matchEntireCell(true).findNext();
     if (cell) return { sheet: sheets[i], row: cell.getRow() };
   }

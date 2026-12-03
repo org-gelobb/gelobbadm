@@ -12,6 +12,13 @@ const PAYMENTS = {
   a_receber: 'À RECEBER',
   boleto: 'BOLETO'
 };
+const PAYMENT_LABELS = {
+  dinheiro: 'Dinheiro',
+  pix: 'Pix',
+  cartao: 'Cartão',
+  a_receber: 'A receber',
+  boleto: 'Boleto'
+};
 const SESSION_DAYS = 30;
 const SALE_COLUMNS = 'id, sale_date, employee_id, seller_name, address, ice_qty, ice_unit, water_qty, water_unit, payment, notes, sheet_status, sheet_error, sheet_tab, created_at, updated_at';
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -198,6 +205,24 @@ function sheetRow(sale) {
   ];
 }
 
+// Campos separados, para abas com outro layout (ex.: tabela "Entradas").
+function sheetFields(sale) {
+  const time = sale.created_at
+    ? new Intl.DateTimeFormat('en-GB', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }).format(new Date(sale.created_at))
+    : '12:00:00';
+  return {
+    time,
+    address: sale.address,
+    iceQty: Number(sale.ice_qty),
+    iceUnit: Number(sale.ice_unit),
+    waterQty: Number(sale.water_qty),
+    waterUnit: Number(sale.water_unit),
+    seller: sale.seller_name,
+    payment: PAYMENT_LABELS[sale.payment] || String(sale.payment),
+    notes: sale.notes || ''
+  };
+}
+
 // ---------- Planilha (Google Apps Script) ----------
 function sheetConfigured() {
   return Boolean(process.env.SHEETS_WEBHOOK_URL && process.env.SHEETS_WEBHOOK_SECRET);
@@ -237,7 +262,7 @@ async function syncSaleToSheet(client, sale) {
   let update;
   try {
     const result = await callSheet('upsert', {
-      sale: { id: sale.id, date: sale.sale_date, hintTab: sale.sheet_tab || '', row: sheetRow(sale) }
+      sale: { id: sale.id, date: sale.sale_date, hintTab: sale.sheet_tab || '', row: sheetRow(sale), fields: sheetFields(sale) }
     });
     update = { sheet_status: 'synced', sheet_error: null, sheet_tab: result.tab || null };
   } catch (error) {
@@ -304,6 +329,7 @@ module.exports = {
   parseSaleInput,
   saleTotal,
   sheetRow,
+  sheetFields,
   sheetConfigured,
   callSheet,
   syncSaleToSheet,
