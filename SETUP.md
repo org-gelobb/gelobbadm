@@ -116,7 +116,7 @@ Para o painel corrigir e excluir vendas na planilha, adicione também no projeto
 - `SHEETS_WEBHOOK_URL` e `SHEETS_WEBHOOK_SECRET`: os mesmos valores do passo 9.2.
 - `SALES_APP_URL` (opcional): o endereço do site dos funcionários, para o painel mostrar o link (ex.: `https://gelobb-vendas.vercel.app`).
 
-Cada push no GitHub publica os dois projetos. O painel ignora a pasta `vendas-app/` (`.vercelignore`), e o site dos funcionários só enxerga essa pasta. O arquivo `api/_lib/sales.js` existe nas duas pastas: ao alterar um, copie para o outro.
+Cada push no GitHub publica os dois projetos. O painel redireciona qualquer endereço `/vendas-app/...` para a página inicial (`redirects` no `vercel.json`), e o site dos funcionários só enxerga essa pasta. O arquivo `api/_lib/sales.js` existe nas duas pastas: ao alterar um, copie para o outro.
 
 ### 9.4 Uso no dia a dia
 

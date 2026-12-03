@@ -53,5 +53,17 @@
         }
       ]
     }
+  ],
+  "redirects": [
+    {
+      "source": "/vendas-app",
+      "destination": "/",
+      "permanent": false
+    },
+    {
+      "source": "/vendas-app/:path*",
+      "destination": "/",
+      "permanent": false
+    }
   ]
 }
