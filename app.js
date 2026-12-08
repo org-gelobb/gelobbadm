@@ -202,8 +202,6 @@
     logout: document.getElementById('logoutButton'),
     input: document.getElementById('fileInput'),
     status: document.getElementById('status'),
-    expensesTab: document.getElementById('expensesTab'),
-    salesTab: document.getElementById('salesTab'),
     year: document.getElementById('yearFilter'),
     month: document.getElementById('monthFilter'),
     category: document.getElementById('categoryFilter'),
@@ -259,6 +257,11 @@
   let contractToTerminate = null;
   let selectedTerminationFiles = [];
   let activeModule = 'expenses';
+  // Vendas: planilha do app (lida pelo servidor) + planilhas anexadas (salvas na área financeira).
+  let salesView = 'summary';
+  let salesSources = [];
+  let salesRepeated = 0;
+  const appSheet = { entries: [], loaded: false, request: 0, name: 'Planilha do app', url: '' };
   let currentPage = 1;
   const weekdayNames = [
     { index: 1, name: 'Segunda-feira' },
@@ -321,10 +324,17 @@
   function buildDashboardPayload(area) {
     if (area === 'finance') {
       return {
-        datasets: Object.fromEntries(Object.entries(datasets).map(([name, entries]) => [
+        datasets: {
+          expenses: datasets.expenses.map(entry => ({ ...entry, date: serializeDateOnly(entry.date) })),
+          sales: []
+        },
+        // Formato compacto: cada planilha pode ter milhares de vendas.
+        salesSources: salesSources.map(({ id, name, addedAt, entries }) => ({
+          id,
           name,
-          entries.map(entry => ({ ...entry, date: serializeDateOnly(entry.date) }))
-        ]))
+          addedAt,
+          rows: entries.map(entry => [serializeDateOnly(entry.date), entry.address, entry.amount, entry.payment, entry.region, entry.receipt])
+        }))
       };
     }
     if (area === 'people') {
@@ -402,12 +412,33 @@
     if (!data) return;
 
     if (area === 'finance') {
-      for (const moduleName of ['expenses', 'sales']) {
-        datasets[moduleName] = (data.payload.datasets[moduleName] || []).map(entry => ({
-          ...entry,
-          date: restoreDashboardDate(entry.date)
-        }));
+      const saved = data.payload.datasets || {};
+      datasets.expenses = (saved.expenses || []).map(entry => ({ ...entry, date: restoreDashboardDate(entry.date) }));
+      salesSources = (data.payload.salesSources || []).map(source => ({
+        id: source.id,
+        name: source.name,
+        addedAt: source.addedAt,
+        entries: source.rows.map(([date, address, amount, payment, region, receipt]) => ({
+          date: restoreDashboardDate(date), address, amount, payment, region, receipt
+        }))
+      }));
+      // Vendas importadas antes de existirem várias planilhas.
+      if (!salesSources.length && saved.sales && saved.sales.length) {
+        salesSources = [{
+          id: 'importada-antes',
+          name: 'Planilha importada anteriormente',
+          addedAt: '',
+          entries: saved.sales.map(entry => ({
+            date: restoreDashboardDate(entry.date),
+            address: entry.address || entry.description || 'Endereço não informado',
+            amount: entry.amount,
+            payment: entry.payment || '',
+            region: entry.region || entry.category || '',
+            receipt: entry.receipt || ''
+          }))
+        }];
       }
+      rebuildSales();
       return;
     }
 
@@ -667,8 +698,8 @@
     elements.homeInvoice.hidden = !canInvoice;
     const isAdmin = Boolean(currentUser && currentUser.isAdmin);
     elements.sidebarFinanceGroup.hidden = !canFinance && !canInvoice && !isAdmin;
-    salesApp.sidebarLink.hidden = !isAdmin;
-    if (!isAdmin) salesApp.page.hidden = true;
+    salesApp.salesTab.hidden = !isAdmin;
+    salesApp.employeesTab.hidden = !isAdmin;
     elements.sidebarCompras.hidden = !canFinance;
     elements.sidebarVendas.hidden = !canFinance;
     elements.sidebarNotasFiscais.hidden = !canInvoice;
@@ -1158,6 +1189,10 @@
   }
 
   function showModule(module) {
+    if (module === 'sales') {
+      showSales('summary');
+      return;
+    }
     if (!hasPermission('finance')) {
       showAccessDenied('Financeiro');
       return;
@@ -1175,7 +1210,7 @@
     elements.contractsPage.hidden = true;
     elements.accountPage.hidden = true;
     elements.home.hidden = false;
-    setSidebarSelection(module === 'sales' ? 'sales' : 'purchases');
+    setSidebarSelection('purchases');
     setError('');
     syncModule();
     elements.upload.focus();
@@ -1254,7 +1289,6 @@
     finance: ['Financeiro'],
     purchases: ['Financeiro', 'Compras'],
     sales: ['Financeiro', 'Vendas'],
-    salesApp: ['Financeiro', 'App de vendas'],
     invoice: ['Financeiro', 'Notas fiscais'],
     people: ['Gestão de pessoas'],
     timesheet: ['Gestão de pessoas', 'Folha de ponto'],
@@ -1295,15 +1329,19 @@
     updateSidebarExpanded();
   }
 
-  // ---------- App de vendas (acesso master do administrador) ----------
+  // ---------- Vendas (lançamentos e funcionários: acesso master do administrador) ----------
   const salesApp = {
     page: document.getElementById('salesAppPage'),
-    sidebarLink: document.getElementById('sidebarSalesApp'),
     sheetStatus: document.getElementById('salesSheetStatus'),
+    header: document.getElementById('salesArea'),
+    areaStatus: document.getElementById('salesAreaStatus'),
+    summaryTab: document.getElementById('salesSummaryTab'),
     salesTab: document.getElementById('salesAppSalesTab'),
     employeesTab: document.getElementById('salesAppEmployeesTab'),
+    sourcesTab: document.getElementById('salesSourcesTab'),
     salesPanel: document.getElementById('salesAppSalesPanel'),
     employeesPanel: document.getElementById('salesAppEmployeesPanel'),
+    sourcesPanel: document.getElementById('salesSourcesPanel'),
     month: document.getElementById('salesAppMonth'),
     refresh: document.getElementById('salesAppRefresh'),
     summary: document.getElementById('salesAppSummary'),
@@ -1374,84 +1412,51 @@
     return `${day}/${month}/${year}`;
   }
 
-  function setSalesAppTab(view) {
-    const salesView = view !== 'employees';
-    salesApp.salesPanel.hidden = !salesView;
-    salesApp.employeesPanel.hidden = salesView;
-    salesApp.salesTab.setAttribute('aria-selected', String(salesView));
-    salesApp.employeesTab.setAttribute('aria-selected', String(!salesView));
-    if (!salesView) loadSalesEmployees();
-  }
-
-  function showSalesApp() {
-    if (!currentUser || !currentUser.isAdmin) {
-      showAccessDenied('App de vendas');
+  // Área única de vendas. Abas: summary (painel), entries e employees (só administrador), sources (planilhas).
+  function showSales(view) {
+    if (!hasPermission('finance')) {
+      showAccessDenied('Financeiro');
       return;
     }
+    const adminOnly = view === 'entries' || view === 'employees';
+    const entering = salesApp.header.hidden;
+    salesView = adminOnly && !currentUser.isAdmin ? 'summary' : view;
+    activeModule = 'sales';
     closeSidebar();
     homePage.hidden = true;
     financePage.hidden = true;
     elements.peoplePage.hidden = true;
     elements.supplierPage.hidden = true;
-    moduleView.hidden = true;
+    moduleView.hidden = salesView !== 'summary';
     elements.invoicePage.hidden = true;
     elements.timesheetPage.hidden = true;
     elements.payrollPage.hidden = true;
     elements.contractsPage.hidden = true;
     elements.accountPage.hidden = true;
     elements.home.hidden = false;
-    setSidebarSelection('salesApp');
+    setSidebarSelection('sales');
     setError('');
-    if (!salesApp.month.value) {
-      const today = new Date();
-      salesApp.month.value = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`;
+    [
+      [salesApp.summaryTab, 'summary', null],
+      [salesApp.salesTab, 'entries', salesApp.salesPanel],
+      [salesApp.employeesTab, 'employees', salesApp.employeesPanel],
+      [salesApp.sourcesTab, 'sources', salesApp.sourcesPanel]
+    ].forEach(([tab, key, panel]) => {
+      tab.setAttribute('aria-selected', String(salesView === key));
+      if (panel) panel.hidden = salesView !== key;
+    });
+    if (salesView === 'summary') syncModule();
+    if (salesView === 'sources') renderSalesSources();
+    if (salesView === 'employees') loadSalesEmployees();
+    if (salesView === 'entries') {
+      if (!salesApp.month.value) {
+        const today = new Date();
+        salesApp.month.value = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`;
+      }
+      closeSaleEditor();
+      loadSalesAppSales();
     }
-    setSalesAppTab('sales');
-    closeSaleEditor();
-    loadSalesSheetStatus();
-    loadSalesAppSales();
-    salesApp.salesTab.focus();
-  }
-
-  async function loadSalesSheetStatus() {
-    const node = salesApp.sheetStatus;
-    node.className = 'sales-sheet-status';
-    node.textContent = 'Verificando a planilha…';
-    try {
-      const result = await salesAdminRequest('GET', '?view=sheet');
-      const appLink = document.getElementById('salesAppLink');
-      appLink.replaceChildren();
-      if (result.salesAppUrl) {
-        const link = document.createElement('a');
-        link.href = result.salesAppUrl;
-        link.target = '_blank';
-        link.rel = 'noopener noreferrer';
-        link.textContent = `Abrir o app dos funcionários (${result.salesAppUrl.replace('https://', '')})`;
-        appLink.append(link);
-      }
-      node.replaceChildren();
-      if (!result.configured) {
-        node.classList.add('warning');
-        node.textContent = 'Planilha não conectada: siga o passo “App de vendas” do SETUP.md.';
-        return;
-      }
-      if (!result.ok) {
-        node.classList.add('warning');
-        node.textContent = `Planilha com problema: ${result.error}${result.diagnostic ? ` (${result.diagnostic})` : ''}`;
-        return;
-      }
-      node.classList.add('ok');
-      node.append('Planilha conectada: ');
-      const link = document.createElement('a');
-      link.href = /^https:\/\/docs\.google\.com\//.test(result.url) ? result.url : '#';
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-      link.textContent = result.name || 'abrir planilha';
-      node.append(link);
-    } catch (error) {
-      node.classList.add('warning');
-      node.textContent = error.message;
-    }
+    if (entering) loadAppSheet();
   }
 
   async function loadSalesAppSales() {
@@ -1568,6 +1573,7 @@
           ? 'Venda enviada para a planilha.'
           : `A planilha recusou: ${result.sale.sheetError || 'erro desconhecido'}`, result.sale.sheetStatus === 'synced');
       }
+      loadAppSheet();
       await loadSalesAppSales();
     } catch (error) {
       button.disabled = false;
@@ -1611,6 +1617,7 @@
       salesStatusMessage(salesApp.status, result.sale.sheetStatus === 'synced'
         ? 'Venda corrigida no app e na planilha.'
         : `Venda corrigida no app, mas a planilha recusou: ${result.sale.sheetError || 'erro desconhecido'}. Use “Reenviar”.`, result.sale.sheetStatus === 'synced');
+      loadAppSheet();
       await loadSalesAppSales();
     } catch (error) {
       salesStatusMessage(salesApp.editStatus, error.message);
@@ -1750,17 +1757,30 @@
     }
   });
 
-  salesApp.sidebarLink.addEventListener('click', showSalesApp);
-  salesApp.salesTab.addEventListener('click', () => setSalesAppTab('sales'));
-  salesApp.employeesTab.addEventListener('click', () => setSalesAppTab('employees'));
+  salesApp.summaryTab.addEventListener('click', () => showSales('summary'));
+  salesApp.salesTab.addEventListener('click', () => showSales('entries'));
+  salesApp.employeesTab.addEventListener('click', () => showSales('employees'));
+  salesApp.sourcesTab.addEventListener('click', () => showSales('sources'));
+  const salesFileInput = document.getElementById('salesFileInput');
+  document.getElementById('salesAttachButton').addEventListener('click', () => salesFileInput.click());
+  salesFileInput.addEventListener('change', () => {
+    const files = [...salesFileInput.files];
+    salesFileInput.value = '';
+    attachSalesFiles(files);
+  });
+  document.getElementById('salesRefreshButton').addEventListener('click', () => {
+    loadAppSheet();
+    if (salesView === 'entries') loadSalesAppSales();
+  });
+  document.getElementById('salesSourcesList').addEventListener('click', event => {
+    const button = event.target.closest('[data-remove-source]');
+    if (button) removeSalesSource(button.dataset.removeSource);
+  });
   salesApp.month.addEventListener('change', () => {
     closeSaleEditor();
     loadSalesAppSales();
   });
-  salesApp.refresh.addEventListener('click', () => {
-    loadSalesSheetStatus();
-    loadSalesAppSales();
-  });
+  salesApp.refresh.addEventListener('click', () => loadSalesAppSales());
 
   // ---------- Avisos de contas ----------
   const billElements = {
@@ -2082,7 +2102,6 @@
       [elements.sidebarFinanceiro, 'finance'],
       [elements.sidebarCompras, 'purchases'],
       [elements.sidebarVendas, 'sales'],
-      [document.getElementById('sidebarSalesApp'), 'salesApp'],
       [elements.sidebarNotasFiscais, 'invoice'],
       [elements.sidebarGestaoPessoas, 'people'],
       [elements.sidebarPonto, 'timesheet'],
@@ -2098,11 +2117,12 @@
       if (active) button.setAttribute('aria-current', 'page');
       else button.removeAttribute('aria-current');
     });
-    elements.sidebarFinanceiro.classList.toggle('group-active', section === 'purchases' || section === 'sales' || section === 'salesApp' || section === 'invoice');
-    document.getElementById('salesAppPage').hidden = section !== 'salesApp';
+    elements.sidebarFinanceiro.classList.toggle('group-active', section === 'purchases' || section === 'sales' || section === 'invoice');
+    salesApp.header.hidden = section !== 'sales';
+    salesApp.page.hidden = section !== 'sales' || salesView === 'summary';
     elements.sidebarGestaoPessoas.classList.toggle('group-active', section === 'timesheet' || section === 'payroll' || section === 'collaboratorContracts');
     elements.sidebarContratos.classList.toggle('group-active', section === 'supplierManagement' || section === 'supplierContracts');
-    if (['purchases', 'sales', 'salesApp', 'invoice'].includes(section)) elements.sidebarFinanceGroup.classList.add('expanded');
+    if (['purchases', 'sales', 'invoice'].includes(section)) elements.sidebarFinanceGroup.classList.add('expanded');
     if (['timesheet', 'payroll', 'collaboratorContracts'].includes(section)) elements.sidebarPeopleGroup.classList.add('expanded');
     if (section === 'supplierContracts') elements.sidebarSupplierGroup.classList.add('expanded');
     updateFinanceExpanded();
@@ -3451,10 +3471,11 @@
       if (parts && parts.y >= 1900) return new Date(parts.y, parts.m - 1, parts.d);
     }
     const text = String(value ?? '').trim();
-    let match = text.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+    let match = text.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})(?=$|[\s,])/);
     if (match) {
-      const date = new Date(Number(match[3]), Number(match[2]) - 1, Number(match[1]));
-      return Number(match[3]) >= 1900 && date.getFullYear() === Number(match[3]) && date.getMonth() === Number(match[2]) - 1 && date.getDate() === Number(match[1]) ? date : null;
+      const year = match[3].length === 2 ? 2000 + Number(match[3]) : Number(match[3]);
+      const date = new Date(year, Number(match[2]) - 1, Number(match[1]));
+      return year >= 1900 && date.getFullYear() === year && date.getMonth() === Number(match[2]) - 1 && date.getDate() === Number(match[1]) ? date : null;
     }
     match = text.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
     if (match) {
@@ -3465,13 +3486,19 @@
   }
 
   function setError(message = '') {
-    elements.status.classList.remove('info');
-    elements.status.textContent = message;
+    showStatus(message, false);
   }
 
   function setInfo(message) {
-    elements.status.classList.add('info');
-    elements.status.textContent = message;
+    showStatus(message, true);
+  }
+
+  function showStatus(message, info) {
+    const target = activeModule === 'sales' ? salesApp.areaStatus : elements.status;
+    [elements.status, salesApp.areaStatus].forEach(node => {
+      node.classList.toggle('info', info);
+      node.textContent = node === target ? message : '';
+    });
   }
 
   function findHeader(headers, names) {
@@ -3482,140 +3509,389 @@
     return index < 0 ? '' : String(row[index] ?? '').trim();
   }
 
-  async function importWorkbook(file, module = activeModule) {
+  async function importWorkbook(file) {
     setError('');
     if (!file) return;
     try {
-      if (!window.XLSX && !(await xlsxReady)) {
-        throw new Error('Não foi possível carregar o leitor de planilhas. Verifique sua conexão e tente importar novamente.');
-      }
-      const workbook = XLSX.read(await file.arrayBuffer(), { cellDates: true });
-      const sheetNames = module === 'expenses'
-        ? [workbook.SheetNames.find(name => normalize(name) === 'lancamentos') || (workbook.SheetNames.length === 1 ? workbook.SheetNames[0] : null)].filter(Boolean)
-        : workbook.SheetNames.filter(name => normalize(name).startsWith('saida'));
-      if (module === 'sales' && !sheetNames.length) {
-        const salesSheet = workbook.SheetNames.find(name => normalize(name) === 'vendas') || (workbook.SheetNames.length === 1 ? workbook.SheetNames[0] : null);
-        if (salesSheet) sheetNames.push(salesSheet);
-      }
-      if (!sheetNames.length) throw new Error(module === 'expenses'
-        ? 'A planilha de despesas precisa conter a aba “Lançamentos”.'
-        : 'Não encontrei abas “SAÍDA” ou “Vendas” na planilha.');
-
+      const workbook = await readWorkbook(file);
+      const sheetName = workbook.SheetNames.find(name => normalize(name) === 'lancamentos') || (workbook.SheetNames.length === 1 ? workbook.SheetNames[0] : null);
+      if (!sheetName) throw new Error('A planilha de despesas precisa conter a aba “Lançamentos”.');
+      const rows = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], { header: 1, defval: '', raw: true });
+      if (!rows[0]) throw new Error(`Não encontrei os cabeçalhos na aba “${sheetName}”.`);
+      const headers = rows[0].map(normalize);
+      const indexes = {
+        date: findHeader(headers, ['data']),
+        description: findHeader(headers, ['descricao']),
+        category: findHeader(headers, ['categoria']),
+        payment: findHeader(headers, ['forma de pagamento', 'pagamento']),
+        amount: findHeader(headers, ['valor']),
+        receipt: findHeader(headers, ['comprovante']),
+        notes: findHeader(headers, ['observacoes'])
+      };
+      if (indexes.date < 0 || indexes.amount < 0) throw new Error('A aba “Lançamentos” precisa ter as colunas Data e Valor.');
       const parsed = [];
-      let skippedInvalidDate = 0;
-      for (const sheetName of sheetNames) {
-        const rows = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], { header: 1, defval: '', raw: true });
-        const headerRowIndex = module === 'expenses'
-          ? 0
-          : rows.findIndex(row => {
-            const candidate = row.map(normalize);
-            return findHeader(candidate, ['data']) >= 0 &&
-              findHeader(candidate, ['valor', 'total', 'venda']) >= 0 &&
-              (findHeader(candidate, ['endereco', 'address']) >= 0 || findHeader(candidate, ['comprador', 'cliente', 'nome do cliente']) >= 0);
-          });
-        if (headerRowIndex < 0 || !rows[headerRowIndex]) {
-          if (module === 'sales') continue;
-          throw new Error(`Não encontrei os cabeçalhos na aba “${sheetName}”.`);
-        }
-        const headers = rows[headerRowIndex].map(normalize);
-        const dateIndex = findHeader(headers, ['data']);
-        if (module === 'expenses') {
-          const indexes = {
-            date: dateIndex,
-            description: findHeader(headers, ['descricao']),
-            category: findHeader(headers, ['categoria']),
-            payment: findHeader(headers, ['forma de pagamento', 'pagamento']),
-            amount: findHeader(headers, ['valor']),
-            receipt: findHeader(headers, ['comprovante']),
-            notes: findHeader(headers, ['observacoes'])
-          };
-          if (indexes.date < 0 || indexes.amount < 0) throw new Error('A aba “Lançamentos” precisa ter as colunas Data e Valor.');
-          for (const row of rows.slice(headerRowIndex + 1)) {
-            const amount = parseAmount(row[indexes.amount]);
-            const date = parseDate(row[indexes.date]);
-            if (!(amount > 0) || !date) continue;
-            parsed.push({
-              date,
-              description: valueAt(row, indexes.description),
-              category: valueAt(row, indexes.category) || 'Sem categoria',
-              payment: valueAt(row, indexes.payment),
-              amount,
-              receipt: valueAt(row, indexes.receipt),
-              notes: valueAt(row, indexes.notes),
-              region: ''
-            });
-          }
-          continue;
-        }
-
-        const indexes = {
-          address: findHeader(headers, ['endereco', 'address']),
-          city: findHeader(headers, ['cidade', 'municipio', 'city']),
-          state: findHeader(headers, ['estado', 'uf', 'state']),
-          region: findHeader(headers, ['bairro', 'regiao', 'region']),
-          payment: findHeader(headers, ['forma de pagamento', 'pagamento']),
-          receipt: findHeader(headers, ['comprovante'])
-        };
-        const totalIndexes = headers.reduce((result, header, index) => {
-          if (header === 'valor total') result.push(index);
-          return result;
-        }, []);
-        const amountIndexes = totalIndexes.length
-          ? totalIndexes
-          : [findHeader(headers, ['valor da venda', 'valor vendido', 'total da venda', 'valor', 'total', 'venda'])].filter(index => index >= 0);
-        if (dateIndex < 0 || !amountIndexes.length || indexes.address < 0) {
-          throw new Error(`A aba “${sheetName}” precisa ter as colunas Data, Endereço e Valor.`);
-        }
-        for (const row of rows.slice(headerRowIndex + 1)) {
-          const amount = amountIndexes.reduce((sum, index) => sum + parseAmount(row[index]), 0);
-          const date = parseDate(row[dateIndex]);
-          if (!(amount > 0)) continue;
-          if (!date) {
-            skippedInvalidDate += 1;
-            continue;
-          }
-          const address = valueAt(row, indexes.address);
-          const explicitRegion = valueAt(row, indexes.region) ||
-            [valueAt(row, indexes.city), valueAt(row, indexes.state)].filter(Boolean).join(', ');
-          const region = explicitRegion || 'Centro de São Paulo (aproximado)';
-          parsed.push({
-            date,
-            description: address || 'Endereço não informado',
-            address: address || 'Endereço não informado',
-            category: region,
-            payment: valueAt(row, indexes.payment),
-            amount,
-            receipt: valueAt(row, indexes.receipt),
-            notes: '',
-            region
-          });
-        }
+      for (const row of rows.slice(1)) {
+        const amount = parseAmount(row[indexes.amount]);
+        const date = parseDate(row[indexes.date]);
+        if (!(amount > 0) || !date) continue;
+        parsed.push({
+          date,
+          description: valueAt(row, indexes.description),
+          category: valueAt(row, indexes.category) || 'Sem categoria',
+          payment: valueAt(row, indexes.payment),
+          amount,
+          receipt: valueAt(row, indexes.receipt),
+          notes: valueAt(row, indexes.notes),
+          region: ''
+        });
       }
       parsed.sort((a, b) => b.date - a.date);
-      if (!parsed.length) throw new Error('Não encontrei vendas com data válida e valor maior que zero na planilha.');
-      const previousData = datasets[module];
-      datasets[module] = parsed;
+      if (!parsed.length) throw new Error('Não encontrei lançamentos com data válida e valor maior que zero na planilha.');
+      const previousData = datasets.expenses;
+      datasets.expenses = parsed;
       try {
         await saveDashboardArea('finance');
       } catch (saveError) {
-        datasets[module] = previousData;
+        datasets.expenses = previousData;
         throw saveError;
       }
-      activeModule = module;
-      syncModule();
-      populateFilters();
-      elements.search.disabled = false;
+      if (activeModule === 'expenses') syncModule();
       setError('');
-      if (module === 'sales') {
-        const skippedMessages = [];
-        if (skippedInvalidDate) skippedMessages.push(`${number.format(skippedInvalidDate)} linhas com data inválida ignoradas`);
-        setInfo(`${number.format(parsed.length)} vendas importadas de ${number.format(sheetNames.length)} abas. Os endereços são exibidos sem mascaramento.${skippedMessages.length ? ` ${skippedMessages.join('; ')}.` : ''}`);
-      }
-      render();
     } catch (error) {
       setError(error instanceof Error ? error.message : 'Ocorreu um erro ao ler a planilha.');
     } finally {
       elements.input.value = '';
+    }
+  }
+
+  async function readWorkbook(file) {
+    if (!window.XLSX && !(await xlsxReady)) {
+      throw new Error('Não foi possível carregar o leitor de planilhas. Verifique sua conexão e tente novamente.');
+    }
+    // CSV: lê as células como texto para não trocar dia e mês (o leitor assumiria o formato americano).
+    const options = /\.csv$/i.test(file.name) ? { raw: true, codepage: 65001 } : { cellDates: true };
+    return XLSX.read(await file.arrayBuffer(), options);
+  }
+
+  // ---------- Vendas: planilha do app + planilhas anexadas ----------
+  // <sales-parser>
+  function isPlausibleSaleDate(date) {
+    return Boolean(date) && date.getFullYear() >= 2000 && date.getFullYear() <= new Date().getFullYear() + 1;
+  }
+
+  function parseSalesRows(rows) {
+    const totalColumns = headers => headers.reduce((result, header, index) => {
+      if (header === 'valor total' || header.endsWith(' valor total')) result.push(index);
+      return result;
+    }, []);
+    const headerRowIndex = rows.findIndex(row => {
+      const candidate = row.map(normalize);
+      return findHeader(candidate, ['data']) >= 0 &&
+        findHeader(candidate, ['endereco', 'address', 'comprador', 'cliente', 'nome do cliente']) >= 0 &&
+        (totalColumns(candidate).length > 0 || findHeader(candidate, ['valor', 'total', 'venda']) >= 0);
+    });
+    if (headerRowIndex < 0) return { entries: [], skipped: 0 };
+
+    const headers = rows[headerRowIndex].map(normalize);
+    const dateIndex = findHeader(headers, ['data']);
+    const addressIndex = [['endereco', 'address'], ['comprador', 'cliente', 'nome do cliente']]
+      .map(names => findHeader(headers, names)).find(index => index >= 0);
+    const indexes = {
+      city: findHeader(headers, ['cidade', 'municipio', 'city']),
+      state: findHeader(headers, ['estado', 'uf', 'state']),
+      region: findHeader(headers, ['bairro', 'regiao', 'region']),
+      payment: findHeader(headers, ['forma de pagamento', 'pagamento']),
+      receipt: findHeader(headers, ['comprovante'])
+    };
+    const totals = totalColumns(headers);
+    const amountIndexes = totals.length
+      ? totals
+      : [findHeader(headers, ['valor da venda', 'valor vendido', 'total da venda', 'valor', 'total', 'venda'])];
+    const entries = [];
+    let skipped = 0;
+    for (const row of rows.slice(headerRowIndex + 1)) {
+      const amount = Math.round(amountIndexes.reduce((sum, index) => sum + parseAmount(row[index]), 0) * 100) / 100;
+      if (!(amount > 0)) continue;
+      const address = valueAt(row, addressIndex);
+      const date = parseDate(row[dateIndex]);
+      if (!isPlausibleSaleDate(date)) {
+        // Sem data e sem endereço é a linha de totais no fim da aba.
+        if (address) skipped += 1;
+        continue;
+      }
+      entries.push({
+        date,
+        address: address || 'Endereço não informado',
+        region: valueAt(row, indexes.region) ||
+          [valueAt(row, indexes.city), valueAt(row, indexes.state)].filter(Boolean).join(', ') ||
+          'Centro de São Paulo (aproximado)',
+        payment: valueAt(row, indexes.payment),
+        amount,
+        receipt: valueAt(row, indexes.receipt)
+      });
+    }
+    return { entries, skipped };
+  }
+
+  // Abas lidas, na ordem de preferência: a tabela do app, as abas de cada mês, "Vendas" e, por fim,
+  // qualquer aba com as colunas de venda. O primeiro grupo que tiver vendas vale.
+  function parseSalesWorkbook(workbook) {
+    const groups = [
+      name => name === 'entradas',
+      name => name.startsWith('saida'),
+      name => name === 'vendas',
+      () => true
+    ];
+    let skipped = 0;
+    for (const matches of groups) {
+      const result = { entries: [], skipped: 0, tabs: 0 };
+      for (const name of workbook.SheetNames.filter(sheet => matches(normalize(sheet)))) {
+        const rows = XLSX.utils.sheet_to_json(workbook.Sheets[name], { header: 1, defval: '', raw: true });
+        const parsed = parseSalesRows(rows);
+        if (parsed.entries.length) result.tabs += 1;
+        result.entries = result.entries.concat(parsed.entries);
+        result.skipped += parsed.skipped;
+      }
+      if (result.entries.length) return result;
+      skipped = Math.max(skipped, result.skipped);
+    }
+    throw new Error(skipped
+      ? 'as vendas encontradas estão sem data válida.'
+      : 'não encontrei vendas. A aba precisa ter as colunas Data, Endereço e Valor total.');
+  }
+
+  // Junta as fontes. A mesma venda (data, endereço e valor) em duas planilhas conta uma vez;
+  // vendas iguais dentro da mesma planilha são vendas diferentes e contam todas.
+  function mergeSalesSources(sources) {
+    const counts = new Map();
+    const merged = [];
+    let repeated = 0;
+    for (const source of sources) {
+      const inSource = new Map();
+      for (const entry of source.entries) {
+        const key = `${entry.date.getFullYear()}-${entry.date.getMonth()}-${entry.date.getDate()}|${normalize(entry.address)}|${entry.amount.toFixed(2)}`;
+        const seen = (inSource.get(key) || 0) + 1;
+        inSource.set(key, seen);
+        if (seen <= (counts.get(key) || 0)) {
+          repeated += 1;
+          continue;
+        }
+        merged.push({
+          ...entry,
+          description: entry.address,
+          category: entry.region,
+          notes: '',
+          source: source.name
+        });
+      }
+      inSource.forEach((count, key) => counts.set(key, Math.max(count, counts.get(key) || 0)));
+    }
+    merged.sort((a, b) => b.date - a.date);
+    return { entries: merged, repeated };
+  }
+  // </sales-parser>
+
+  function rebuildSales() {
+    const { entries, repeated } = mergeSalesSources([
+      { name: 'App de vendas', entries: appSheet.entries },
+      ...salesSources
+    ]);
+    datasets.sales = entries;
+    salesRepeated = repeated;
+    renderSalesSources();
+  }
+
+  function refreshSalesView() {
+    rebuildSales();
+    if (activeModule !== 'sales' || moduleView.hidden) return;
+    const showingAllYears = elements.year.value === '' && elements.year.options.length > 1;
+    const page = currentPage;
+    syncModule();
+    if (showingAllYears) {
+      elements.year.value = '';
+      currentPage = page;
+      render();
+    }
+  }
+
+  async function loadAppSheet() {
+    const request = ++appSheet.request;
+    const node = salesApp.sheetStatus;
+    const refreshButton = document.getElementById('salesRefreshButton');
+    refreshButton.disabled = true;
+    node.className = 'sales-sheet-status';
+    node.textContent = 'Lendo a planilha do app…';
+    try {
+      const result = await salesAdminRequest('GET', '?view=rows');
+      if (request !== appSheet.request) return;
+      const appLink = document.getElementById('salesAppLink');
+      appLink.replaceChildren();
+      if (result.salesAppUrl) {
+        const link = document.createElement('a');
+        link.href = result.salesAppUrl;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.textContent = 'Abrir o app dos funcionários';
+        appLink.append(link);
+      }
+      if (!result.configured) throw new Error('Planilha do app não conectada: siga o passo “App de vendas” do SETUP.md.');
+      if (!result.ok) throw new Error(`Planilha do app com problema: ${result.error}${result.diagnostic ? ` (${result.diagnostic})` : ''}`);
+      const entries = [];
+      let skipped = 0;
+      for (const [rawDate, address, iceTotal, waterTotal, payment] of result.rows) {
+        const amount = Math.round((parseAmount(iceTotal) + parseAmount(waterTotal)) * 100) / 100;
+        const date = parseDate(rawDate);
+        if (!(amount > 0)) continue;
+        if (!isPlausibleSaleDate(date)) {
+          skipped += 1;
+          continue;
+        }
+        entries.push({
+          date,
+          address: String(address || '').trim() || 'Endereço não informado',
+          region: 'Centro de São Paulo (aproximado)',
+          payment: String(payment || ''),
+          amount,
+          receipt: ''
+        });
+      }
+      const firstLoad = !appSheet.loaded;
+      appSheet.loaded = true;
+      appSheet.entries = entries;
+      appSheet.name = result.name || 'Planilha do app';
+      appSheet.url = /^https:\/\/docs\.google\.com\//.test(result.url) ? result.url : '';
+      node.replaceChildren();
+      node.classList.add(skipped ? 'warning' : 'ok');
+      node.append('Planilha do app: ');
+      const name = document.createElement(appSheet.url ? 'a' : 'span');
+      if (appSheet.url) {
+        name.href = appSheet.url;
+        name.target = '_blank';
+        name.rel = 'noopener noreferrer';
+      }
+      name.textContent = appSheet.name;
+      node.append(name, ` · ${number.format(entries.length)} ${entries.length === 1 ? 'venda' : 'vendas'}`);
+      if (skipped) node.append(` · ${number.format(skipped)} sem data válida`);
+      // Na primeira leitura, o filtro vai para o ano mais recente.
+      if (firstLoad && activeModule === 'sales') elements.year.replaceChildren(new Option('Ano', ''));
+      refreshSalesView();
+    } catch (error) {
+      if (request !== appSheet.request) return;
+      node.className = 'sales-sheet-status warning';
+      node.textContent = error.message;
+    } finally {
+      if (request === appSheet.request) refreshButton.disabled = false;
+    }
+  }
+
+  function renderSalesSources() {
+    const list = document.getElementById('salesSourcesList');
+    const addRow = (titleText, entries, details, link, sourceId) => {
+      const item = document.createElement('div');
+      item.className = 'account-user';
+      const heading = document.createElement('div');
+      heading.className = 'account-user-heading';
+      const title = document.createElement('h3');
+      if (link) {
+        const anchor = document.createElement('a');
+        anchor.href = link;
+        anchor.target = '_blank';
+        anchor.rel = 'noopener noreferrer';
+        anchor.textContent = titleText;
+        title.append(anchor);
+      } else {
+        title.textContent = titleText;
+      }
+      const meta = document.createElement('span');
+      const years = [...new Set(entries.map(entry => entry.date.getFullYear()))].sort((a, b) => a - b);
+      meta.textContent = [`${number.format(entries.length)} ${entries.length === 1 ? 'venda' : 'vendas'}`, years.join(', '), details].filter(Boolean).join(' · ');
+      heading.append(title, meta);
+      if (sourceId) {
+        const remove = document.createElement('button');
+        remove.type = 'button';
+        remove.className = 'contract-end-button';
+        remove.dataset.removeSource = sourceId;
+        remove.setAttribute('aria-label', `Remover a planilha ${titleText}`);
+        remove.textContent = 'Remover';
+        heading.append(remove);
+      }
+      item.append(heading);
+      list.append(item);
+    };
+    list.replaceChildren();
+    addRow(appSheet.name, appSheet.entries, 'principal, lida automaticamente', appSheet.url, '');
+    salesSources.forEach(source => addRow(source.name, source.entries,
+      source.addedAt ? `anexada em ${formatIsoDate(source.addedAt)}` : '', '', source.id));
+    document.getElementById('salesSourcesCount').textContent = `${number.format(salesSources.length)} ${salesSources.length === 1 ? 'anexada' : 'anexadas'}`;
+    document.getElementById('salesRepeatedNote').textContent = salesRepeated
+      ? `${number.format(salesRepeated)} ${salesRepeated === 1 ? 'venda repetida' : 'vendas repetidas'} entre planilhas (mesma data, endereço e valor) ${salesRepeated === 1 ? 'foi contada' : 'foram contadas'} uma vez só.`
+      : '';
+  }
+
+  // Só um salvamento por vez: a gravação usa o número de versão do banco.
+  let salesSourcesBusy = false;
+  async function changeSalesSources(change) {
+    if (salesSourcesBusy) throw new Error('Aguarde: outra planilha ainda está sendo salva.');
+    salesSourcesBusy = true;
+    const previous = salesSources;
+    const attachButton = document.getElementById('salesAttachButton');
+    attachButton.disabled = true;
+    try {
+      await change();
+      if (salesSources !== previous) await saveDashboardArea('finance');
+    } catch (error) {
+      salesSources = previous;
+      throw error;
+    } finally {
+      salesSourcesBusy = false;
+      attachButton.disabled = false;
+      refreshSalesView();
+    }
+  }
+
+  async function attachSalesFiles(files) {
+    if (!files.length) return;
+    const done = [];
+    const problems = [];
+    setInfo('Lendo planilhas…');
+    try {
+      await changeSalesSources(async () => {
+        let next = salesSources;
+        for (const file of files) {
+          try {
+            if (!/\.(xlsx|xls|csv)$/i.test(file.name)) throw new Error('use um arquivo .xlsx, .xls ou .csv.');
+            if (file.size > 25 * 1024 * 1024) throw new Error('o arquivo passa de 25 MB.');
+            const { entries, skipped } = parseSalesWorkbook(await readWorkbook(file));
+            const name = file.name.replace(/\.(xlsx|xls|csv)$/i, '');
+            // Anexar de novo um arquivo com o mesmo nome troca o anterior.
+            next = next.filter(source => normalize(source.name) !== normalize(name));
+            next = next.concat({ id: crypto.randomUUID(), name, addedAt: serializeDateOnly(new Date()), entries });
+            done.push(`${name}: ${number.format(entries.length)} vendas${skipped ? ` (${number.format(skipped)} linhas sem data válida ficaram de fora)` : ''}`);
+          } catch (error) {
+            problems.push(`${file.name}: ${error instanceof Error ? error.message : 'não consegui ler.'}`);
+          }
+        }
+        if (done.length) setInfo('Salvando…');
+        salesSources = next;
+      });
+    } catch (error) {
+      setError(error instanceof Error ? error.message : error?.message || 'Não foi possível salvar as planilhas.');
+      return;
+    }
+    const message = [done.length ? `Anexado: ${done.join('; ')}.` : '', problems.length ? `Não anexado: ${problems.join(' ')}` : ''].filter(Boolean).join(' ');
+    if (problems.length) setError(message);
+    else setInfo(message);
+  }
+
+  async function removeSalesSource(id) {
+    const source = salesSources.find(item => item.id === id);
+    if (!source || !window.confirm(`Remover a planilha “${source.name}” do painel? O seu arquivo original não é apagado.`)) return;
+    try {
+      setInfo('Salvando…');
+      await changeSalesSources(() => { salesSources = salesSources.filter(item => item.id !== id); });
+      setInfo(`Planilha “${source.name}” removida.`);
+    } catch (error) {
+      setError(error?.message || 'Não foi possível remover a planilha.');
     }
   }
 
@@ -3797,7 +4073,7 @@
     const startIndex = (currentPage - 1) * pageSize;
     const visible = entries.slice(startIndex, startIndex + pageSize);
     const headers = activeModule === 'sales'
-      ? ['Data', 'Endereço', 'Bairro', 'Pagamento', 'Valor da venda', 'Comprovante']
+      ? ['Data', 'Endereço', 'Bairro', 'Pagamento', 'Valor da venda', 'Planilha']
       : ['Data', 'Descrição', 'Categoria', 'Pagamento', 'Valor', 'Comprovante'];
     const headerRow = document.getElementById('tableHeaders');
     headerRow.replaceChildren();
@@ -3818,7 +4094,7 @@
       cell.colSpan = headers.length;
       cell.className = 'empty-row';
       cell.textContent = allEntries.length ? 'Nenhum registro corresponde aos filtros.' : activeModule === 'sales'
-        ? 'Importe sua planilha de vendas para começar.'
+        ? 'As vendas do app e das planilhas anexadas aparecem aqui.'
         : 'Seus lançamentos aparecerão aqui após importar a planilha.';
     } else {
       visible.forEach(entry => {
@@ -3837,7 +4113,9 @@
         amount.className = 'amount';
         amount.textContent = money.format(entry.amount);
         const receipt = row.insertCell();
-        if (/^https?:\/\//i.test(entry.receipt)) {
+        if (isSales) {
+          receipt.textContent = entry.source;
+        } else if (/^https?:\/\//i.test(entry.receipt)) {
           const link = document.createElement('a');
           link.className = 'receipt-link';
           link.href = entry.receipt;
@@ -3883,7 +4161,7 @@
       leastDayCount.textContent = 'Sem vendas no período';
       const empty = document.createElement('div');
       empty.className = 'chart-empty';
-      empty.textContent = 'Importe uma planilha de vendas ou ajuste os filtros para ver a frequência.';
+      empty.textContent = 'Ajuste os filtros ou anexe uma planilha de vendas para ver a frequência.';
       elements.weekdayChart.append(empty);
       return;
     }
@@ -3988,7 +4266,7 @@
     document.getElementById('categorySubtitle').textContent = activeModule === 'sales' ? 'Regiões com maior valor vendido' : 'Categorias com maior participação';
     document.getElementById('tableTitle').textContent = activeModule === 'sales' ? 'Vendas registradas' : 'Lançamentos de despesas';
     document.getElementById('tableSubtitle').textContent = activeModule === 'sales'
-      ? 'Endereços exibidos conforme registrados na planilha.'
+      ? 'Vendas da planilha do app e das planilhas anexadas.'
       : 'Consulte e filtre os gastos importados da planilha.';
     renderSalesWeekdayAnalysis(entries);
     drawMonthly(entries);
@@ -4003,19 +4281,14 @@
     elements.chartGrid.classList.toggle('sales-view', isSales);
     elements.categoryPanel.hidden = isSales;
     elements.pageSize.disabled = !datasets[activeModule].length;
-    elements.expensesTab.setAttribute('aria-selected', String(!isSales));
-    elements.salesTab.setAttribute('aria-selected', String(isSales));
-    elements.uploadLabel.textContent = hasData ? 'Trocar planilha' : isSales ? 'Importar vendas' : 'Importar compras/despesas';
+    elements.uploadLabel.textContent = hasData ? 'Trocar planilha' : 'Importar compras/despesas';
+    document.getElementById('welcome').hidden = isSales;
     elements.input.accept = '.xlsx,.xls,.csv';
     elements.search.disabled = !datasets[activeModule].length;
     elements.category.options[0].textContent = isSales ? 'Todas as regiões' : 'Todas as categorias';
     elements.search.placeholder = isSales ? 'Buscar endereço ou região' : 'Buscar descrição ou comprovante';
-    document.querySelector('#welcome h1').textContent = isSales ? 'Vendas' : 'Compras e despesas';
-    document.querySelector('#welcome p').textContent = isSales
-      ? 'Importe a planilha atualizada no fim de cada mês.'
-      : 'Importe a planilha de controle para atualizar os números.';
     document.getElementById('footerHint').textContent = isSales
-      ? 'Atualize e importe a planilha no fim do mês; a leitura ocorre localmente neste navegador.'
+      ? 'Vendas da planilha do app e das planilhas anexadas.'
       : 'Importe a aba “Lançamentos” do arquivo Controle_Gastos_WhatsApp.xlsx.';
     populateFiltersForActiveModule();
     render();
@@ -4036,12 +4309,6 @@
 
   elements.upload.addEventListener('click', () => elements.input.click());
   elements.input.addEventListener('change', event => importWorkbook(event.target.files?.[0]));
-  elements.expensesTab.addEventListener('click', () => {
-    showModule('expenses');
-  });
-  elements.salesTab.addEventListener('click', () => {
-    showModule('sales');
-  });
   const renderFromFirstPage = () => {
     currentPage = 1;
     render();
@@ -4078,9 +4345,10 @@
     event.preventDefault();
     dragDepth = 0;
     elements.overlay.classList.remove('visible');
-    const file = [...(event.dataTransfer?.files || [])].find(item => /\.(xlsx|xls|csv)$/i.test(item.name));
-    if (file) importWorkbook(file);
-    else setError('Solte um arquivo .xlsx, .xls ou .csv para importar.');
+    const files = [...(event.dataTransfer?.files || [])].filter(item => /\.(xlsx|xls|csv)$/i.test(item.name));
+    if (!files.length) setError('Solte um arquivo .xlsx, .xls ou .csv para importar.');
+    else if (!salesApp.header.hidden) attachSalesFiles(files);
+    else if (!moduleView.hidden) importWorkbook(files[0]);
   });
   initializeAuthentication().finally(() => {
     document.body.classList.remove('auth-checking');

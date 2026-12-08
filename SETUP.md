@@ -79,7 +79,7 @@ O app dos funcionários é **um site separado do painel**: fica na pasta `vendas
 
 O funcionário toca no próprio nome, digita o PIN (4 a 6 números) e registra a venda em três passos: endereço, produto e pagamento. Ele fica conectado no celular por 30 dias, até o administrador redefinir o PIN ou desativá-lo.
 
-Cada venda fica gravada no Supabase e entra na hora na planilha, na aba do mês (`SAÍDA - DEZ26`), na primeira linha livre acima dos totais. Quando o mês ainda não tem aba, o script cria uma copiando a última aba de SAÍDA e acerta as somas para começarem na linha 4. O código da venda fica na coluna L, que o script oculta: é ele que permite ao administrador corrigir ou excluir a linha certa pelo painel.
+Cada venda fica gravada no Supabase e entra na hora na planilha, na aba `Entradas`. Se a planilha não tiver essa aba, a venda vai para a aba do mês (`SAÍDA - DEZ26`), na primeira linha livre acima dos totais; quando o mês ainda não tem aba, o script cria uma copiando a última aba de SAÍDA e acerta as somas para começarem na linha 4. O código da venda fica na coluna L, que o script oculta: é ele que permite ao administrador corrigir ou excluir a linha certa pelo painel.
 
 ### 9.1 Ligar a planilha (uma vez)
 
@@ -120,7 +120,8 @@ Cada push no GitHub publica os dois projetos. O painel redireciona qualquer ende
 
 ### 9.4 Uso no dia a dia
 
-- **Painel > Financeiro > App de vendas** (só administradores):
+- **Painel > Financeiro > Vendas** reúne tudo. **Resumo** soma a planilha do app (aba `Entradas`, lida ao abrir a página) e as planilhas anexadas. **Planilhas** lista as fontes; **Anexar planilhas** lê arquivos de outros anos (.xlsx, .xls, .csv), e a mesma venda em duas planilhas conta uma vez.
+- Só administradores veem também:
   - **Funcionários:** cadastrar com nome e PIN, redefinir PIN, renomear, desativar e excluir. O nome aparece na coluna “Resp. Entrega”.
   - **Lançamentos:** vendas do mês com a situação na planilha. **Corrigir** altera a venda no banco e na planilha (se a data mudar de mês, a linha vai para a outra aba). **Excluir** tira do banco e da planilha. **Reenviar** tenta de novo quando a planilha estava fora do ar.
 - O topo da página mostra se a planilha está conectada e tem o link para abri-la.

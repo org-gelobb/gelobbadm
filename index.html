@@ -48,7 +48,6 @@
             <div class="sidebar-submenu" id="financeSubmenu" aria-label="Seções financeiras">
               <button class="sidebar-sublink" id="sidebarCompras" type="button" aria-controls="moduleView">Compras</button>
               <button class="sidebar-sublink" id="sidebarVendas" type="button" aria-controls="moduleView">Vendas</button>
-              <button class="sidebar-sublink" id="sidebarSalesApp" type="button" aria-controls="salesAppPage" hidden>App de vendas</button>
               <button class="sidebar-sublink" id="sidebarNotasFiscais" type="button" aria-controls="invoicePage">Notas fiscais</button>
               <button class="sidebar-sublink" id="sidebarAvisos" type="button" aria-controls="billsPopover">Avisos de contas <span class="sidebar-badge" id="sidebarBillsBadge" hidden></span></button>
             </div>
@@ -235,7 +234,7 @@
             <svg viewBox="0 0 24 24" fill="none"><path d="M4 19V9m5 10V5m5 14v-7m5 7V3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
           </span>
           <span class="home-choice-title">Vendas</span>
-          <span class="home-choice-description">Faturamento e registros de vendas.</span>
+          <span class="home-choice-description">Faturamento, app dos funcionários e planilhas.</span>
         </button>
         <button class="home-choice" id="homePurchasesButton" type="button">
           <span class="home-choice-icon" aria-hidden="true">
@@ -368,18 +367,37 @@
       </div>
     </section>
 
-    <section class="contracts-page sales-app-page" id="salesAppPage" aria-labelledby="salesAppHeading" hidden>
-      <header class="sales-app-heading">
+    <section class="sales-area" id="salesArea" aria-labelledby="salesAppHeading" hidden>
+      <div class="sales-app-heading">
         <div class="contracts-heading">
-          <h1 id="salesAppHeading">App de vendas</h1>
-          <p>Funcionários, vendas e correções do app de vendas. Cada alteração feita aqui também atualiza a planilha. <span id="salesAppLink"></span></p>
+          <h1 id="salesAppHeading">Vendas</h1>
+          <p>Vendas do app dos funcionários e das planilhas anexadas. <span id="salesAppLink"></span></p>
         </div>
-        <div class="sales-sheet-status" id="salesSheetStatus" role="status">Verificando a planilha…</div>
-      </header>
-      <div class="contract-tabs" role="tablist" aria-label="App de vendas">
-        <button class="contract-tab" id="salesAppSalesTab" type="button" role="tab" aria-selected="true" aria-controls="salesAppSalesPanel">Lançamentos</button>
-        <button class="contract-tab" id="salesAppEmployeesTab" type="button" role="tab" aria-selected="false" aria-controls="salesAppEmployeesPanel">Funcionários</button>
+        <div class="sales-area-actions">
+          <button class="button" id="salesRefreshButton" type="button">Atualizar</button>
+          <button class="button button-primary" id="salesAttachButton" type="button">Anexar planilhas</button>
+          <input class="file-input" id="salesFileInput" type="file" accept=".xlsx,.xls,.csv" multiple>
+        </div>
       </div>
+      <div class="sales-sheet-status" id="salesSheetStatus" role="status">Lendo a planilha do app…</div>
+      <div class="status" id="salesAreaStatus" role="status" aria-live="polite"></div>
+      <div class="contract-tabs" role="tablist" aria-label="Vendas">
+        <button class="contract-tab" id="salesSummaryTab" type="button" role="tab" aria-selected="true" aria-controls="moduleView">Resumo</button>
+        <button class="contract-tab" id="salesAppSalesTab" type="button" role="tab" aria-selected="false" aria-controls="salesAppSalesPanel" hidden>Lançamentos do app</button>
+        <button class="contract-tab" id="salesAppEmployeesTab" type="button" role="tab" aria-selected="false" aria-controls="salesAppEmployeesPanel" hidden>Funcionários</button>
+        <button class="contract-tab" id="salesSourcesTab" type="button" role="tab" aria-selected="false" aria-controls="salesSourcesPanel">Planilhas</button>
+      </div>
+    </section>
+
+    <section class="contracts-page sales-app-page" id="salesAppPage" aria-labelledby="salesAppHeading" hidden>
+      <section class="card contract-panel" id="salesSourcesPanel" role="tabpanel" aria-labelledby="salesSourcesTab" hidden>
+        <div class="contract-panel-heading">
+          <div><h2>Planilhas de vendas</h2><p>A planilha do app é lida sozinha. Anexe as de outros anos em Excel ou CSV; um arquivo com o mesmo nome substitui o anterior.</p></div>
+          <span class="contract-count" id="salesSourcesCount">0 anexadas</span>
+        </div>
+        <div class="account-users-list" id="salesSourcesList"></div>
+        <p class="account-notice" id="salesRepeatedNote"></p>
+      </section>
 
       <section class="card contract-panel" id="salesAppSalesPanel" role="tabpanel" aria-labelledby="salesAppSalesTab">
         <div class="contract-panel-heading">
@@ -462,10 +480,6 @@
     </section>
 
     <main>
-      <nav class="module-tabs" aria-label="Seções administrativas" role="tablist">
-        <button class="module-tab" id="expensesTab" type="button" role="tab" aria-selected="true">Compras</button>
-        <button class="module-tab" id="salesTab" type="button" role="tab" aria-selected="false">Vendas</button>
-      </nav>
       <section class="toolbar" aria-label="Filtros do painel">
         <div class="period-label" id="periodLabel">Resumo das despesas</div>
         <div class="filters">

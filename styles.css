@@ -664,6 +664,14 @@ footer { display: flex; justify-content: space-between; gap: 20px; padding: 16px
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .sales-app-heading { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .sales-app-heading a { color: var(--blue); }
+.sales-area { display: grid; gap: 12px; margin-bottom: 20px; }
+.sales-area-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.sales-area .sales-sheet-status { justify-self: start; max-width: 100%; }
+.sales-area .status { margin: 0; overflow-wrap: anywhere; }
+.sales-area .status:empty { min-height: 0; margin-top: -12px; }
+#salesSourcesList .account-user-heading { flex-wrap: wrap; }
+#salesSourcesList h3 { overflow-wrap: anywhere; }
+#salesRepeatedNote:empty { display: none; }
 .sales-sheet-status { max-width: 420px; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--muted); font-size: 13px; }
 .sales-sheet-status.ok { border-color: #bfe0cd; background: var(--green-soft); color: var(--green); }
 .sales-sheet-status.ok a { color: inherit; font-weight: 600; }

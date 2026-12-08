@@ -40,6 +40,15 @@ function doPost(e) {
       ' caracteres, código ' + fingerprint(secret) + '.' });
   }
 
+  // Só leitura: não precisa esperar a vez de quem está gravando.
+  if (body.action === 'list') {
+    try {
+      return reply(listSales(SpreadsheetApp.getActiveSpreadsheet()));
+    } catch (error) {
+      return reply({ ok: false, error: String((error && error.message) || error) });
+    }
+  }
+
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(20000)) return reply({ ok: false, error: 'Planilha ocupada. Tente novamente.' });
   try {
@@ -169,6 +178,22 @@ function upsertInTable(ss, table, sale) {
   }
   table.getRange(row, ID_COLUMN).setValue(sale.id);
   return { ok: true, tab: table.getName(), row: row };
+}
+
+// Vendas da aba "Entradas" para o painel: [data, endereço, total gelo, total água, pagamento].
+function listSales(ss) {
+  var table = ss.getSheetByName(TABLE_TAB);
+  if (!table) throw new Error('A planilha não tem a aba "' + TABLE_TAB + '".');
+  var timeZone = ss.getSpreadsheetTimeZone() || 'America/Sao_Paulo';
+  var lastRow = table.getLastRow();
+  var values = lastRow < 2 ? [] : table.getRange(2, 1, lastRow - 1, 11).getValues();
+  var rows = values.filter(function (row) {
+    return String(row[0]).trim() !== '' || String(row[1]).trim() !== '';
+  }).map(function (row) {
+    var isDate = Object.prototype.toString.call(row[0]) === '[object Date]';
+    return [isDate ? Utilities.formatDate(row[0], timeZone, 'yyyy-MM-dd') : String(row[0]), String(row[1]), row[4], row[7], String(row[9])];
+  });
+  return { ok: true, name: ss.getName(), url: ss.getUrl(), rows: rows };
 }
 
 // Primeira linha depois da última venda (olha as colunas A e B).

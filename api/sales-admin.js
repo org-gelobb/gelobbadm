@@ -1,4 +1,5 @@
-// Acesso master do app de vendas: só administradores do painel (login Google).
+// Vendas do painel (login Google). Acesso master do app: só administradores.
+// A leitura da planilha do app (view=rows) vale também para quem tem acesso ao Financeiro.
 const {
   SALE_COLUMNS,
   PublicError,
@@ -37,7 +38,7 @@ function isGoogleSession(claims) {
   return usedOAuth && providers.includes('google');
 }
 
-async function requireAdmin(request, client) {
+async function requireUser(request, client, allowFinance) {
   const match = (request.headers.authorization || '').match(/^Bearer\s+([A-Za-z0-9._-]+)$/);
   if (!match) throw new PublicError(401, 'Faça login para continuar.');
   const { data: authData, error: authError } = await createAuthClient().auth.getUser(match[1]);
@@ -46,12 +47,15 @@ async function requireAdmin(request, client) {
   if (!isGoogleSession(readTokenClaims(match[1]))) throw new PublicError(401, 'Entre com a sua conta Google.');
   const { data: profile, error } = await client
     .from('user_profiles')
-    .select('user_id, is_admin')
+    .select('user_id, is_admin, permissions')
     .eq('user_id', authData.user.id)
     .maybeSingle();
   if (error) throw error;
-  if (!profile || !profile.is_admin) throw new PublicError(403, 'Somente administradores acessam o app de vendas.');
-  return authData.user;
+  const canFinance = Boolean(profile && profile.permissions && profile.permissions.finance === true);
+  if (!profile || !(profile.is_admin || (allowFinance && canFinance))) {
+    throw new PublicError(403, allowFinance ? 'Sua conta não tem acesso ao Financeiro.' : 'Somente administradores gerenciam o app de vendas.');
+  }
+  return { isAdmin: profile.is_admin };
 }
 
 function publicEmployee(employee) {
@@ -211,8 +215,8 @@ module.exports = async function handler(request, response) {
 
   try {
     const client = createAdminClient();
-    await requireAdmin(request, client);
     const view = request.query && typeof request.query.view === 'string' ? request.query.view : '';
+    const user = await requireUser(request, client, request.method === 'GET' && view === 'rows');
 
     if (request.method === 'GET') {
       if (view === 'employees') {
@@ -225,7 +229,7 @@ module.exports = async function handler(request, response) {
         response.status(200).json(await listSales(client, request.query.month));
         return;
       }
-      if (view === 'sheet') {
+      if (view === 'rows') {
         // Endereço do site dos funcionários (projeto separado no Vercel), só para mostrar o link.
         const appUrl = String(process.env.SALES_APP_URL || '').trim().replace(/\/+$/, '');
         const salesAppUrl = /^https:\/\/[a-z0-9.-]+$/i.test(appUrl) ? appUrl : null;
@@ -234,13 +238,13 @@ module.exports = async function handler(request, response) {
           return;
         }
         try {
-          const result = await callSheet('ping');
-          response.status(200).json({ configured: true, ok: true, name: result.name, url: result.url, salesAppUrl });
+          const result = await callSheet('list');
+          response.status(200).json({ configured: true, ok: true, name: result.name, url: result.url, rows: result.rows, salesAppUrl });
         } catch (error) {
           // Diagnóstico sem revelar a senha: tamanho e começo do hash do que o Vercel envia.
           const sent = String(process.env.SHEETS_WEBHOOK_SECRET).trim();
           const diagnostic = `senha no Vercel: ${sent.length} caracteres, código ${require('crypto').createHash('sha256').update(sent).digest('hex').slice(0, 8)}; endereço termina em …${String(process.env.SHEETS_WEBHOOK_URL).trim().slice(-14)}`;
-          response.status(200).json({ configured: true, ok: false, error: error.message, diagnostic, salesAppUrl });
+          response.status(200).json({ configured: true, ok: false, error: error.message, diagnostic: user.isAdmin ? diagnostic : undefined, salesAppUrl });
         }
         return;
       }
