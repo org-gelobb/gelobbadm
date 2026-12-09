@@ -4,6 +4,9 @@
   const SESSION_KEY = 'gelobb-vendas-sessao';
   const PRICES_KEY = 'gelobb-vendas-precos';
   const LAST_KEY = 'gelobb-vendas-ultimo';
+  const QUEUE_KEY = 'gelobb-vendas-fila';
+  const ACCESS_KEY = 'gelobb-vendas-acessos';
+  const EMPLOYEES_KEY = 'gelobb-vendas-funcionarios';
   const PAYMENT_LABELS = { dinheiro: 'Dinheiro', pix: 'PIX', cartao: 'Cartão', a_receber: 'A receber', boleto: 'Boleto' };
   const AVATAR_COLORS = ['#2741b5', '#1f7a4f', '#8a5a00', '#7a2fb5', '#b42318', '#0f6f86', '#5d6676'];
   const money = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -19,7 +22,8 @@
     notes: $('notesInput'), date: $('dateInput'), more: document.querySelector('.more'),
     saleStatus: $('saleStatus'), saleSummary: $('saleSummary'), totalValue: $('totalValue'), nextButton: $('nextButton'),
     doneHeading: $('doneHeading'), doneSheet: $('doneSheet'), doneReview: $('doneReview'),
-    todayTiles: $('todayTiles'), todayCount: $('todayCount'), todayTotal: $('todayTotal'), newSaleButton: $('newSaleButton')
+    todayTiles: $('todayTiles'), todayCount: $('todayCount'), todayTotal: $('todayTotal'), newSaleButton: $('newSaleButton'),
+    doneMark: document.querySelector('.done-mark'), syncBar: $('syncBar'), syncText: $('syncText')
   };
   const products = {
     ice: { name: 'Gelo', unit: 'Sacos', card: $('iceCard'), qty: $('iceQty'), sub: $('iceSub'), price: $('icePrice'), quick: $('iceQuick'), wrap: $('iceUnitWrap'), input: $('iceUnit'), defaults: [6, 7, 8, 10] },
@@ -102,13 +106,15 @@
 
   function show(screen) {
     screens.forEach(node => { node.hidden = node !== screen; });
+    renderSyncBar();
     window.scrollTo(0, 0);
   }
 
   async function api(method, query, body, auth = true) {
     const headers = {};
     if (body) headers['Content-Type'] = 'application/json';
-    if (auth && session) headers.Authorization = `Bearer ${session.token}`;
+    const token = typeof auth === 'string' ? auth : auth && session ? session.token : '';
+    if (token) headers.Authorization = `Bearer ${token}`;
     let response;
     try {
       response = await fetch(`/api/sales${query}`, {
@@ -119,9 +125,158 @@
     }
     let data = {};
     try { data = await response.json(); } catch { data = {}; }
-    if (!response.ok) throw Object.assign(new Error(data.error || 'Algo deu errado. Tente de novo.'), { status: response.status });
+    if (!response.ok) {
+      // Erro do servidor (5xx) conta como "sem conexão": a venda fica na fila e tenta de novo.
+      throw Object.assign(new Error(data.error || 'Algo deu errado. Tente de novo.'), { status: response.status, offline: response.status >= 500 });
+    }
     return data;
   }
+
+  function readJson(key, fallback) {
+    try {
+      const value = JSON.parse(localStorage.getItem(key) || 'null');
+      return value === null ? fallback : value;
+    } catch {
+      return fallback;
+    }
+  }
+
+  function writeJson(key, value) {
+    localStorage.setItem(key, JSON.stringify(value));
+  }
+
+  // ---------- Entrada sem internet ----------
+  // Depois de entrar uma vez com internet, o celular guarda um resumo do PIN (nunca o PIN)
+  // e a sessão do funcionário, para ele conseguir entrar de novo sem conexão.
+  const toBase64 = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes)));
+  const fromBase64 = text => Uint8Array.from(atob(text), char => char.charCodeAt(0));
+
+  async function pinDigest(pinValue, salt) {
+    if (!window.crypto || !crypto.subtle) return '';
+    const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(pinValue), 'PBKDF2', false, ['deriveBits']);
+    const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: 150000 }, key, 256);
+    return toBase64(bits);
+  }
+
+  async function rememberAccess(employee, pinValue, token) {
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const digest = await pinDigest(pinValue, salt);
+    if (!digest) return;
+    const accesses = readJson(ACCESS_KEY, {});
+    accesses[employee.id] = { employee, token, salt: toBase64(salt), digest };
+    writeJson(ACCESS_KEY, accesses);
+  }
+
+  async function offlineAccess(employee, pinValue) {
+    const access = readJson(ACCESS_KEY, {})[employee.id];
+    if (!access) return null;
+    const digest = await pinDigest(pinValue, fromBase64(access.salt));
+    return digest && digest === access.digest ? access : null;
+  }
+
+  function forgetAccess(employeeId) {
+    const accesses = readJson(ACCESS_KEY, {});
+    delete accesses[employeeId];
+    writeJson(ACCESS_KEY, accesses);
+  }
+
+  // ---------- Fila de vendas ----------
+  // Toda venda entra primeiro na fila do celular e sai dela quando o servidor confirma.
+  // O servidor ignora reenvios da mesma venda (clientRef), então tentar de novo é seguro.
+  let flushing = null;
+
+  function readQueue() {
+    const queue = readJson(QUEUE_KEY, []);
+    return Array.isArray(queue) ? queue : [];
+  }
+
+  function writeQueue(queue) {
+    writeJson(QUEUE_KEY, queue);
+    renderSyncBar();
+  }
+
+  function updateQueued(clientRefValue, changes) {
+    writeQueue(readQueue().map(item => item.clientRef === clientRefValue ? { ...item, ...changes } : item));
+  }
+
+  function removeQueued(clientRefValue) {
+    writeQueue(readQueue().filter(item => item.clientRef !== clientRefValue));
+  }
+
+  function renderSyncBar(sending = false) {
+    const queue = readQueue();
+    const failed = queue.filter(item => item.error);
+    const needLogin = queue.filter(item => !item.error && item.needsLogin);
+    const waiting = queue.length - failed.length;
+    el.syncBar.hidden = queue.length === 0 || !screens[0].hidden;
+    el.syncBar.classList.toggle('is-sending', sending);
+    el.syncBar.classList.toggle('is-error', !sending && failed.length > 0);
+    const plural = count => `${count} ${count === 1 ? 'venda' : 'vendas'}`;
+    if (sending) el.syncText.textContent = `Enviando ${plural(waiting)} para a planilha…`;
+    else if (failed.length) el.syncText.textContent = `${plural(failed.length)} não ${failed.length === 1 ? 'foi aceita' : 'foram aceitas'} · toque para ver`;
+    else if (needLogin.length) el.syncText.textContent = `${plural(needLogin.length)} na fila · entre de novo para enviar`;
+    else el.syncText.textContent = `${plural(waiting)} ${waiting === 1 ? 'aguardando' : 'aguardando'} internet`;
+  }
+
+  async function sendQueued(item) {
+    try {
+      const data = await api('POST', '', { action: 'sale', clientRef: item.clientRef, ...item.sale }, item.token);
+      removeQueued(item.clientRef);
+      if (item.sale.iceQty) rememberPrice('ice', item.sale.iceUnit);
+      if (item.sale.waterQty) rememberPrice('water', item.sale.waterUnit);
+      if (session && session.employee.id === item.employee.id) renderToday(data.today);
+      return { ok: true, data };
+    } catch (error) {
+      if (error.offline) return { offline: true };
+      if (error.status === 401) {
+        updateQueued(item.clientRef, { needsLogin: true });
+        if (session && session.token === item.token) {
+          forgetAccess(item.employee.id);
+          saveSession(null);
+        }
+        return { needsLogin: true, error };
+      }
+      updateQueued(item.clientRef, { error: error.message });
+      return { failed: true, error };
+    }
+  }
+
+  function flushQueue() {
+    if (flushing) return flushing;
+    flushing = (async () => {
+      let sent = 0;
+      const pending = readQueue().filter(item => !item.error && !item.needsLogin);
+      if (pending.length) renderSyncBar(true);
+      for (const item of pending) {
+        const result = await sendQueued(item);
+        if (result.offline) break;
+        if (result.ok) sent += 1;
+      }
+      return sent;
+    })().finally(() => {
+      flushing = null;
+      renderSyncBar();
+    });
+    return flushing;
+  }
+
+  el.syncBar.addEventListener('click', () => {
+    const failed = readQueue().filter(item => item.error);
+    if (!failed.length) {
+      flushQueue();
+      return;
+    }
+    failed.forEach(item => {
+      const total = money.format(saleTotal(item.sale));
+      const text = `Venda de ${formatDate(item.sale.saleDate)} (${item.employee.name}, ${total}) não foi aceita:\n${item.error}\n\nOK = descartar esta venda · Cancelar = manter na fila e tentar de novo`;
+      if (window.confirm(text)) removeQueued(item.clientRef);
+      else updateQueued(item.clientRef, { error: '' });
+    });
+    flushQueue();
+  });
+  window.addEventListener('online', () => flushQueue());
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) flushQueue(); });
+  setInterval(() => { if (readQueue().length && navigator.onLine !== false) flushQueue(); }, 30000);
 
   // ---------- Entrada ----------
   async function showWho() {
@@ -129,8 +284,16 @@
     el.whoStatus.textContent = 'Carregando nomes…';
     el.peopleList.replaceChildren();
     try {
-      const { employees } = await api('GET', '?view=employees', null, false);
-      el.whoStatus.textContent = employees.length ? '' : 'Nenhum funcionário cadastrado. Peça ao administrador para cadastrar você no painel.';
+      let employees;
+      try {
+        ({ employees } = await api('GET', '?view=employees', null, false));
+        writeJson(EMPLOYEES_KEY, employees);
+        el.whoStatus.textContent = employees.length ? '' : 'Nenhum funcionário cadastrado. Peça ao administrador para cadastrar você no painel.';
+      } catch (error) {
+        employees = readJson(EMPLOYEES_KEY, []);
+        if (!error.offline || !employees.length) throw error;
+        el.whoStatus.textContent = 'Sem internet. Entra quem já usou este celular antes.';
+      }
       const lastId = localStorage.getItem(LAST_KEY);
       employees.forEach((employee, index) => {
         const button = document.createElement('button');
@@ -206,10 +369,28 @@
     el.pinSubmit.disabled = true;
     el.pinSubmit.textContent = 'Entrando…';
     try {
-      const data = await api('POST', '', { action: 'login', employeeId: chosenEmployee.id, pin }, false);
+      let data;
+      try {
+        data = await api('POST', '', { action: 'login', employeeId: chosenEmployee.id, pin }, false);
+      } catch (error) {
+        if (!error.offline) throw error;
+        const access = await offlineAccess(chosenEmployee, pin);
+        if (!access) {
+          throw new Error(readJson(ACCESS_KEY, {})[chosenEmployee.id]
+            ? 'PIN incorreto.'
+            : 'Sem internet. Na primeira vez neste celular é preciso entrar com internet.');
+        }
+        data = { token: access.token, employee: access.employee, today: null };
+      }
       saveSession({ token: data.token, employee: data.employee });
       localStorage.setItem(LAST_KEY, String(chosenEmployee.id));
+      if (data.today) {
+        await rememberAccess(data.employee, pin, data.token);
+        // Vendas guardadas com uma sessão antiga deste funcionário passam a usar a nova.
+        writeQueue(readQueue().map(item => item.employee.id === data.employee.id ? { ...item, token: data.token, needsLogin: false } : item));
+      }
       startSale(data.today);
+      flushQueue();
     } catch (error) {
       el.pinStatus.textContent = error.message;
       pin = '';
@@ -252,6 +433,7 @@
   function renderToday(today) {
     if (!today) {
       el.todayTiles.hidden = true;
+      el.todaySummary.textContent = 'Sem internet';
       return;
     }
     el.todaySummary.textContent = today.count
@@ -512,31 +694,40 @@
     el.nextButton.disabled = true;
     el.nextButton.textContent = 'Registrando…';
     el.saleStatus.textContent = '';
+    const item = { clientRef, sale, employee: session.employee, token: session.token, savedAt: new Date().toISOString() };
+    writeQueue([...readQueue().filter(entry => entry.clientRef !== clientRef), item]);
     try {
-      const data = await api('POST', '', { action: 'sale', clientRef, ...sale });
-      if (sale.iceQty) rememberPrice('ice', sale.iceUnit);
-      if (sale.waterQty) rememberPrice('water', sale.waterUnit);
-      showDone(sale, data);
-    } catch (error) {
-      if (error.status === 401) {
-        window.alert(`${error.message} A venda não foi registrada.`);
-        logout();
-        return;
+      await flushing;
+      const result = await sendQueued(item);
+      if (result.ok) showDone(sale, result.data);
+      else if (result.offline) showDone(sale, null);
+      else if (result.needsLogin) {
+        window.alert(`${result.error.message} A venda ficou guardada no celular e será enviada quando você entrar de novo.`);
+        showWho();
+      } else {
+        removeQueued(clientRef);
+        el.saleStatus.textContent = `${result.error.message} A venda ainda não foi registrada.`;
       }
-      el.saleStatus.textContent = `${error.message} A venda ainda não foi registrada.`;
     } finally {
       submitting = false;
       el.nextButton.disabled = false;
       refresh();
+      flushQueue();
     }
   });
 
   function showDone(sale, data) {
-    fillReview(el.doneReview, sale, [['Total', money.format(data.sale.total)]]);
-    el.doneSheet.textContent = data.sale.sheetStatus === 'synced'
-      ? `Já está na planilha (${data.sale.sheetTab || 'aba do mês'}).`
-      : 'Venda salva. A planilha será atualizada pelo administrador.';
-    renderToday(data.today);
+    const offline = !data;
+    fillReview(el.doneReview, sale, [['Total', money.format(offline ? saleTotal(sale) : data.sale.total)]]);
+    el.doneMark.classList.toggle('is-offline', offline);
+    el.doneHeading.textContent = offline ? 'Venda guardada' : 'Venda registrada';
+    el.doneSheet.textContent = offline
+      ? 'Sem internet agora. A venda fica no celular e vai para a planilha sozinha quando a conexão voltar.'
+      : data.sale.sheetStatus === 'synced'
+        ? `Já está na planilha (${data.sale.sheetTab || 'aba do mês'}).`
+        : 'Venda salva. A planilha será atualizada pelo administrador.';
+    if (offline) el.todayTiles.hidden = true;
+    else renderToday(data.today);
     show(screens[4]);
     el.doneHeading.focus();
   }
@@ -564,9 +755,16 @@
       }
       // Sem internet ou servidor fora do ar: mantém o login e deixa preencher a venda.
       startSale(null);
-      el.todaySummary.textContent = error.offline ? 'Sem internet no momento' : error.message;
+      el.todaySummary.textContent = error.offline ? 'Sem internet' : error.message;
     }
   }
 
-  boot();
+  boot().finally(() => {
+    renderSyncBar();
+    flushQueue();
+  });
+
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+    window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
+  }
 })();

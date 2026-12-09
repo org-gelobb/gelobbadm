@@ -231,3 +231,16 @@ h2 { margin: 0; font-size: 16px; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ---------- Fila sem internet ---------- */
+.sync-bar {
+  position: sticky; top: 0; z-index: 10; display: flex; width: 100%; min-height: 40px; align-items: center; justify-content: center; gap: 8px;
+  padding: 8px 16px calc(8px); border: 0; background: var(--amber-soft); color: var(--amber); font-size: 14px; font-weight: 600;
+}
+.sync-bar.is-sending { background: var(--blue-soft); color: var(--navy); }
+.sync-bar.is-error { background: #fdf0ef; color: var(--red); }
+.sync-dot { width: 8px; height: 8px; flex: 0 0 8px; border-radius: 50%; background: currentColor; }
+.sync-bar.is-sending .sync-dot { animation: pulse 1s ease-in-out infinite; }
+@keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .25; } }
+.sync-bar:not([hidden]) ~ .screen .sale-top { top: 40px; }
+.done-mark.is-offline { background: var(--amber-soft); color: var(--amber); }
