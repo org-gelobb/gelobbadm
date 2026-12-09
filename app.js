@@ -2096,6 +2096,16 @@
     elements.sidebarContratos.setAttribute('aria-expanded', String(elements.sidebarSupplierGroup.classList.contains('expanded')));
   }
 
+  // Só um grupo do menu aberto por vez.
+  function collapseOtherGroups(keep) {
+    [elements.sidebarFinanceGroup, elements.sidebarPeopleGroup, elements.sidebarSupplierGroup]
+      .filter(group => group !== keep)
+      .forEach(group => group.classList.remove('expanded'));
+    updateFinanceExpanded();
+    updatePeopleExpanded();
+    updateSupplierExpanded();
+  }
+
   function setSidebarSelection(section) {
     const links = [
       [elements.sidebarHome, 'main'],
@@ -2122,9 +2132,13 @@
     salesApp.page.hidden = section !== 'sales' || salesView === 'summary';
     elements.sidebarGestaoPessoas.classList.toggle('group-active', section === 'timesheet' || section === 'payroll' || section === 'collaboratorContracts');
     elements.sidebarContratos.classList.toggle('group-active', section === 'supplierManagement' || section === 'supplierContracts');
-    if (['purchases', 'sales', 'invoice'].includes(section)) elements.sidebarFinanceGroup.classList.add('expanded');
-    if (['timesheet', 'payroll', 'collaboratorContracts'].includes(section)) elements.sidebarPeopleGroup.classList.add('expanded');
-    if (section === 'supplierContracts') elements.sidebarSupplierGroup.classList.add('expanded');
+    const openGroup = ['purchases', 'sales', 'invoice'].includes(section) ? elements.sidebarFinanceGroup
+      : ['timesheet', 'payroll', 'collaboratorContracts'].includes(section) ? elements.sidebarPeopleGroup
+        : section === 'supplierContracts' ? elements.sidebarSupplierGroup : null;
+    if (openGroup) {
+      openGroup.classList.add('expanded');
+      collapseOtherGroups(openGroup);
+    }
     updateFinanceExpanded();
     updatePeopleExpanded();
     updateSupplierExpanded();
@@ -3191,18 +3205,27 @@
     const expanded = !elements.sidebarFinanceGroup.classList.contains('expanded');
     elements.sidebarFinanceGroup.classList.toggle('expanded', expanded);
     updateFinanceExpanded();
+    // Fechar o grupo só recolhe o submenu; abrir leva à página do grupo.
+    if (!expanded) return;
+    collapseOtherGroups(elements.sidebarFinanceGroup);
     showFinanceHome(false);
   });
   elements.sidebarGestaoPessoas.addEventListener('click', () => {
     const expanded = !elements.sidebarPeopleGroup.classList.contains('expanded');
     elements.sidebarPeopleGroup.classList.toggle('expanded', expanded);
     updatePeopleExpanded();
+    // Fechar o grupo só recolhe o submenu; abrir leva à página do grupo.
+    if (!expanded) return;
+    collapseOtherGroups(elements.sidebarPeopleGroup);
     showPeopleHome(false);
   });
   elements.sidebarContratos.addEventListener('click', () => {
     const expanded = !elements.sidebarSupplierGroup.classList.contains('expanded');
     elements.sidebarSupplierGroup.classList.toggle('expanded', expanded);
     updateSupplierExpanded();
+    // Fechar o grupo só recolhe o submenu; abrir leva à página do grupo.
+    if (!expanded) return;
+    collapseOtherGroups(elements.sidebarSupplierGroup);
     showSupplierHome(false);
   });
   elements.sidebarCompras.addEventListener('click', () => showModule('expenses'));
