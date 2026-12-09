@@ -4,7 +4,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 
-const root = process.env.APP_ROOT || process.cwd();
+const root = path.resolve(process.env.APP_ROOT || process.cwd());
 const port = Number(process.env.PORT || 3000);
 const qa = process.env.QA_MOCK === '1' ? require('./qa-mock') : null;
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.json': 'application/json', '.svg': 'image/svg+xml' };
@@ -29,7 +29,12 @@ function wrap(res) {
 
 http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
-  const pathname = decodeURIComponent(url.pathname);
+  let pathname;
+  try {
+    pathname = decodeURIComponent(url.pathname);
+  } catch {
+    res.statusCode = 400; return res.end('Bad request');
+  }
   for (const [k, v] of Object.entries(baseHeaders)) res.setHeader(k, v);
   if (qa && qa.handle(req, res, url)) return;
 
@@ -53,9 +58,13 @@ http.createServer(async (req, res) => {
     return;
   }
 
-  let rel = pathname === '/' ? '/index.html' : pathname;
-  const file = path.normalize(path.join(root, rel));
-  if (!file.startsWith(root) || blocked.test(rel) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
+  // Resolve o caminho primeiro (inclusive "..%2f" já decodificado) e só depois confere
+  // se ele está dentro da pasta e fora da lista de bloqueio.
+  const file = path.resolve(root, '.' + path.posix.normalize('/' + (pathname === '/' ? 'index.html' : pathname)));
+  const inside = path.relative(root, file);
+  const rel = '/' + inside.split(path.sep).join('/');
+  if (!inside || inside.startsWith('..') || path.isAbsolute(inside) || pathname.includes('\0') ||
+      blocked.test(rel) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
     res.statusCode = 404; return res.end('Not found');
   }
   res.setHeader('Content-Type', types[path.extname(file)] || 'application/octet-stream');
