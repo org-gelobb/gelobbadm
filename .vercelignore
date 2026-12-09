@@ -5,3 +5,5 @@ SETUP.md
 supabase/
 *.backup.html
 apps-script/
+docker/
+docker-compose.yml
