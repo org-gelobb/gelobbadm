@@ -113,10 +113,15 @@ function validPin(pin) {
   return typeof pin === 'string' && /^\d{4,6}$/.test(pin);
 }
 
+// O nome vai para a planilha: precisa começar com letra ou número (um "-" no início
+// seria lido como fórmula pelo Google Sheets).
 function cleanName(value) {
   const name = typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : '';
-  return /^[\p{L}\p{N} .'-]{2,40}$/u.test(name) ? name : '';
+  return /^[\p{L}\p{N}][\p{L}\p{N} .'-]{1,39}$/u.test(name) ? name : '';
 }
+
+// Texto que o Google Sheets trataria como fórmula (=, +, - ou @ no início).
+const FORMULA_START = /^[=+\-@]/;
 
 // ---------- Datas (fuso de São Paulo) ----------
 function todayInSaoPaulo() {
@@ -157,6 +162,7 @@ function parseSaleInput(body) {
   const notes = typeof body.notes === 'string' ? body.notes.trim().replace(/\s+/g, ' ') : '';
 
   if (!address || address.length > 200) return { error: 'Informe o endereço (até 200 caracteres).' };
+  if (FORMULA_START.test(address)) return { error: 'O endereço não pode começar com =, +, - ou @.' };
   if (!Number.isInteger(iceQty) || !Number.isInteger(waterQty) || iceQty < 0 || waterQty < 0 || iceQty > 100000 || waterQty > 100000) {
     return { error: 'Informe quantidades válidas.' };
   }
@@ -165,6 +171,7 @@ function parseSaleInput(body) {
   if (waterQty > 0 && !(waterUnit > 0 && waterUnit <= 100000)) return { error: 'Informe o valor unitário da água.' };
   if (!Object.prototype.hasOwnProperty.call(PAYMENTS, body.payment)) return { error: 'Escolha a forma de pagamento.' };
   if (notes.length > 200) return { error: 'A observação pode ter até 200 caracteres.' };
+  if (FORMULA_START.test(notes)) return { error: 'A observação não pode começar com =, +, - ou @.' };
   if (!isValidIsoDate(body.saleDate)) return { error: 'Informe uma data válida.' };
 
   return {
