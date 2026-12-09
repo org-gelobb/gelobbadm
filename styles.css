@@ -711,20 +711,3 @@ footer { display: flex; justify-content: space-between; gap: 20px; padding: 16px
   .sales-employee-list .account-user-heading { flex-wrap: wrap; }
   .sales-employee-list .account-user-actions { width: 100%; justify-content: flex-start; }
 }
-
-/* ---------- Contas a vencer (Início) ---------- */
-.home-bills { overflow: hidden; }
-.home-bills-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 20px; border-bottom: 1px solid var(--line); }
-.home-bills-head h2 { margin: 0; font-size: 16px; font-weight: 700; }
-.home-bills-table th { padding: 10px 20px; color: var(--muted); font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
-.home-bills-table td { padding: 12px 20px; border-top: 1px solid var(--line-soft); }
-.home-bills-table tbody tr { transition: background-color .12s; }
-.home-bills-table tbody tr:hover { background: #f8f9fb; }
-.home-bills-date { font-weight: 600; font-variant-numeric: tabular-nums; }
-.home-bills-title { overflow: hidden; max-width: 340px; text-overflow: ellipsis; white-space: nowrap; }
-.home-bills-amount { font-variant-numeric: tabular-nums; }
-.home-bills-empty { color: var(--muted); text-align: center; white-space: normal; }
-.bill-status { display: inline-block; padding: 2px 8px; border-radius: 4px; background: var(--blue-soft); color: var(--navy); font-size: 12px; font-weight: 600; }
-.bill-status.tone-late { background: var(--red-soft); color: var(--red); }
-.bill-status.tone-today, .bill-status.tone-soon { background: var(--amber-soft); color: var(--amber); }
-.bill-status.tone-paid { background: var(--green-soft); color: var(--green); }

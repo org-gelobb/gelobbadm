@@ -704,7 +704,6 @@
     elements.sidebarVendas.hidden = !canFinance;
     elements.sidebarNotasFiscais.hidden = !canInvoice;
     billElements.bell.hidden = !canFinance;
-    billElements.homeSection.hidden = !canFinance;
     billElements.sidebarLink.hidden = !canFinance;
     if (!canFinance) setBillsOpen(false);
     elements.sidebarPeopleGroup.hidden = !canPeople;
@@ -1799,11 +1798,7 @@
     amount: document.getElementById('billAmount'),
     dueDate: document.getElementById('billDueDate'),
     formStatus: document.getElementById('billsFormStatus'),
-    cancel: document.getElementById('billsCancelButton'),
-    homeSection: document.getElementById('homeBillsSection'),
-    homeBody: document.getElementById('homeBillsBody'),
-    homeSummary: document.getElementById('homeBillsSummary'),
-    homeAll: document.getElementById('homeBillsAllButton')
+    cancel: document.getElementById('billsCancelButton')
   };
   let bills = [];
   let billsLoadError = '';
@@ -1853,52 +1848,7 @@
     return bills.filter(bill => !bill.paid_at && daysUntil(bill.due_date) <= 7).length;
   }
 
-  function renderHomeBills() {
-    const body = billElements.homeBody;
-    body.replaceChildren();
-    const pending = bills
-      .filter(bill => !bill.paid_at)
-      .sort((a, b) => a.due_date.localeCompare(b.due_date));
-    const attention = billsNeedingAttention();
-    billElements.homeSummary.textContent = billsLoadError || !pending.length
-      ? ''
-      : `${pending.length} ${pending.length === 1 ? 'conta pendente' : 'contas pendentes'}${attention ? ` · ${attention} nos próximos 7 dias` : ''}`;
-    const emptyRow = text => {
-      const row = document.createElement('tr');
-      const cell = document.createElement('td');
-      cell.colSpan = 4;
-      cell.className = 'home-bills-empty';
-      cell.textContent = text;
-      row.append(cell);
-      body.append(row);
-    };
-    if (billsLoadError) return emptyRow(billsLoadError);
-    if (!pending.length) return emptyRow('Nenhuma conta pendente.');
-    pending.slice(0, 6).forEach(bill => {
-      const status = billStatus(bill);
-      const due = parseIsoDate(bill.due_date);
-      const row = document.createElement('tr');
-      const date = document.createElement('td');
-      date.className = 'home-bills-date';
-      date.textContent = `${String(due.getDate()).padStart(2, '0')}/${String(due.getMonth() + 1).padStart(2, '0')}`;
-      const title = document.createElement('td');
-      title.className = 'home-bills-title';
-      title.textContent = bill.title;
-      const amount = document.createElement('td');
-      amount.className = 'home-bills-amount';
-      amount.textContent = bill.amount !== null && bill.amount !== undefined ? money.format(Number(bill.amount)) : '—';
-      const statusCell = document.createElement('td');
-      const chip = document.createElement('span');
-      chip.className = `bill-status tone-${status.tone}`;
-      chip.textContent = status.text;
-      statusCell.append(chip);
-      row.append(date, title, amount, statusCell);
-      body.append(row);
-    });
-  }
-
   function renderBills() {
-    renderHomeBills();
     const attention = billsNeedingAttention();
     const pending = bills.filter(bill => !bill.paid_at).length;
     [billElements.badge, billElements.sidebarBadge].forEach(badge => {
@@ -1910,7 +1860,7 @@
       : 'Avisos de contas');
     billElements.summary.textContent = billsLoadError
       ? ''
-      : pending === 0 ? 'Nenhuma conta pendente.' : `${pending} ${pending === 1 ? 'conta pendente' : 'contas pendentes'}`;
+      : pending === 0 ? 'Nenhuma conta pendente.' : `${pending} ${pending === 1 ? 'conta pendente' : 'contas pendentes'}${attention ? ` · ${attention} nos próximos 7 dias` : ''}`;
 
     billElements.list.replaceChildren();
     if (billsLoadError) {
@@ -2032,10 +1982,6 @@
   }
 
   billElements.bell.addEventListener('click', () => setBillsOpen(billElements.popover.hidden));
-  billElements.homeAll.addEventListener('click', () => {
-    setBillsOpen(true);
-    billElements.close.focus();
-  });
   billElements.close.addEventListener('click', () => {
     setBillsOpen(false);
     billElements.bell.focus();
