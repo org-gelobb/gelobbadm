@@ -24,151 +24,132 @@
 
     <!-- Quem está vendendo -->
     <section class="screen" id="screenWho" hidden aria-labelledby="whoHeading">
-      <header class="brand">
-        <img class="logo logo-small" src="/logo-gelo-bb.png" alt="">
-        <span>Gelo BB · Vendas</span>
-      </header>
-      <h1 id="whoHeading">Quem está vendendo?</h1>
-      <p class="muted">Toque no seu nome.</p>
+      <div class="who-head">
+        <img class="logo" src="/logo-gelo-bb.png" alt="Gelo BB">
+        <h1 id="whoHeading">Quem está vendendo?</h1>
+      </div>
       <div class="people" id="peopleList"></div>
-      <p class="notice" id="whoStatus" role="status"></p>
+      <p class="notice center" id="whoStatus" role="status"></p>
     </section>
 
     <!-- PIN -->
-    <section class="screen" id="screenPin" hidden aria-labelledby="pinHeading">
+    <section class="screen screen-pin" id="screenPin" hidden aria-labelledby="pinHeading">
       <button class="back" id="pinBack" type="button">Voltar</button>
       <div class="pin-head">
         <span class="avatar avatar-large" id="pinAvatar" aria-hidden="true">A</span>
-        <h1 id="pinHeading">Olá, <span id="pinName">funcionário</span></h1>
-        <p class="muted">Digite seu PIN para entrar.</p>
+        <h1 id="pinHeading"><span id="pinName">Funcionário</span></h1>
+        <p class="muted">Digite seu PIN</p>
       </div>
-      <form class="pin-form" id="pinForm" novalidate>
-        <label class="sr-only" for="pinInput">PIN</label>
-        <input class="pin-input" id="pinInput" type="password" inputmode="numeric" pattern="[0-9]*" minlength="4" maxlength="6" autocomplete="off" required>
-        <p class="notice error" id="pinStatus" role="alert"></p>
-        <button class="primary" id="pinSubmit" type="submit">Entrar</button>
-      </form>
-      <p class="muted small center">Esqueceu o PIN? Peça ao administrador para redefinir.</p>
+      <div class="pin-dots" id="pinDots" role="status" aria-live="polite" aria-label="Nenhum dígito digitado"></div>
+      <p class="notice error center" id="pinStatus" role="alert"></p>
+      <div class="keypad" id="keypad" aria-label="Teclado do PIN">
+        <button type="button" data-key="1">1</button><button type="button" data-key="2">2</button><button type="button" data-key="3">3</button>
+        <button type="button" data-key="4">4</button><button type="button" data-key="5">5</button><button type="button" data-key="6">6</button>
+        <button type="button" data-key="7">7</button><button type="button" data-key="8">8</button><button type="button" data-key="9">9</button>
+        <button class="key-text" type="button" data-key="back" aria-label="Apagar último dígito">Apagar</button>
+        <button type="button" data-key="0">0</button>
+        <button class="key-text key-enter" id="pinSubmit" type="button" data-key="enter" disabled>Entrar</button>
+      </div>
+      <p class="muted small center">Esqueceu o PIN? Peça ao administrador.</p>
     </section>
 
     <!-- Nova venda -->
-    <section class="screen screen-sale" id="screenSale" hidden aria-labelledby="stepTitle">
+    <section class="screen screen-sale" id="screenSale" hidden aria-labelledby="saleHeading">
       <header class="sale-top">
-        <button class="back" id="saleBack" type="button">Voltar</button>
+        <span class="avatar avatar-light" id="sellerAvatar" aria-hidden="true">A</span>
         <div class="sale-top-text">
-          <span class="step-count" id="stepCount">Passo 1 de 3</span>
-          <h1 id="stepTitle">Endereço</h1>
+          <h1 id="saleHeading">Nova venda</h1>
+          <span class="sale-sub"><span id="sellerName">Funcionário</span> · <span id="todaySummary">Hoje: nenhuma venda</span></span>
         </div>
-        <button class="seller-chip" id="sellerChip" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="sellerMenu">
-          <span class="avatar" id="sellerAvatar" aria-hidden="true">A</span>
-          <span class="sr-only" id="sellerChipLabel">Conta</span>
-        </button>
-        <div class="seller-menu" id="sellerMenu" hidden>
-          <strong id="sellerMenuName">Funcionário</strong>
-          <span class="muted small" id="todaySummary">Hoje: nenhuma venda</span>
-          <button class="link-button" id="logoutButton" type="button">Trocar de funcionário</button>
-        </div>
+        <button class="switch-button" id="logoutButton" type="button">Trocar</button>
       </header>
-      <div class="progress" aria-hidden="true"><span id="progressBar"></span></div>
 
       <form id="saleForm" novalidate>
-        <!-- Passo 1 -->
-        <fieldset class="step" id="step1">
-          <legend class="sr-only">Endereço da entrega</legend>
-          <label class="field-label" for="addressInput">Para onde foi a venda?</label>
-          <textarea class="text-input" id="addressInput" rows="3" maxlength="200" placeholder="Rua, número, bairro ou nome do cliente" autocomplete="street-address"></textarea>
-          <label class="check">
-            <input id="portariaCheck" type="checkbox">
-            <span>Venda na portaria</span>
-          </label>
-        </fieldset>
+        <div class="sale-body">
+          <section class="block" aria-labelledby="addressLabel">
+            <label class="block-title" id="addressLabel" for="addressInput">Endereço</label>
+            <input class="text-input" id="addressInput" type="text" maxlength="200" placeholder="Rua, número ou nome do cliente" autocomplete="street-address">
+            <button class="toggle" id="portariaToggle" type="button" aria-pressed="false">
+              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m5 12.5 4.2 4.2L19 7" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              Venda na portaria
+            </button>
+          </section>
 
-        <!-- Passo 2 -->
-        <fieldset class="step" id="step2" hidden>
-          <legend class="field-label">O que foi vendido?</legend>
-          <div class="choice-row" role="radiogroup" aria-label="Produto">
-            <label class="choice"><input type="radio" name="product" value="ice"><span>Gelo</span></label>
-            <label class="choice"><input type="radio" name="product" value="water"><span>Água</span></label>
-            <label class="choice"><input type="radio" name="product" value="both"><span>Gelo e água</span></label>
-          </div>
-
-          <div class="item-card" id="iceCard" hidden>
-            <h2>Gelo</h2>
-            <div class="item-grid">
-              <div>
-                <span class="field-label small" id="iceQtyLabel">Quantidade (sacos)</span>
-                <div class="stepper" role="group" aria-labelledby="iceQtyLabel">
-                  <button type="button" data-step="ice" data-delta="-1" aria-label="Diminuir gelo">−</button>
-                  <input id="iceQty" type="number" inputmode="numeric" min="1" max="100000" value="1" aria-labelledby="iceQtyLabel">
-                  <button type="button" data-step="ice" data-delta="1" aria-label="Aumentar gelo">+</button>
-                </div>
+          <section class="block" aria-labelledby="productsLabel">
+            <h2 class="block-title" id="productsLabel">Produtos</h2>
+            <div class="product" id="iceCard" data-kind="ice">
+              <div class="product-row">
+                <div class="product-text"><strong>Gelo</strong><span id="iceSub">Sacos</span></div>
+                <button class="round minus" type="button" data-step="ice" data-delta="-1" aria-label="Diminuir gelo">−</button>
+                <input class="qty" id="iceQty" type="number" inputmode="numeric" min="0" max="100000" value="0" aria-label="Quantidade de gelo (sacos)">
+                <button class="round plus" type="button" data-step="ice" data-delta="1" aria-label="Aumentar gelo">+</button>
               </div>
-              <label class="money">
-                <span class="field-label small">Valor de cada saco</span>
-                <span class="money-input"><span aria-hidden="true">R$</span><input id="iceUnit" type="text" inputmode="decimal" placeholder="0,00" autocomplete="off"></span>
-              </label>
-            </div>
-            <div class="quick" id="iceQuick" aria-label="Valores rápidos do gelo"></div>
-          </div>
-
-          <div class="item-card" id="waterCard" hidden>
-            <h2>Água</h2>
-            <div class="item-grid">
-              <div>
-                <span class="field-label small" id="waterQtyLabel">Quantidade</span>
-                <div class="stepper" role="group" aria-labelledby="waterQtyLabel">
-                  <button type="button" data-step="water" data-delta="-1" aria-label="Diminuir água">−</button>
-                  <input id="waterQty" type="number" inputmode="numeric" min="1" max="100000" value="1" aria-labelledby="waterQtyLabel">
-                  <button type="button" data-step="water" data-delta="1" aria-label="Aumentar água">+</button>
-                </div>
+              <div class="price" id="icePrice" hidden>
+                <span class="price-label">Valor de cada saco</span>
+                <div class="quick" id="iceQuick" role="group" aria-label="Valores rápidos do gelo"></div>
+                <span class="money-input" id="iceUnitWrap" hidden><span aria-hidden="true">R$</span><input id="iceUnit" type="text" inputmode="decimal" placeholder="0,00" autocomplete="off" aria-label="Outro valor do saco de gelo"></span>
               </div>
-              <label class="money">
-                <span class="field-label small">Valor de cada uma</span>
-                <span class="money-input"><span aria-hidden="true">R$</span><input id="waterUnit" type="text" inputmode="decimal" placeholder="0,00" autocomplete="off"></span>
-              </label>
             </div>
-            <div class="quick" id="waterQuick" aria-label="Valores rápidos da água"></div>
-          </div>
-        </fieldset>
+            <div class="product" id="waterCard" data-kind="water">
+              <div class="product-row">
+                <div class="product-text"><strong>Água</strong><span id="waterSub">Unidades</span></div>
+                <button class="round minus" type="button" data-step="water" data-delta="-1" aria-label="Diminuir água">−</button>
+                <input class="qty" id="waterQty" type="number" inputmode="numeric" min="0" max="100000" value="0" aria-label="Quantidade de água">
+                <button class="round plus" type="button" data-step="water" data-delta="1" aria-label="Aumentar água">+</button>
+              </div>
+              <div class="price" id="waterPrice" hidden>
+                <span class="price-label">Valor de cada unidade</span>
+                <div class="quick" id="waterQuick" role="group" aria-label="Valores rápidos da água"></div>
+                <span class="money-input" id="waterUnitWrap" hidden><span aria-hidden="true">R$</span><input id="waterUnit" type="text" inputmode="decimal" placeholder="0,00" autocomplete="off" aria-label="Outro valor da água"></span>
+              </div>
+            </div>
+          </section>
 
-        <!-- Passo 3 -->
-        <fieldset class="step" id="step3" hidden>
-          <legend class="field-label">Como o cliente pagou?</legend>
-          <div class="pay-grid" role="radiogroup" aria-label="Forma de pagamento">
-            <label class="choice"><input type="radio" name="payment" value="dinheiro"><span>Dinheiro</span></label>
-            <label class="choice"><input type="radio" name="payment" value="pix"><span>PIX</span></label>
-            <label class="choice"><input type="radio" name="payment" value="cartao"><span>Cartão</span></label>
-            <label class="choice"><input type="radio" name="payment" value="a_receber"><span>A receber</span></label>
-            <label class="choice"><input type="radio" name="payment" value="boleto"><span>Boleto</span></label>
-          </div>
-          <details class="more">
-            <summary>Observação ou outra data</summary>
-            <label class="field-label small" for="notesInput">Observação (opcional)</label>
-            <input class="text-input" id="notesInput" type="text" maxlength="200" placeholder="Ex.: tem R$ 2,00 na casa">
-            <label class="field-label small" for="dateInput">Data da venda</label>
-            <input class="text-input" id="dateInput" type="date">
-          </details>
-          <dl class="review" id="review"></dl>
-        </fieldset>
+          <section class="block">
+            <fieldset class="plain">
+              <legend class="block-title">Pagamento</legend>
+              <div class="pay-grid">
+                <label class="choice"><input type="radio" name="payment" value="dinheiro"><span>Dinheiro</span></label>
+                <label class="choice"><input type="radio" name="payment" value="pix"><span>PIX</span></label>
+                <label class="choice"><input type="radio" name="payment" value="cartao"><span>Cartão</span></label>
+                <label class="choice"><input type="radio" name="payment" value="a_receber"><span>A receber</span></label>
+                <label class="choice"><input type="radio" name="payment" value="boleto"><span>Boleto</span></label>
+              </div>
+            </fieldset>
+            <details class="more">
+              <summary>+ Observação ou outra data</summary>
+              <label class="price-label" for="notesInput">Observação (opcional)</label>
+              <input class="text-input" id="notesInput" type="text" maxlength="200" placeholder="Ex.: tem R$ 2,00 na casa">
+              <label class="price-label" for="dateInput">Data da venda</label>
+              <input class="text-input" id="dateInput" type="date">
+            </details>
+          </section>
+          <p class="notice error" id="saleStatus" role="alert"></p>
+        </div>
 
-        <p class="notice error" id="saleStatus" role="alert"></p>
         <div class="bottom-bar">
-          <div class="total"><span>Total</span><strong id="totalValue">R$ 0,00</strong></div>
-          <button class="primary" id="nextButton" type="submit">Continuar</button>
+          <div class="total-row">
+            <span id="saleSummary">Total</span>
+            <strong id="totalValue">R$ 0,00</strong>
+          </div>
+          <button class="primary" id="nextButton" type="submit">Adicione um produto</button>
         </div>
       </form>
     </section>
 
     <!-- Venda registrada -->
-    <section class="screen screen-center" id="screenDone" hidden aria-labelledby="doneHeading">
+    <section class="screen screen-done" id="screenDone" hidden aria-labelledby="doneHeading">
       <div class="done-mark" aria-hidden="true">
         <svg viewBox="0 0 24 24" fill="none"><path d="m5 12.5 4.2 4.2L19 7" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
       </div>
       <h1 id="doneHeading" tabindex="-1">Venda registrada</h1>
       <p class="muted" id="doneSheet"></p>
       <dl class="review" id="doneReview"></dl>
-      <button class="primary" id="newSaleButton" type="button">Nova venda</button>
-      <p class="muted small" id="doneToday"></p>
+      <div class="today-tiles" id="todayTiles" hidden>
+        <div><span>Vendas hoje</span><strong id="todayCount">0</strong></div>
+        <div><span>Total hoje</span><strong id="todayTotal">R$ 0,00</strong></div>
+      </div>
+      <button class="primary done-button" id="newSaleButton" type="button">Nova venda</button>
     </section>
   </main>
 
