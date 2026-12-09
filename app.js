@@ -704,6 +704,7 @@
     elements.sidebarVendas.hidden = !canFinance;
     elements.sidebarNotasFiscais.hidden = !canInvoice;
     billElements.bell.hidden = !canFinance;
+    billElements.homeSection.hidden = !canFinance;
     billElements.sidebarLink.hidden = !canFinance;
     if (!canFinance) setBillsOpen(false);
     elements.sidebarPeopleGroup.hidden = !canPeople;
@@ -1798,7 +1799,11 @@
     amount: document.getElementById('billAmount'),
     dueDate: document.getElementById('billDueDate'),
     formStatus: document.getElementById('billsFormStatus'),
-    cancel: document.getElementById('billsCancelButton')
+    cancel: document.getElementById('billsCancelButton'),
+    homeSection: document.getElementById('homeBillsSection'),
+    homeBody: document.getElementById('homeBillsBody'),
+    homeSummary: document.getElementById('homeBillsSummary'),
+    homeAll: document.getElementById('homeBillsAllButton')
   };
   let bills = [];
   let billsLoadError = '';
@@ -1848,7 +1853,52 @@
     return bills.filter(bill => !bill.paid_at && daysUntil(bill.due_date) <= 7).length;
   }
 
+  function renderHomeBills() {
+    const body = billElements.homeBody;
+    body.replaceChildren();
+    const pending = bills
+      .filter(bill => !bill.paid_at)
+      .sort((a, b) => a.due_date.localeCompare(b.due_date));
+    const attention = billsNeedingAttention();
+    billElements.homeSummary.textContent = billsLoadError || !pending.length
+      ? ''
+      : `${pending.length} ${pending.length === 1 ? 'conta pendente' : 'contas pendentes'}${attention ? ` · ${attention} nos próximos 7 dias` : ''}`;
+    const emptyRow = text => {
+      const row = document.createElement('tr');
+      const cell = document.createElement('td');
+      cell.colSpan = 4;
+      cell.className = 'home-bills-empty';
+      cell.textContent = text;
+      row.append(cell);
+      body.append(row);
+    };
+    if (billsLoadError) return emptyRow(billsLoadError);
+    if (!pending.length) return emptyRow('Nenhuma conta pendente.');
+    pending.slice(0, 6).forEach(bill => {
+      const status = billStatus(bill);
+      const due = parseIsoDate(bill.due_date);
+      const row = document.createElement('tr');
+      const date = document.createElement('td');
+      date.className = 'home-bills-date';
+      date.textContent = `${String(due.getDate()).padStart(2, '0')}/${String(due.getMonth() + 1).padStart(2, '0')}`;
+      const title = document.createElement('td');
+      title.className = 'home-bills-title';
+      title.textContent = bill.title;
+      const amount = document.createElement('td');
+      amount.className = 'home-bills-amount';
+      amount.textContent = bill.amount !== null && bill.amount !== undefined ? money.format(Number(bill.amount)) : '—';
+      const statusCell = document.createElement('td');
+      const chip = document.createElement('span');
+      chip.className = `bill-status tone-${status.tone}`;
+      chip.textContent = status.text;
+      statusCell.append(chip);
+      row.append(date, title, amount, statusCell);
+      body.append(row);
+    });
+  }
+
   function renderBills() {
+    renderHomeBills();
     const attention = billsNeedingAttention();
     const pending = bills.filter(bill => !bill.paid_at).length;
     [billElements.badge, billElements.sidebarBadge].forEach(badge => {
@@ -1982,6 +2032,10 @@
   }
 
   billElements.bell.addEventListener('click', () => setBillsOpen(billElements.popover.hidden));
+  billElements.homeAll.addEventListener('click', () => {
+    setBillsOpen(true);
+    billElements.close.focus();
+  });
   billElements.close.addEventListener('click', () => {
     setBillsOpen(false);
     billElements.bell.focus();
@@ -3989,36 +4043,170 @@
         });
       }
     }
-    const width = 660, height = 235, left = 44, right = 10, top = 14, bottom = 34;
+    const width = 660, height = 235, left = 56, right = 16, top = 16, bottom = 30;
     const plotWidth = width - left - right, plotHeight = height - top - bottom;
-    const max = Math.max(...data.map(item => item.value), 1);
+    const scale = niceScale(Math.max(...data.map(item => item.value), 1));
+    const max = scale.max;
     const svg = svgElement('svg', { viewBox: `0 0 ${width} ${height}`, role: 'img', 'aria-label': `Gráfico de ${activeModule === 'sales' ? 'vendas' : 'despesas'} no período` });
-    const ticks = 4;
+    const ticks = scale.ticks;
     for (let i = 0; i <= ticks; i++) {
       const y = top + plotHeight * i / ticks;
-      svg.append(svgElement('line', { x1: left, y1: y, x2: width - right, y2: y, stroke: '#eceef2', 'stroke-width': 1 }));
-      const label = svgElement('text', { x: left - 8, y: y + 4, 'text-anchor': 'end', fill: '#8b93a1', 'font-size': 10 });
+      if (i < ticks) svg.append(svgElement('line', { x1: left, y1: y, x2: width - right, y2: y, stroke: '#e0e6f1', 'stroke-width': 1 }));
+      const label = svgElement('text', { x: left - 8, y: y + 4, 'text-anchor': 'end', fill: '#6e7079', 'font-size': 11 });
       label.textContent = compactMoney(max * (ticks - i) / ticks);
       svg.append(label);
     }
-    const slot = plotWidth / data.length;
-    const barWidth = Math.max(3, Math.min(34, slot * .57));
-    data.forEach((item, index) => {
-      const x = left + index * slot + (slot - barWidth) / 2;
-      const barHeight = item.value ? Math.max(2, plotHeight * item.value / max) : 0;
-      const rect = svgElement('rect', {
-        x, y: top + plotHeight - barHeight, width: barWidth, height: barHeight,
-        rx: Math.min(2, barWidth / 2), fill: item.value ? '#2741b5' : '#eceef2'
-      });
-      const title = svgElement('title');
-      title.textContent = `${item.label}: ${money.format(item.value)}`;
-      rect.append(title);
-      svg.append(rect);
-      const label = svgElement('text', { x: x + barWidth / 2, y: height - 11, 'text-anchor': 'middle', fill: '#5d6676', 'font-size': data.length > 14 ? 8 : 10 });
-      label.textContent = item.label;
+    svg.append(svgElement('line', { x1: left, y1: top + plotHeight, x2: width - right, y2: top + plotHeight, stroke: '#6e7079', 'stroke-width': 1 }));
+
+    const step = data.length > 1 ? plotWidth / (data.length - 1) : 0;
+    const points = data.map((item, index) => ({
+      ...item,
+      x: data.length > 1 ? left + index * step : left + plotWidth / 2,
+      y: top + plotHeight - plotHeight * item.value / max
+    }));
+    const labelEvery = Math.ceil(data.length / 12);
+    points.forEach((point, index) => {
+      if (index % labelEvery !== 0) return;
+      const label = svgElement('text', { x: point.x, y: height - 10, 'text-anchor': 'middle', fill: '#6e7079', 'font-size': 11 });
+      label.textContent = point.label;
       svg.append(label);
     });
+
+    const linePath = smoothPath(points, top, top + plotHeight);
+    const clipId = `chartClip${++chartClipCount}`;
+    const clip = svgElement('clipPath', { id: clipId });
+    const clipRect = svgElement('rect', { x: 0, y: 0, width: reducedMotion() ? width : 0, height });
+    if (!reducedMotion()) clipRect.append(svgElement('animate', { attributeName: 'width', from: 0, to: width, dur: '0.8s', fill: 'freeze', calcMode: 'spline', keySplines: '0.25 0.1 0.25 1', keyTimes: '0;1' }));
+    clip.append(clipRect);
+    const defs = svgElement('defs');
+    defs.append(clip);
+    svg.append(defs);
+    const series = svgElement('g', { 'clip-path': `url(#${clipId})` });
+    const last = points[points.length - 1];
+    series.append(svgElement('path', { d: `${linePath} L${last.x} ${top + plotHeight} L${points[0].x} ${top + plotHeight} Z`, fill: '#2741b5', 'fill-opacity': 0.08 }));
+    series.append(svgElement('path', { d: linePath, fill: 'none', stroke: '#2741b5', 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
+    const showSymbols = points.length <= 16;
+    const markers = points.map(point => {
+      const marker = svgElement('circle', { cx: point.x, cy: point.y, r: 4, fill: '#fff', stroke: '#2741b5', 'stroke-width': 2, class: 'chart-symbol' });
+      if (!showSymbols) marker.setAttribute('opacity', 0);
+      series.append(marker);
+      return marker;
+    });
+    svg.append(series);
+
+    const crosshair = svgElement('line', { x1: 0, y1: top, x2: 0, y2: top + plotHeight, stroke: '#6e7079', 'stroke-width': 1, 'stroke-dasharray': '4 4', opacity: 0 });
+    svg.append(crosshair);
+    const hit = svgElement('rect', { x: left - step / 2, y: top, width: plotWidth + step, height: plotHeight, fill: 'transparent' });
+    svg.append(hit);
     container.append(svg);
+    const tooltip = chartTooltip(container);
+    let active = -1;
+    const reset = () => {
+      if (active >= 0) {
+        markers[active].setAttribute('r', 4);
+        if (!showSymbols) markers[active].setAttribute('opacity', 0);
+      }
+      active = -1;
+      crosshair.setAttribute('opacity', 0);
+      tooltip.hide();
+    };
+    hit.addEventListener('pointermove', event => {
+      const local = svgPoint(svg, event);
+      const index = step ? Math.max(0, Math.min(points.length - 1, Math.round((local.x - left) / step))) : 0;
+      if (index === active) return;
+      reset();
+      active = index;
+      const point = points[index];
+      markers[index].setAttribute('r', 6);
+      markers[index].setAttribute('opacity', 1);
+      crosshair.setAttribute('x1', point.x);
+      crosshair.setAttribute('x2', point.x);
+      crosshair.setAttribute('opacity', 1);
+      tooltip.show(svg, point.x, point.y, point.label, [{ color: '#2741b5', name: activeModule === 'sales' ? 'Vendas' : 'Gastos', value: money.format(point.value) }]);
+    });
+    hit.addEventListener('pointerleave', reset);
+  }
+
+  let chartClipCount = 0;
+
+  function reducedMotion() {
+    return window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  }
+
+  function niceScale(value) {
+    const raw = value / 4;
+    const magnitude = 10 ** Math.floor(Math.log10(raw));
+    const step = magnitude * [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find(factor => factor * magnitude >= raw);
+    const ticks = Math.max(1, Math.ceil(value / step));
+    return { max: step * ticks, ticks };
+  }
+
+  function smoothPath(points, minY, maxY) {
+    if (points.length === 1) return `M${points[0].x} ${points[0].y}`;
+    const clamp = y => Math.max(minY, Math.min(maxY, y));
+    let d = `M${points[0].x} ${points[0].y}`;
+    for (let i = 0; i < points.length - 1; i++) {
+      const p0 = points[i - 1] || points[i], p1 = points[i], p2 = points[i + 1], p3 = points[i + 2] || p2;
+      const c1x = p1.x + (p2.x - p0.x) / 6, c1y = clamp(p1.y + (p2.y - p0.y) / 6);
+      const c2x = p2.x - (p3.x - p1.x) / 6, c2y = clamp(p2.y - (p3.y - p1.y) / 6);
+      d += ` C${c1x.toFixed(1)} ${c1y.toFixed(1)} ${c2x.toFixed(1)} ${c2y.toFixed(1)} ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
+    }
+    return d;
+  }
+
+  function svgPoint(svg, event) {
+    const matrix = svg.getScreenCTM();
+    if (!matrix) return { x: 0, y: 0 };
+    const point = svg.createSVGPoint();
+    point.x = event.clientX;
+    point.y = event.clientY;
+    return point.matrixTransform(matrix.inverse());
+  }
+
+  function chartTooltip(container) {
+    const tip = document.createElement('div');
+    tip.className = 'chart-tooltip';
+    tip.hidden = true;
+    container.append(tip);
+    return {
+      show(svg, x, y, title, rows, below = false) {
+        const heading = document.createElement('div');
+        heading.className = 'chart-tooltip-title';
+        heading.textContent = title;
+        tip.replaceChildren(heading);
+        rows.forEach(row => {
+          const line = document.createElement('div');
+          line.className = 'chart-tooltip-row';
+          const dot = document.createElement('span');
+          dot.className = 'chart-tooltip-dot';
+          dot.style.background = row.color;
+          const name = document.createElement('span');
+          name.className = 'chart-tooltip-name';
+          name.textContent = row.name;
+          const value = document.createElement('strong');
+          value.textContent = row.value;
+          line.append(dot, name, value);
+          tip.append(line);
+        });
+        tip.hidden = false;
+        const matrix = svg.getScreenCTM();
+        const point = svg.createSVGPoint();
+        point.x = x;
+        point.y = y;
+        const screen = point.matrixTransform(matrix);
+        const box = container.getBoundingClientRect();
+        const localX = screen.x - box.left, localY = screen.y - box.top;
+        if (below) {
+          tip.style.left = `${Math.max(0, Math.min(box.width - tip.offsetWidth, localX - tip.offsetWidth))}px`;
+          tip.style.top = `${localY + 14}px`;
+          return;
+        }
+        const flip = localX + tip.offsetWidth + 16 > box.width;
+        tip.style.left = `${flip ? localX - tip.offsetWidth - 14 : localX + 14}px`;
+        tip.style.top = `${Math.max(0, Math.min(box.height - tip.offsetHeight, localY - tip.offsetHeight / 2))}px`;
+      },
+      hide() { tip.hidden = true; }
+    };
   }
 
   function drawCategories(entries) {
@@ -4031,23 +4219,44 @@
     });
     const data = [...totals].map(([label, value]) => ({ label, value })).sort((a, b) => b.value - a.value).slice(0, 7);
     const width = 470, rowHeight = 32, top = 8, bottom = 8, height = Math.max(110, top + bottom + data.length * rowHeight);
-    const left = 132, right = 63, plotWidth = width - left - right, max = data[0].value || 1;
-    const colors = ['#2741b5', '#4a5fc2', '#6e80cf', '#93a0dc', '#5d6676', '#8b93a1', '#b5bbc5'];
+    const left = 132, right = 72, plotWidth = width - left - right, max = data[0].value || 1;
     const svg = svgElement('svg', { viewBox: `0 0 ${width} ${height}`, role: 'img', 'aria-label': activeModule === 'sales' ? 'Gráfico de vendas por região' : 'Gráfico de gastos por categoria' });
+    [0.25, 0.5, 0.75, 1].forEach(fraction => {
+      const x = left + plotWidth * fraction;
+      svg.append(svgElement('line', { x1: x, y1: top, x2: x, y2: height - bottom, stroke: '#e0e6f1', 'stroke-width': 1 }));
+    });
+    svg.append(svgElement('line', { x1: left, y1: top, x2: left, y2: height - bottom, stroke: '#6e7079', 'stroke-width': 1 }));
+    container.append(svg);
+    const tooltip = chartTooltip(container);
+    const bars = [];
     data.forEach((item, index) => {
       const y = top + index * rowHeight;
-      const label = svgElement('text', { x: left - 10, y: y + 16, 'text-anchor': 'end', fill: '#1d2433', 'font-size': 11 });
+      const label = svgElement('text', { x: left - 10, y: y + 20, 'text-anchor': 'end', fill: '#1d2433', 'font-size': 11 });
       label.textContent = item.label.length > 20 ? `${item.label.slice(0, 18)}…` : item.label;
-      const bar = svgElement('rect', { x: left, y: y + 3, width: plotWidth, height: 12, rx: 2, fill: '#f4f5f7' });
-      const valueBar = svgElement('rect', { x: left, y: y + 3, width: Math.max(2, plotWidth * item.value / max), height: 12, rx: 2, fill: colors[index % colors.length] });
-      const value = svgElement('text', { x: width - 2, y: y + 14, 'text-anchor': 'end', fill: '#5d6676', 'font-size': 10, 'font-weight': 600 });
+      const barWidth = Math.max(4, plotWidth * item.value / max);
+      const barTop = y + 9, barHeight = 14, radius = Math.min(4, barWidth / 2);
+      const bar = svgElement('path', {
+        d: `M${left} ${barTop}H${left + barWidth - radius}Q${left + barWidth} ${barTop} ${left + barWidth} ${barTop + radius}V${barTop + barHeight - radius}Q${left + barWidth} ${barTop + barHeight} ${left + barWidth - radius} ${barTop + barHeight}H${left}Z`,
+        fill: '#2741b5', class: 'chart-bar'
+      });
+      if (!reducedMotion()) {
+        bar.style.transformOrigin = `${left}px 0`;
+        bar.style.animation = `chart-grow-x .6s ${index * 0.04}s ease-out both`;
+      }
+      const value = svgElement('text', { x: left + barWidth + 8, y: y + 20, fill: '#48546a', 'font-size': 11, 'font-weight': 600 });
       value.textContent = compactMoney(item.value);
-      const title = svgElement('title');
-      title.textContent = `${item.label}: ${money.format(item.value)}`;
-      valueBar.append(title);
-      svg.append(label, bar, valueBar, value);
+      const hit = svgElement('rect', { x: 0, y, width, height: rowHeight, fill: 'transparent' });
+      hit.addEventListener('pointerenter', () => {
+        bars.forEach((other, otherIndex) => other.setAttribute('fill', otherIndex === index ? '#2741b5' : '#9eabe0'));
+        tooltip.show(svg, left + barWidth, barTop + barHeight / 2, item.label, [{ color: '#2741b5', name: activeModule === 'sales' ? 'Vendas' : 'Gastos', value: money.format(item.value) }], true);
+      });
+      hit.addEventListener('pointerleave', () => {
+        bars.forEach(other => other.setAttribute('fill', '#2741b5'));
+        tooltip.hide();
+      });
+      bars.push(bar);
+      svg.append(label, bar, value, hit);
     });
-    container.append(svg);
   }
 
   function showChartEmpty(container, text) {
@@ -4195,7 +4404,8 @@
 
       const bar = document.createElement('span');
       bar.className = 'weekday-bar';
-      bar.style.width = `${maximum ? count / maximum * 100 : 0}%`;
+      bar.style.height = `${maximum ? Math.max(count ? 2 : 0, count / maximum * 100) : 0}%`;
+      row.title = `${name}: ${number.format(count)} ${count === 1 ? 'venda' : 'vendas'}`;
       track.append(bar);
 
       const value = document.createElement('span');
@@ -4203,7 +4413,7 @@
       value.textContent = number.format(count);
       value.setAttribute('aria-label', `${number.format(count)} ${count === 1 ? 'venda' : 'vendas'}`);
 
-      row.append(label, track, value);
+      row.append(value, track, label);
       elements.weekdayChart.append(row);
     });
   }

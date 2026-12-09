@@ -209,6 +209,21 @@
           <span class="area-tags"><span>Contratos</span></span>
         </button>
       </div>
+      <section class="card home-bills" id="homeBillsSection" aria-labelledby="homeBillsHeading" hidden>
+        <div class="home-bills-head">
+          <div>
+            <h2 id="homeBillsHeading">Contas a vencer</h2>
+            <p class="panel-subtitle" id="homeBillsSummary"></p>
+          </div>
+          <button class="button" id="homeBillsAllButton" type="button" aria-controls="billsPopover">Ver todas</button>
+        </div>
+        <div class="table-scroll">
+          <table class="home-bills-table">
+            <thead><tr><th scope="col">Vencimento</th><th scope="col">Conta</th><th scope="col">Valor</th><th scope="col">Situação</th></tr></thead>
+            <tbody id="homeBillsBody"></tbody>
+          </table>
+        </div>
+      </section>
       <section class="card birthday-panel" id="birthdaySection" aria-labelledby="birthdayHeading" hidden>
         <header>
           <h2 id="birthdayHeading">Aniversariantes da semana</h2>
