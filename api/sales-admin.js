@@ -114,6 +114,7 @@ const actions = {
       update.pin_hash = hashPin(body.pin);
       update.failed_attempts = 0;
       update.locked_until = null;
+      update.lock_strikes = 0;
       endSessions = true;
     }
     if (body.active !== undefined) {

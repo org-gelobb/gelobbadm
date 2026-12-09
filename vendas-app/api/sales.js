@@ -19,8 +19,6 @@ const {
   handleFailure
 } = require('./_lib/sales');
 
-const MAX_ATTEMPTS = 5;
-const LOCK_MINUTES = 10;
 const EMPLOYEE_BACKDATE_DAYS = 7;
 
 async function getEmployeeFromSession(request, client) {
@@ -61,37 +59,39 @@ async function login(response, client, body) {
     sendError(response, 400, 'Escolha seu nome e digite o PIN de 4 a 6 números.');
     return;
   }
-  const { data: employee, error } = await client
-    .from('sales_employees')
-    .select('id, name, active, pin_hash, session_version, failed_attempts, locked_until')
-    .eq('id', employeeId)
-    .maybeSingle();
+  // Reserva a tentativa no banco (com a linha travada) ANTES de conferir o PIN, para que
+  // tentativas simultâneas não passem do limite. Veja 20261209120000_sales_login_lock.sql.
+  const { data: rows, error } = await client.rpc('sales_begin_login', { p_employee_id: employeeId });
   if (error) throw error;
-  if (!employee || !employee.active) {
+  const attempt = Array.isArray(rows) ? rows[0] : rows;
+  if (!attempt || attempt.result === 'missing') {
     sendError(response, 401, 'Funcionário não encontrado ou desativado.');
     return;
   }
-  if (employee.locked_until && new Date(employee.locked_until).getTime() > Date.now()) {
-    sendError(response, 429, `Muitas tentativas erradas. Aguarde ${LOCK_MINUTES} minutos ou peça ao administrador para redefinir seu PIN.`);
+  if (attempt.result === 'locked') {
+    sendError(response, 429, `Muitas tentativas erradas. Aguarde ${attempt.lock_minutes} minuto(s) ou peça ao administrador para redefinir seu PIN.`);
     return;
   }
 
-  if (!verifyPin(pin, employee.pin_hash)) {
-    const attempts = employee.failed_attempts + 1;
-    const locked = attempts >= MAX_ATTEMPTS;
-    await client.from('sales_employees').update({
-      failed_attempts: locked ? 0 : attempts,
-      locked_until: locked ? new Date(Date.now() + LOCK_MINUTES * 60000).toISOString() : null
-    }).eq('id', employee.id);
-    sendError(response, 401, locked
-      ? `PIN incorreto. Acesso bloqueado por ${LOCK_MINUTES} minutos.`
-      : `PIN incorreto. Restam ${MAX_ATTEMPTS - attempts} tentativas.`);
+  const employee = {
+    id: employeeId,
+    name: attempt.employee_name,
+    session_version: attempt.employee_session_version
+  };
+
+  if (!verifyPin(pin, attempt.employee_pin_hash)) {
+    sendError(response, 401, attempt.lock_minutes
+      ? `PIN incorreto. Acesso bloqueado por ${attempt.lock_minutes} minutos.`
+      : `PIN incorreto. Restam ${attempt.attempts_left} tentativa(s).`);
     return;
   }
 
-  if (employee.failed_attempts || employee.locked_until) {
-    await client.from('sales_employees').update({ failed_attempts: 0, locked_until: null }).eq('id', employee.id);
-  }
+  // PIN certo: zera o contador, tira o bloqueio da última rodada e o histórico de bloqueios.
+  const { error: resetError } = await client
+    .from('sales_employees')
+    .update({ failed_attempts: 0, locked_until: null, lock_strikes: 0 })
+    .eq('id', employee.id);
+  if (resetError) throw resetError;
   response.status(200).json({
     token: signSession(employee),
     employee: { id: employee.id, name: employee.name },
