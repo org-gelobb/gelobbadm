@@ -3934,16 +3934,62 @@
     );
   }
 
-  function svgElement(name, attrs = {}) {
-    const node = document.createElementNS('http://www.w3.org/2000/svg', name);
-    Object.entries(attrs).forEach(([key, value]) => node.setAttribute(key, String(value)));
-    return node;
+  // ---------- Gráficos (Apache ECharts, copiado em /vendor) ----------
+  const chartTheme = { navy: '#0a1c59', logo: '#2e51c5', mist: '#91a1b2', grid: '#dde8ef', axis: '#c9d7e2', text: '#4a5878', font: 'Montserrat, system-ui, sans-serif' };
+  const chartResizer = typeof ResizeObserver === 'function'
+    ? new ResizeObserver(entries => entries.forEach(({ target }) => {
+      const chart = window.echarts && window.echarts.getInstanceByDom(target);
+      if (chart) chart.resize();
+    }))
+    : null;
+
+  function escapeChartText(value) {
+    return String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
+  }
+
+  function chartTooltip(formatter) {
+    return {
+      trigger: 'axis', confine: true, axisPointer: { type: 'shadow', shadowStyle: { color: 'rgba(223, 242, 246, .7)' } },
+      backgroundColor: chartTheme.navy, borderWidth: 0, padding: [8, 12],
+      textStyle: { color: '#f8f8f8', fontFamily: chartTheme.font, fontSize: 13 }, formatter
+    };
+  }
+
+  function clearChart(container) {
+    const chart = window.echarts && window.echarts.getInstanceByDom(container);
+    if (chart) {
+      if (chartResizer) chartResizer.unobserve(container);
+      chart.dispose();
+    }
+    container.replaceChildren();
+    container.removeAttribute('role');
+    container.removeAttribute('aria-label');
+  }
+
+  function mountChart(container, option, label) {
+    if (!window.echarts) {
+      clearChart(container);
+      showChartEmpty(container, 'Não foi possível carregar o gráfico. Atualize a página.');
+      return;
+    }
+    let chart = window.echarts.getInstanceByDom(container);
+    if (!chart) {
+      container.replaceChildren();
+      chart = window.echarts.init(container, null, { renderer: 'canvas' });
+      if (chartResizer) chartResizer.observe(container);
+    }
+    container.setAttribute('role', 'img');
+    container.setAttribute('aria-label', label);
+    chart.setOption({ textStyle: { fontFamily: chartTheme.font }, animation: !window.matchMedia('(prefers-reduced-motion: reduce)').matches, animationDuration: 450, animationEasing: 'cubicOut', ...option }, true);
+    chart.resize();
   }
 
   function drawMonthly(entries) {
     const container = document.getElementById('monthlyChart');
-    container.replaceChildren();
-    if (!entries.length) return showChartEmpty(container, 'Nenhum gasto no período selecionado.');
+    if (!entries.length) {
+      clearChart(container);
+      return showChartEmpty(container, 'Nenhum gasto no período selecionado.');
+    }
     const year = elements.year.value ? Number(elements.year.value) : null;
     const totals = new Map();
     let data;
@@ -3989,65 +4035,58 @@
         });
       }
     }
-    const width = 660, height = 235, left = 44, right = 10, top = 14, bottom = 34;
-    const plotWidth = width - left - right, plotHeight = height - top - bottom;
-    const max = Math.max(...data.map(item => item.value), 1);
-    const svg = svgElement('svg', { viewBox: `0 0 ${width} ${height}`, role: 'img', 'aria-label': `Gráfico de ${activeModule === 'sales' ? 'vendas' : 'despesas'} no período` });
-    const ticks = 4;
-    for (let i = 0; i <= ticks; i++) {
-      const y = top + plotHeight * i / ticks;
-      svg.append(svgElement('line', { x1: left, y1: y, x2: width - right, y2: y, stroke: '#eceef2', 'stroke-width': 1 }));
-      const label = svgElement('text', { x: left - 8, y: y + 4, 'text-anchor': 'end', fill: '#8b93a1', 'font-size': 10 });
-      label.textContent = compactMoney(max * (ticks - i) / ticks);
-      svg.append(label);
-    }
-    const slot = plotWidth / data.length;
-    const barWidth = Math.max(3, Math.min(34, slot * .57));
-    data.forEach((item, index) => {
-      const x = left + index * slot + (slot - barWidth) / 2;
-      const barHeight = item.value ? Math.max(2, plotHeight * item.value / max) : 0;
-      const rect = svgElement('rect', {
-        x, y: top + plotHeight - barHeight, width: barWidth, height: barHeight,
-        rx: Math.min(2, barWidth / 2), fill: item.value ? '#2741b5' : '#eceef2'
-      });
-      const title = svgElement('title');
-      title.textContent = `${item.label}: ${money.format(item.value)}`;
-      rect.append(title);
-      svg.append(rect);
-      const label = svgElement('text', { x: x + barWidth / 2, y: height - 11, 'text-anchor': 'middle', fill: '#5d6676', 'font-size': data.length > 14 ? 8 : 10 });
-      label.textContent = item.label;
-      svg.append(label);
-    });
-    container.append(svg);
+    const subject = activeModule === 'sales' ? 'vendas' : 'despesas';
+    mountChart(container, {
+      grid: { left: 12, right: 8, top: 16, bottom: 4, containLabel: true },
+      tooltip: chartTooltip(params => {
+        const point = params[0];
+        return `${escapeChartText(point.axisValueLabel)}<br><b>${money.format(point.value)}</b>`;
+      }),
+      xAxis: {
+        type: 'category', data: data.map(item => item.label), axisTick: { show: false },
+        axisLine: { lineStyle: { color: chartTheme.axis } },
+        axisLabel: { color: chartTheme.text, fontSize: 11, hideOverlap: true }
+      },
+      yAxis: {
+        type: 'value', splitNumber: 4,
+        axisLabel: { color: chartTheme.text, fontSize: 11, formatter: value => compactMoney(value) },
+        splitLine: { lineStyle: { color: chartTheme.grid } }
+      },
+      series: [{
+        type: 'bar', data: data.map(item => item.value), barMaxWidth: 34,
+        itemStyle: { color: chartTheme.navy, borderRadius: [6, 6, 0, 0] },
+        emphasis: { itemStyle: { color: chartTheme.logo } }
+      }]
+    }, `Gráfico de ${subject} no período: ${data.map(item => `${item.label} ${money.format(item.value)}`).join('; ')}`);
   }
 
   function drawCategories(entries) {
     const container = document.getElementById('categoryChart');
-    container.replaceChildren();
-    if (!entries.length) return showChartEmpty(container, 'Nenhum gasto no período selecionado.');
+    if (!entries.length) {
+      clearChart(container);
+      return showChartEmpty(container, 'Nenhum gasto no período selecionado.');
+    }
     const totals = new Map();
     entries.forEach(entry => {
       totals.set(entry.category, (totals.get(entry.category) || 0) + entry.amount);
     });
     const data = [...totals].map(([label, value]) => ({ label, value })).sort((a, b) => b.value - a.value).slice(0, 7);
-    const width = 470, rowHeight = 32, top = 8, bottom = 8, height = Math.max(110, top + bottom + data.length * rowHeight);
-    const left = 132, right = 63, plotWidth = width - left - right, max = data[0].value || 1;
-    const colors = ['#2741b5', '#4a5fc2', '#6e80cf', '#93a0dc', '#5d6676', '#8b93a1', '#b5bbc5'];
-    const svg = svgElement('svg', { viewBox: `0 0 ${width} ${height}`, role: 'img', 'aria-label': activeModule === 'sales' ? 'Gráfico de vendas por região' : 'Gráfico de gastos por categoria' });
-    data.forEach((item, index) => {
-      const y = top + index * rowHeight;
-      const label = svgElement('text', { x: left - 10, y: y + 16, 'text-anchor': 'end', fill: '#1d2433', 'font-size': 11 });
-      label.textContent = item.label.length > 20 ? `${item.label.slice(0, 18)}…` : item.label;
-      const bar = svgElement('rect', { x: left, y: y + 3, width: plotWidth, height: 12, rx: 2, fill: '#f4f5f7' });
-      const valueBar = svgElement('rect', { x: left, y: y + 3, width: Math.max(2, plotWidth * item.value / max), height: 12, rx: 2, fill: colors[index % colors.length] });
-      const value = svgElement('text', { x: width - 2, y: y + 14, 'text-anchor': 'end', fill: '#5d6676', 'font-size': 10, 'font-weight': 600 });
-      value.textContent = compactMoney(item.value);
-      const title = svgElement('title');
-      title.textContent = `${item.label}: ${money.format(item.value)}`;
-      valueBar.append(title);
-      svg.append(label, bar, valueBar, value);
-    });
-    container.append(svg);
+    const colors = ['#0a1c59', '#1b3a8f', '#2e51c5', '#5b78d4', '#8499dc', '#9fb0e2', '#b7c3ea'];
+    mountChart(container, {
+      grid: { left: 12, right: 64, top: 8, bottom: 4, containLabel: true },
+      tooltip: { ...chartTooltip(params => `${escapeChartText(params[0].name)}<br><b>${money.format(params[0].value)}</b>`) },
+      xAxis: { type: 'value', show: false },
+      yAxis: {
+        type: 'category', inverse: true, data: data.map(item => item.label), axisTick: { show: false },
+        axisLine: { show: false },
+        axisLabel: { color: '#0a1c59', fontSize: 12, fontWeight: 600, width: 112, overflow: 'truncate', ellipsis: '…' }
+      },
+      series: [{
+        type: 'bar', barWidth: 16, showBackground: true, backgroundStyle: { color: '#eef5f8', borderRadius: 8 },
+        data: data.map((item, index) => ({ value: item.value, itemStyle: { color: colors[index % colors.length], borderRadius: 8 } })),
+        label: { show: true, position: 'right', color: chartTheme.text, fontSize: 11, fontWeight: 700, formatter: ({ value }) => compactMoney(value) }
+      }]
+    }, `${activeModule === 'sales' ? 'Vendas por região' : 'Gastos por categoria'}: ${data.map(item => `${item.label} ${money.format(item.value)}`).join('; ')}`);
   }
 
   function showChartEmpty(container, text) {
@@ -4153,8 +4192,8 @@
     const bestDayCount = document.getElementById('busiestWeekdayCount');
     const leastDayLabel = document.getElementById('quietestWeekdays');
     const leastDayCount = document.getElementById('quietestWeekdayCount');
-    elements.weekdayChart.replaceChildren();
     if (!entries.length) {
+      clearChart(elements.weekdayChart);
       bestDayLabel.textContent = '—';
       bestDayCount.textContent = 'Sem vendas no período';
       leastDayLabel.textContent = '—';
@@ -4180,32 +4219,30 @@
     leastDayLabel.textContent = joinWeekdayNames(quietestDays.map(({ name }) => name));
     leastDayCount.textContent = `${number.format(minimum)} ${minimum === 1 ? 'venda' : 'vendas'} no período`;
 
-    weekdayNames.forEach(({ index, name }) => {
-      const count = counts.get(index);
-      const row = document.createElement('div');
-      row.className = `weekday-row${count === maximum ? ' best' : ''}${count === minimum ? ' least' : ''}`;
-      row.setAttribute('role', 'listitem');
-
-      const label = document.createElement('span');
-      label.textContent = name;
-
-      const track = document.createElement('span');
-      track.className = 'weekday-track';
-      track.setAttribute('aria-hidden', 'true');
-
-      const bar = document.createElement('span');
-      bar.className = 'weekday-bar';
-      bar.style.width = `${maximum ? count / maximum * 100 : 0}%`;
-      track.append(bar);
-
-      const value = document.createElement('span');
-      value.className = 'weekday-count';
-      value.textContent = number.format(count);
-      value.setAttribute('aria-label', `${number.format(count)} ${count === 1 ? 'venda' : 'vendas'}`);
-
-      row.append(label, track, value);
-      elements.weekdayChart.append(row);
-    });
+    mountChart(elements.weekdayChart, {
+      grid: { left: 12, right: 8, top: 16, bottom: 4, containLabel: true },
+      tooltip: chartTooltip(params => {
+        const count = params[0].value;
+        return `${escapeChartText(params[0].name)}<br><b>${number.format(count)} ${count === 1 ? 'venda' : 'vendas'}</b>`;
+      }),
+      xAxis: {
+        type: 'category', data: weekdayNames.map(({ name }) => name.replace('-feira', '')), axisTick: { show: false },
+        axisLine: { lineStyle: { color: chartTheme.axis } },
+        axisLabel: { color: chartTheme.text, fontSize: 11, interval: 0, hideOverlap: true }
+      },
+      yAxis: {
+        type: 'value', minInterval: 1, splitNumber: 4,
+        axisLabel: { color: chartTheme.text, fontSize: 11 }, splitLine: { lineStyle: { color: chartTheme.grid } }
+      },
+      series: [{
+        type: 'bar', barMaxWidth: 44, label: { show: true, position: 'top', color: chartTheme.navy, fontSize: 12, fontWeight: 700 },
+        data: weekdayNames.map(({ index }) => {
+          const count = counts.get(index);
+          const color = count === maximum ? chartTheme.navy : count === minimum ? chartTheme.mist : '#5b78d4';
+          return { value: count, itemStyle: { color, borderRadius: [6, 6, 0, 0] } };
+        })
+      }]
+    }, `Vendas por dia da semana: ${weekdayNames.map(({ index, name }) => `${name} ${number.format(counts.get(index))}`).join('; ')}`);
   }
 
   function render() {
