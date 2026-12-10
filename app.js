@@ -1858,6 +1858,7 @@
   let billsLoaded = false;
   let editingBillId = null;
   let payingBillId = null;
+  let billFocusReturn = null; // { id, action }: botão que abriu o formulário, para devolver o foco.
   const monthShort = ['JAN', 'FEV', 'MAR', 'ABR', 'MAI', 'JUN', 'JUL', 'AGO', 'SET', 'OUT', 'NOV', 'DEZ'];
   const monthLong = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
 
@@ -1887,15 +1888,27 @@
     return `${count} ${count === 1 ? singular : pluralText}`;
   }
 
-  // Aceita "1.840,50", "1840,50", "1840.50" e "1.840". Vazio = sem valor (null); inválido = NaN.
+  // Aceita "1.840,50", "1840,50", "1840.50", "1,840.50" e "1.840". Vazio = sem valor (null); inválido = NaN.
+  // O separador decimal é o último que aparece; o outro só vale como separador de milhar.
   function parseMoneyInput(text) {
     const value = String(text || '').trim().replace(/^R\$\s*/i, '').replace(/\s/g, '');
     if (!value) return null;
-    if (!/^\d[\d.,]*$/.test(value)) return NaN;
-    let normalized;
-    if (value.includes(',')) normalized = value.replace(/\./g, '').replace(',', '.');
-    else if (/^\d{1,3}(\.\d{3})+$/.test(value)) normalized = value.replace(/\./g, '');
-    else normalized = value;
+    if (!/^\d[\d.,]*$/.test(value) || /[.,]$/.test(value)) return NaN;
+    const decimal = Math.max(value.lastIndexOf(','), value.lastIndexOf('.'));
+    const separator = decimal >= 0 ? value[decimal] : '';
+    let integer = decimal >= 0 ? value.slice(0, decimal) : value;
+    let fraction = decimal >= 0 ? value.slice(decimal + 1) : '';
+    // Só um separador, repetido ou com 3 dígitos depois de ponto: é milhar ("1.840", "1.840.000").
+    if (separator && !/[.,]/.test(integer.replace(new RegExp(`\\${separator}`, 'g'), '')) &&
+        (integer.includes(separator) || (separator === '.' && fraction.length === 3))) {
+      integer = value.split(separator).join('');
+      fraction = '';
+      if (!/^\d{1,3}(\d{3})*$/.test(integer) || !value.split(separator).slice(1).every(group => group.length === 3)) return NaN;
+    }
+    const groups = integer.split(/[.,]/);
+    if (groups.length > 1 && (groups[0].length > 3 || groups.slice(1).some(group => group.length !== 3))) return NaN;
+    if (fraction.length > 2) return NaN;
+    const normalized = `${groups.join('')}${fraction ? `.${fraction}` : ''}`;
     const amount = Number(normalized);
     return Number.isFinite(amount) && amount < 10000000000 ? Math.round(amount * 100) / 100 : NaN;
   }
@@ -1957,7 +1970,7 @@
   }
 
   function renderBillsBadges() {
-    const attention = bills.filter(needsAttention).length;
+    const attention = billsLoadError ? 0 : bills.filter(needsAttention).length;
     [billElements.badge, billElements.sidebarBadge].forEach(badge => {
       badge.hidden = attention === 0;
       badge.textContent = String(attention);
@@ -2039,6 +2052,8 @@
     const currentMonth = localIsoDate().slice(0, 7);
     const month = billsPage.monthFilter.value || currentMonth;
     const isCurrent = month === currentMonth;
+    billsPage.kpiDueLabel.textContent = isCurrent ? 'A vencer neste mês' : `A vencer em ${billMonthLabel(month)}`;
+    billsPage.kpiPaidLabel.textContent = isCurrent ? 'Pagas neste mês' : `Pagas em ${billMonthLabel(month)}`;
     if (billsLoadError) {
       [billsPage.kpiDue, billsPage.kpiLate, billsPage.kpiPaid].forEach(node => { node.textContent = '—'; });
       [billsPage.kpiDueSub, billsPage.kpiLateSub, billsPage.kpiPaidSub].forEach(node => { node.textContent = 'Sem dados'; });
@@ -2046,11 +2061,12 @@
     }
     const sum = list => list.reduce((total, value) => total + (value === null || value === undefined ? 0 : Number(value)), 0);
 
-    const due = bills.filter(bill => !bill.paid_at && bill.due_date.slice(0, 7) === month);
+    // Só as que ainda não venceram: as vencidas têm card próprio e não entram duas vezes.
+    const due = bills.filter(bill => !bill.paid_at && bill.due_date.slice(0, 7) === month && daysUntil(bill.due_date) >= 0);
     setKpi(billsPage.kpiDueLabel, billsPage.kpiDue, billsPage.kpiDueSub,
-      isCurrent ? 'A pagar neste mês' : `A pagar em ${billMonthLabel(month)}`,
+      isCurrent ? 'A vencer neste mês' : `A vencer em ${billMonthLabel(month)}`,
       money.format(sum(due.map(bill => bill.amount))),
-      withMissingValues(due.length ? plural(due.length, 'conta pendente', 'contas pendentes') : 'Nenhuma conta pendente',
+      withMissingValues(due.length ? plural(due.length, 'conta a vencer', 'contas a vencer') : 'Nenhuma conta a vencer',
         due.filter(bill => bill.amount === null || bill.amount === undefined).length));
 
     const late = bills.filter(bill => !bill.paid_at && daysUntil(bill.due_date) < 0);
@@ -2067,7 +2083,9 @@
     setKpi(billsPage.kpiPaidLabel, billsPage.kpiPaid, billsPage.kpiPaidSub,
       isCurrent ? 'Pagas neste mês' : `Pagas em ${billMonthLabel(month)}`,
       money.format(sum(paid.map(billPaidAmount))),
-      paid.length ? plural(paid.length, 'conta paga', 'contas pagas') : 'Nenhuma conta paga');
+      paid.length
+        ? withMissingValues(plural(paid.length, 'conta paga', 'contas pagas'), paid.filter(bill => billPaidAmount(bill) === null).length)
+        : 'Nenhuma conta paga');
   }
 
   function renderBillsMonthOptions() {
@@ -2113,6 +2131,11 @@
       });
   }
 
+  const BILL_ICONS = {
+    calendar: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="2" stroke="currentColor" stroke-width="1.7"/><path d="M3.5 9.5h17M8 3v4m8-4v4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>',
+    trash: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 7h14M10 11v6m4-6v6M9 7l1-3h4l1 3M7 7l1 13h8l1-13" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+  };
+
   function billActionButton(label, action, bill, className) {
     const button = document.createElement('button');
     button.type = 'button';
@@ -2153,24 +2176,50 @@
       emptyRow(bills.length
         ? 'Nenhuma conta encontrada com esses filtros.'
         : 'Nenhuma conta cadastrada. Use “Nova conta” para criar a primeira.');
+      if (bills.length) {
+        const clear = document.createElement('button');
+        clear.type = 'button';
+        clear.className = 'button bills-clear-filters';
+        clear.dataset.billsClearFilters = '';
+        clear.textContent = 'Limpar filtros';
+        body.querySelector('.empty-row').append(document.createElement('br'), clear);
+      }
       return;
     }
     visible.forEach(bill => {
       const status = billStatus(bill);
       const row = body.insertRow();
       row.className = `bills-row tone-${status.tone}`;
+      row.dataset.billRow = bill.id;
+      if (bill.id === editingBillId || bill.id === payingBillId) row.classList.add('is-active');
+      const statusBadge = () => {
+        const badge = document.createElement('span');
+        badge.className = `bills-status tone-${status.tone}`;
+        badge.textContent = status.text;
+        return badge;
+      };
       const titleCell = row.insertCell();
       titleCell.className = 'bills-row-title';
-      titleCell.textContent = bill.title;
+      const titleText = document.createElement('span');
+      titleText.textContent = bill.title;
+      const inlineBadge = statusBadge();
+      inlineBadge.classList.add('bills-status-inline');
+      inlineBadge.setAttribute('aria-hidden', 'true');
+      titleCell.append(titleText, inlineBadge);
       row.insertCell().textContent = formatIsoDate(bill.due_date);
       const amountCell = row.insertCell();
       amountCell.className = 'amount';
-      amountCell.textContent = formatBillAmount(bill.amount);
+      if (bill.amount === null || bill.amount === undefined) {
+        const none = document.createElement('span');
+        none.className = 'bills-no-amount';
+        none.textContent = 'Sem valor';
+        amountCell.append(none);
+      } else {
+        amountCell.textContent = money.format(Number(bill.amount));
+      }
       const statusCell = row.insertCell();
-      const badge = document.createElement('span');
-      badge.className = `bills-status tone-${status.tone}`;
-      badge.textContent = status.text;
-      statusCell.append(badge);
+      statusCell.className = 'bills-status-cell';
+      statusCell.append(statusBadge());
       const paymentCell = row.insertCell();
       paymentCell.className = 'bills-payment';
       if (bill.paid_at) {
@@ -2179,21 +2228,30 @@
           .filter(Boolean).join(' · ') || 'Paga';
       } else {
         paymentCell.textContent = '—';
+        paymentCell.classList.add('is-empty');
       }
       const actionsCell = row.insertCell();
       actionsCell.className = 'sales-actions bills-row-actions';
-      if (bill.paid_at) {
-        actionsCell.append(billActionButton('Desfazer', 'undo', bill, 'contract-edit-button'));
-      } else {
-        actionsCell.append(billActionButton('Paga', 'pay', bill, 'contract-edit-button bills-pay-button'));
-      }
+      actionsCell.append(bill.paid_at
+        ? billActionButton('Desmarcar', 'undo', bill, 'contract-edit-button')
+        : billActionButton('Marcar paga', 'pay', bill, 'contract-edit-button bills-pay-button'));
       actionsCell.append(billActionButton('Editar', 'edit', bill, 'contract-edit-button'));
-      if (!bill.paid_at) actionsCell.append(calendarLink(bill, 'contract-edit-button bills-agenda-link'));
-      actionsCell.append(billActionButton('Excluir', 'delete', bill, 'contract-end-button'));
+      if (!bill.paid_at) {
+        const agenda = calendarLink(bill, 'bills-row-icon bills-agenda-link');
+        agenda.innerHTML = BILL_ICONS.calendar;
+        agenda.setAttribute('aria-label', `Adicionar à Google Agenda (abre em nova aba): ${bill.title}`);
+        agenda.title = 'Adicionar à Google Agenda';
+        actionsCell.append(agenda);
+      }
+      const remove = billActionButton('Excluir', 'delete', bill, 'bills-row-icon bills-row-delete');
+      remove.innerHTML = BILL_ICONS.trash;
+      remove.title = 'Excluir conta';
+      actionsCell.append(remove);
     });
   }
 
   function renderBillsPage() {
+    billsPage.newButton.disabled = Boolean(billsLoadError) || !billsLoaded;
     billsPage.error.hidden = !billsLoadError;
     billsPage.error.textContent = billsLoadError;
     renderBillsMonthOptions();
@@ -2219,8 +2277,10 @@
       billsLoadError = '';
       billsLoaded = true;
     } catch (error) {
+      // Causa comum: a migração 20261210120000_bill_payment_details.sql ainda não rodou (veja o SETUP.md).
+      console.error('Contas a pagar: falha ao carregar', error);
       bills = [];
-      billsLoadError = 'Não foi possível carregar as contas. Verifique se os scripts de contas a pagar foram executados no Supabase (veja o SETUP.md).';
+      billsLoadError = 'Não foi possível carregar as contas. Recarregue a página; se continuar, avise o administrador do painel.';
     }
     renderBills();
   }
@@ -2256,6 +2316,9 @@
     elements.home.hidden = false;
     setSidebarSelection('bills');
     setError('');
+    closeBillEditor();
+    closePayForm();
+    billFocusReturn = null;
     renderBillsPage();
     billsPage.heading.focus();
     loadBills();
@@ -2265,6 +2328,7 @@
   function closeBillEditor() {
     billsPage.editForm.hidden = true;
     billsPage.editForm.reset();
+    clearInvalid(billsPage.editForm);
     billsPage.editStatus.textContent = '';
     editingBillId = null;
   }
@@ -2272,6 +2336,7 @@
   function closePayForm() {
     billsPage.payForm.hidden = true;
     billsPage.payForm.reset();
+    clearInvalid(billsPage.payForm);
     billsPage.payStatus.textContent = '';
     payingBillId = null;
   }
@@ -2290,6 +2355,7 @@
     billsPage.editPaidOn.value = isPaid ? (bill.paid_on || localIsoDate(new Date(bill.paid_at))) : '';
     billsPage.editPaidAmount.value = isPaid ? formatMoneyInput(billPaidAmount(bill)) : '';
     setBillsActionStatus('');
+    renderBillsTable();
     billsPage.editForm.hidden = false;
     billsPage.editForm.scrollIntoView({ block: 'nearest' });
     billsPage.editTitle.focus();
@@ -2304,9 +2370,38 @@
     billsPage.payDate.value = localIsoDate();
     billsPage.payAmount.value = formatMoneyInput(bill.amount);
     setBillsActionStatus('');
+    renderBillsTable();
     billsPage.payForm.hidden = false;
     billsPage.payForm.scrollIntoView({ block: 'nearest' });
     billsPage.payDate.focus();
+  }
+
+  // Devolve o foco ao botão da linha que abriu o formulário (ou a outro da mesma linha).
+  function focusBillReturn() {
+    const target = billFocusReturn;
+    billFocusReturn = null;
+    const row = target && billsPage.body.querySelector(`[data-bill-row="${CSS.escape(target.id)}"]`);
+    const button = row && (row.querySelector(`[data-bill-action="${target.action}"]`) || row.querySelector('[data-bill-action]'));
+    if (button) {
+      button.focus();
+      button.scrollIntoView({ block: 'nearest' });
+    } else {
+      billsPage.heading.focus();
+    }
+  }
+
+  function markInvalid(field, message, statusNode) {
+    statusNode.textContent = message;
+    field.setAttribute('aria-invalid', 'true');
+    field.setAttribute('aria-describedby', statusNode.id);
+    field.focus();
+  }
+
+  function clearInvalid(form) {
+    form.querySelectorAll('[aria-invalid]').forEach(field => {
+      field.removeAttribute('aria-invalid');
+      field.removeAttribute('aria-describedby');
+    });
   }
 
   function replaceBill(updated) {
@@ -2317,10 +2412,8 @@
 
   billsPage.editForm.addEventListener('submit', async event => {
     event.preventDefault();
-    const fail = (message, field) => {
-      billsPage.editStatus.textContent = message;
-      field.focus();
-    };
+    clearInvalid(billsPage.editForm);
+    const fail = (message, field) => markInvalid(field, message, billsPage.editStatus);
     const title = billsPage.editTitle.value.trim();
     const dueDate = billsPage.editDueDate.value;
     const amount = parseMoneyInput(billsPage.editAmount.value);
@@ -2348,7 +2441,11 @@
       closeBillEditor();
       renderBills();
       setBillsActionStatus(bill ? `Conta “${data.title}” atualizada.` : `Conta “${data.title}” cadastrada.`);
-      billsPage.newButton.focus();
+      if (bill) focusBillReturn();
+      else {
+        billFocusReturn = null;
+        billsPage.newButton.focus();
+      }
     } catch (error) {
       billsPage.editStatus.textContent = 'Não foi possível salvar a conta. Tente novamente.';
     } finally {
@@ -2362,16 +2459,9 @@
     if (!bill) return closePayForm();
     const paidOn = billsPage.payDate.value;
     const paidAmount = parseMoneyInput(billsPage.payAmount.value);
-    if (!parseIsoDate(paidOn)) {
-      billsPage.payStatus.textContent = 'Informe a data do pagamento.';
-      billsPage.payDate.focus();
-      return;
-    }
-    if (Number.isNaN(paidAmount)) {
-      billsPage.payStatus.textContent = 'Informe um valor pago válido, como 1.840,50, ou deixe em branco.';
-      billsPage.payAmount.focus();
-      return;
-    }
+    clearInvalid(billsPage.payForm);
+    if (!parseIsoDate(paidOn)) return markInvalid(billsPage.payDate, 'Informe a data do pagamento.', billsPage.payStatus);
+    if (Number.isNaN(paidAmount)) return markInvalid(billsPage.payAmount, 'Informe um valor pago válido, como 1.840,50, ou deixe em branco.', billsPage.payStatus);
     billsPage.paySubmit.disabled = true;
     billsPage.payStatus.textContent = '';
     try {
@@ -2386,7 +2476,7 @@
       closePayForm();
       renderBills();
       setBillsActionStatus(`Conta “${data.title}” marcada como paga.`);
-      billsPage.heading.focus();
+      focusBillReturn();
     } catch (error) {
       billsPage.payStatus.textContent = 'Não foi possível registrar o pagamento. Tente novamente.';
     } finally {
@@ -2395,14 +2485,26 @@
   });
 
   billsPage.body.addEventListener('click', async event => {
+    if (event.target.closest('[data-bills-clear-filters]')) {
+      billsPage.statusFilter.value = 'all';
+      billsPage.monthFilter.value = '';
+      billsPage.search.value = '';
+      renderBillsKpis();
+      renderBillsTable();
+      billsPage.search.focus();
+      return;
+    }
     const button = event.target.closest('[data-bill-action]');
     if (!button) return;
     const bill = bills.find(entry => entry.id === button.dataset.billId);
     if (!bill) return;
     const action = button.dataset.billAction;
-    if (action === 'pay') return openPayForm(bill);
-    if (action === 'edit') return openBillEditor(bill);
+    if (action === 'pay' || action === 'edit') {
+      billFocusReturn = { id: bill.id, action };
+      return action === 'pay' ? openPayForm(bill) : openBillEditor(bill);
+    }
     if (action === 'delete' && !window.confirm(`Excluir a conta “${bill.title}”? Esta ação não pode ser desfeita.`)) return;
+    if (action === 'undo' && !window.confirm(`Desmarcar o pagamento de “${bill.title}”? A data e o valor pagos serão apagados e a conta volta a ficar pendente.`)) return;
     button.disabled = true;
     try {
       if (action === 'undo') {
@@ -2414,7 +2516,7 @@
           .single();
         if (error) throw error;
         replaceBill(data);
-        setBillsActionStatus(`Pagamento de “${bill.title}” desfeito. A conta voltou a ficar pendente.`);
+        setBillsActionStatus(`Pagamento de “${bill.title}” desmarcado. A conta voltou a ficar pendente.`);
       } else if (action === 'delete') {
         const { error } = await supabaseClient.from('bill_reminders').delete().eq('id', bill.id);
         if (error) throw error;
@@ -2424,22 +2526,42 @@
         setBillsActionStatus(`Conta “${bill.title}” excluída.`);
       }
       renderBills();
-      billsPage.heading.focus();
+      if (action === 'undo') {
+        billFocusReturn = { id: bill.id, action: 'pay' };
+        focusBillReturn();
+      } else {
+        billsPage.heading.focus();
+      }
     } catch (error) {
       button.disabled = false;
-      setBillsActionStatus('Não foi possível atualizar a conta. Tente novamente.', false);
+      setBillsActionStatus(action === 'delete'
+        ? 'Não foi possível excluir a conta. Tente novamente.'
+        : 'Não foi possível desmarcar o pagamento. Tente novamente.', false);
     }
   });
 
-  billsPage.newButton.addEventListener('click', () => openBillEditor(null));
+  billsPage.newButton.addEventListener('click', () => {
+    billFocusReturn = null;
+    openBillEditor(null);
+  });
   billsPage.editCancel.addEventListener('click', () => {
+    const fromRow = billFocusReturn;
     closeBillEditor();
-    billsPage.newButton.focus();
+    renderBillsTable();
+    if (fromRow) focusBillReturn();
+    else billsPage.newButton.focus();
   });
   billsPage.payCancel.addEventListener('click', () => {
     closePayForm();
-    billsPage.heading.focus();
+    renderBillsTable();
+    focusBillReturn();
   });
+  [billsPage.editForm, billsPage.payForm].forEach(form => form.addEventListener('input', event => {
+    if (event.target.getAttribute('aria-invalid') === 'true') {
+      event.target.removeAttribute('aria-invalid');
+      event.target.removeAttribute('aria-describedby');
+    }
+  }));
   [billsPage.statusFilter, billsPage.monthFilter].forEach(select => select.addEventListener('change', () => {
     renderBillsKpis();
     renderBillsTable();
@@ -2460,6 +2582,7 @@
     const bill = button && bills.find(entry => entry.id === button.dataset.billPay);
     if (!bill) return;
     showBills();
+    billFocusReturn = { id: bill.id, action: 'pay' };
     openPayForm(bill);
   });
 
@@ -2467,6 +2590,14 @@
     if (billElements.popover.hidden) return;
     if (billElements.popover.contains(event.target) || billElements.bell.contains(event.target) || !event.target.isConnected) return;
     setBillsOpen(false);
+  });
+  [[billsPage.editForm, billsPage.editCancel], [billsPage.payForm, billsPage.payCancel]].forEach(([form, cancel]) => {
+    form.addEventListener('keydown', event => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        cancel.click();
+      }
+    });
   });
   document.addEventListener('keydown', event => {
     if (event.key === 'Escape' && !billElements.popover.hidden) {

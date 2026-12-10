@@ -570,8 +570,23 @@
       </div>
       <p class="bills-page-error" id="billsPageError" role="alert" hidden></p>
 
+      <section class="toolbar bills-toolbar" aria-label="Filtros das contas">
+        <div class="filters bills-filters">
+          <label class="filter-field"><span>Mês do vencimento</span><select id="billsMonthFilter"><option value="">Todos os meses</option></select></label>
+          <label class="filter-field"><span>Situação</span>
+            <select id="billsStatusFilter">
+              <option value="pending">Pendentes</option>
+              <option value="late">Vencidas</option>
+              <option value="paid">Pagas</option>
+              <option value="all">Todas</option>
+            </select>
+          </label>
+          <label class="filter-field bills-search"><span>Buscar</span><input id="billsSearch" type="search" maxlength="80" autocomplete="off" placeholder="Descrição da conta"></label>
+        </div>
+      </section>
+
       <section class="grid-kpis bills-kpis" aria-label="Resumo das contas">
-        <article class="card kpi"><div class="kpi-top"><span id="billsKpiDueLabel">A pagar no mês</span></div><div class="kpi-value" id="billsKpiDue">—</div><div class="kpi-sub" id="billsKpiDueSub">—</div></article>
+        <article class="card kpi"><div class="kpi-top"><span id="billsKpiDueLabel">A vencer no mês</span></div><div class="kpi-value" id="billsKpiDue">—</div><div class="kpi-sub" id="billsKpiDueSub">—</div></article>
         <article class="card kpi bills-kpi-late"><div class="kpi-top"><span>Vencidas</span></div><div class="kpi-value" id="billsKpiLate">—</div><div class="kpi-sub" id="billsKpiLateSub">—</div></article>
         <article class="card kpi"><div class="kpi-top"><span id="billsKpiPaidLabel">Pagas no mês</span></div><div class="kpi-value" id="billsKpiPaid">—</div><div class="kpi-sub" id="billsKpiPaidSub">—</div></article>
       </section>
@@ -579,11 +594,11 @@
       <form class="card sales-edit-form bills-page-form" id="billEditForm" aria-labelledby="billEditHeading" novalidate hidden>
         <h2 id="billEditHeading">Nova conta</h2>
         <div class="contract-form-grid">
-          <label class="contract-field full-width" for="billEditTitle">Descrição<input id="billEditTitle" type="text" maxlength="120" autocomplete="off" required placeholder="Ex.: Conta de energia"></label>
-          <label class="contract-field" for="billEditAmount">Valor (R$)<input id="billEditAmount" type="text" inputmode="decimal" autocomplete="off" placeholder="Opcional"></label>
-          <label class="contract-field" for="billEditDueDate">Vencimento<input id="billEditDueDate" type="date" required></label>
-          <label class="contract-field" for="billEditPaidOn" data-paid-field hidden>Data do pagamento<input id="billEditPaidOn" type="date"></label>
-          <label class="contract-field" for="billEditPaidAmount" data-paid-field hidden>Valor pago (R$)<input id="billEditPaidAmount" type="text" inputmode="decimal" autocomplete="off" placeholder="Opcional"></label>
+          <label class="contract-field full-width" for="billEditTitle"><span>Descrição <small class="field-hint">(obrigatório)</small></span><input id="billEditTitle" type="text" maxlength="120" autocomplete="off" required placeholder="Ex.: Conta de energia"></label>
+          <label class="contract-field" for="billEditAmount"><span>Valor (R$) <small class="field-hint">(opcional)</small></span><input id="billEditAmount" type="text" inputmode="decimal" autocomplete="off" placeholder="Ex.: 1.840,50"></label>
+          <label class="contract-field" for="billEditDueDate"><span>Vencimento <small class="field-hint">(obrigatório)</small></span><input id="billEditDueDate" type="date" required></label>
+          <label class="contract-field" for="billEditPaidOn" data-paid-field hidden><span>Data do pagamento <small class="field-hint">(obrigatório)</small></span><input id="billEditPaidOn" type="date"></label>
+          <label class="contract-field" for="billEditPaidAmount" data-paid-field hidden><span>Valor pago (R$) <small class="field-hint">(opcional)</small></span><input id="billEditPaidAmount" type="text" inputmode="decimal" autocomplete="off" placeholder="Ex.: 1.840,50"></label>
         </div>
         <p class="bills-form-error" id="billEditStatus" role="status" aria-live="polite"></p>
         <div class="sales-edit-actions">
@@ -598,8 +613,8 @@
           <p class="bills-pay-info" id="billPayInfo"></p>
         </div>
         <div class="contract-form-grid">
-          <label class="contract-field" for="billPayDate">Data do pagamento<input id="billPayDate" type="date" required></label>
-          <label class="contract-field" for="billPayAmount">Valor pago (R$)<input id="billPayAmount" type="text" inputmode="decimal" autocomplete="off" placeholder="Opcional"><small>Ajuste se houve juros ou desconto.</small></label>
+          <label class="contract-field" for="billPayDate"><span>Data do pagamento <small class="field-hint">(obrigatório)</small></span><input id="billPayDate" type="date" required></label>
+          <label class="contract-field" for="billPayAmount"><span>Valor pago (R$) <small class="field-hint">(opcional)</small></span><input id="billPayAmount" type="text" inputmode="decimal" autocomplete="off" placeholder="Ex.: 1.840,50"><small>Ajuste se houve juros ou desconto.</small></label>
         </div>
         <p class="bills-form-error" id="billPayStatus" role="status" aria-live="polite"></p>
         <div class="sales-edit-actions">
@@ -611,18 +626,6 @@
       <section class="card contract-panel" aria-labelledby="billsListHeading">
         <div class="contract-panel-heading">
           <div><h2 id="billsListHeading">Contas</h2><p id="billsListSummary">—</p></div>
-          <div class="filters bills-filters">
-            <label class="filter-field"><span>Situação</span>
-              <select id="billsStatusFilter">
-                <option value="pending">Pendentes</option>
-                <option value="late">Vencidas</option>
-                <option value="paid">Pagas</option>
-                <option value="all">Todas</option>
-              </select>
-            </label>
-            <label class="filter-field"><span>Mês do vencimento</span><select id="billsMonthFilter"><option value="">Todos os meses</option></select></label>
-            <label class="filter-field bills-search"><span>Buscar</span><input id="billsSearch" type="search" maxlength="80" autocomplete="off" placeholder="Descrição da conta"></label>
-          </div>
         </div>
         <p class="account-status" id="billsActionStatus" role="status" aria-live="polite"></p>
         <div class="table-scroll bills-table">
