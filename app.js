@@ -1970,6 +1970,8 @@
   const WEEKDAY_NAMES = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado'];
   const WEEKDAY_PLURAL = ['domingos', 'segundas', 'terças', 'quartas', 'quintas', 'sextas', 'sábados'];
   const NTH_LABELS = ['', '1ª', '2ª', '3ª', '4ª', 'última'];
+  const NTH_LABELS_MASC = ['', '1º', '2º', '3º', '4º', 'último'];
+  const masculineWeekday = weekday => weekday === 0 || weekday === 6; // domingo e sábado
   const holidayCache = new Map();
 
   function addDays(date, days) {
@@ -2084,7 +2086,10 @@
     const every = (singular, pluralText, feminine) => n === 1 ? `${feminine ? 'Toda' : 'Todo'} ${singular}` : `A cada ${n} ${pluralText}`;
     const monthPart = () => {
       if (rule.mode === 'last') return 'no último dia';
-      if (rule.mode === 'weekday') return `${rule.nth >= 5 ? 'na última' : `na ${NTH_LABELS[rule.nth]}`} ${WEEKDAY_NAMES[rule.weekday]}`;
+      if (rule.mode === 'weekday') {
+        const masc = masculineWeekday(Number(rule.weekday));
+        return `${masc ? 'no' : 'na'} ${(masc ? NTH_LABELS_MASC : NTH_LABELS)[Math.min(5, rule.nth)]} ${WEEKDAY_NAMES[rule.weekday]}`;
+      }
       if (rule.mode === 'business') return `no ${rule.business}º dia útil`;
       return `no dia ${rule.day}`;
     };
@@ -2096,11 +2101,12 @@
     }
     if (rule.unit === 'month') return `${every('mês', 'meses')} ${monthPart()}`;
     const month = monthLong[(rule.month || 1) - 1];
-    if (rule.mode === 'day') return `${every('ano', 'anos')} em ${rule.day} de ${month}`;
+    if (rule.mode === 'day') return `${every('ano', 'anos')} em ${Math.min(rule.day, new Date(2024, rule.month || 1, 0).getDate())} de ${month}`;
     return `${every('ano', 'anos')} em ${month}, ${monthPart()}`;
   }
 
   function describeSeriesEnd(series) {
+    if (!series.active) return series.last_due_on ? `Repetição parada (última conta em ${formatIsoDate(series.last_due_on)})` : 'Repetição parada';
     if (series.max_count) return `${plural(series.max_count, 'vez', 'vezes')} (${series.last_occurrence} de ${series.max_count})`;
     if (series.ends_on) return `Até ${formatIsoDate(series.ends_on)}`;
     return 'Sem data para terminar';
@@ -2425,12 +2431,17 @@
     name.textContent = bill.title;
     block.append(name);
     const series = bill.series_id ? seriesById(bill.series_id) : null;
-    if (series) {
+    if (bill.forecast) {
+      const meta = document.createElement('span');
+      meta.className = 'bills-row-meta';
+      meta.textContent = `${series && series.max_count ? `Parcela ${bill.occurrence} de ${series.max_count} · ` : ''}será criada quando a anterior for paga ou vencer`;
+      block.append(meta);
+    } else if (series) {
       const meta = document.createElement('span');
       meta.className = 'bills-row-meta';
       meta.textContent = series.max_count && bill.occurrence
         ? `Parcela ${bill.occurrence} de ${series.max_count}`
-        : `Recorrente · ${describeRule(series.rule).toLocaleLowerCase('pt-BR')}`;
+        : bill.paid_at || !series.active ? 'Recorrente' : `Recorrente · ${describeRule(series.rule).toLocaleLowerCase('pt-BR')}`;
       block.append(meta);
     }
     return block;
@@ -2522,7 +2533,8 @@
       const paymentCell = row.insertCell();
       paymentCell.className = 'bills-payment';
       if (bill.forecast) {
-        paymentCell.textContent = 'Criada quando a anterior for paga ou vencer';
+        paymentCell.textContent = '—';
+        paymentCell.classList.add('is-empty');
       } else if (bill.paid_at) {
         const paidAmount = billPaidAmount(bill);
         paymentCell.textContent = [bill.paid_on ? formatIsoDate(bill.paid_on) : '', paidAmount === null ? '' : money.format(paidAmount)]
@@ -2557,10 +2569,10 @@
   }
 
   function seriesState(series) {
-    if (!series.active) return { text: 'Parada', tone: 'later' };
+    if (!series.active) return { text: 'Parada', tone: 'stopped' };
     const pending = bills.some(bill => bill.series_id === series.id && !bill.paid_at);
     if (!pending && !nextUpcoming(series)) return { text: 'Encerrada', tone: 'paid' };
-    return { text: 'Ativa', tone: 'soon' };
+    return { text: 'Ativa', tone: 'active' };
   }
 
   function renderSeriesTable() {
@@ -2642,7 +2654,7 @@
           stop.className = 'contract-end-button';
           stop.dataset.seriesAction = 'stop';
           stop.dataset.seriesId = series.id;
-          stop.textContent = 'Parar repetição';
+          stop.textContent = 'Parar';
           stop.setAttribute('aria-label', `Parar repetição: ${series.title}`);
           actions.append(stop);
         }
@@ -2658,6 +2670,9 @@
       tab.tabIndex = selected ? 0 : -1;
       panel.hidden = !selected;
     });
+    // Filtros e totais valem só para a lista de contas.
+    billsPage.page.querySelector('.bills-toolbar').hidden = billsView === 'series';
+    billsPage.page.querySelector('.bills-kpis').hidden = billsView === 'series';
   }
 
   function renderBillsPage() {
@@ -2799,12 +2814,25 @@
     billsPage.repeatBusiness.value = String(base.business || 5);
   }
 
+  // Atalho que corresponde ao formato da regra (sem depender da data da conta aberta).
+  function shortcutKind(rule) {
+    if (!rule || Number(rule.interval) !== 1) return 'custom';
+    if (rule.unit === 'week' && rule.weekdays && rule.weekdays.length === 1) return 'week';
+    if (rule.unit === 'month' && rule.mode === 'day') return 'month';
+    if (rule.unit === 'year' && rule.mode === 'day') return 'year';
+    return 'custom';
+  }
+
+  // Repetição da série quando o formulário abriu: se a pessoa não trocar o atalho, a regra fica igual,
+  // mesmo que mude o vencimento desta conta.
+  let repeatInitial = { kind: 'none', rule: null };
+
   function fillRepeatForm(series, dueIso) {
     const rule = series && series.active ? series.rule : null;
-    let kind = 'none';
-    if (rule) kind = ['week', 'month', 'year'].find(key => sameRule(rule, shortcutRule(key, dueIso))) || 'custom';
+    const kind = rule ? shortcutKind(rule) : 'none';
+    repeatInitial = { kind, rule };
     billsPage.repeat.value = kind;
-    fillCustomRule(kind === 'custom' ? rule : null, dueIso);
+    fillCustomRule(rule, dueIso);
     const end = series && series.max_count ? 'count' : series && series.ends_on ? 'date' : 'never';
     billsPage.repeatEnd.querySelectorAll('input[name="billRepeatEnd"]').forEach(radio => { radio.checked = radio.value === end; });
     billsPage.repeatEndDate.value = series && series.ends_on ? series.ends_on : '';
@@ -2815,7 +2843,7 @@
   function readRepeatForm(dueIso) {
     const kind = billsPage.repeat.value;
     if (!recurrenceAvailable || kind === 'none') return { rule: null };
-    let rule = shortcutRule(kind, dueIso);
+    let rule = kind !== 'custom' && kind === repeatInitial.kind && repeatInitial.rule ? repeatInitial.rule : shortcutRule(kind, dueIso);
     if (kind === 'custom') {
       const interval = Number(billsPage.repeatInterval.value);
       if (!Number.isInteger(interval) || interval < 1 || interval > 999) return { error: 'Informe de quanto em quanto tempo repete (1 a 999).', field: billsPage.repeatInterval };
@@ -2878,7 +2906,21 @@
     return { ...base, starts_on: dueIso, occurrence_offset: 0, last_occurrence: 0, last_due_on: null };
   }
 
+  function syncNthLabels() {
+    const masc = masculineWeekday(Number(billsPage.repeatWeekday.value));
+    document.getElementById('billRepeatNthPrefix').textContent = masc ? 'No' : 'Na';
+    Array.from(billsPage.repeatNth.options).forEach(option => { option.textContent = (masc ? NTH_LABELS_MASC : NTH_LABELS)[Number(option.value)]; });
+  }
+
+  function syncUnitLabels() {
+    const many = Number(billsPage.repeatInterval.value) > 1;
+    const labels = { day: ['dia', 'dias'], week: ['semana', 'semanas'], month: ['mês', 'meses'], year: ['ano', 'anos'] };
+    Array.from(billsPage.repeatUnit.options).forEach(option => { option.textContent = labels[option.value][many ? 1 : 0]; });
+  }
+
   function syncRepeatForm() {
+    syncUnitLabels();
+    syncNthLabels();
     const kind = billsPage.repeat.value;
     const repeating = recurrenceAvailable && kind !== 'none';
     const unit = billsPage.repeatUnit.value;
@@ -2889,7 +2931,7 @@
     billsPage.repeatModes.hidden = unit !== 'month' && unit !== 'year';
     billsPage.repeatModes.nextElementSibling.hidden = billsPage.repeatModes.hidden;
     billsPage.repeatEnd.hidden = !repeating;
-    billsPage.dueLabel.textContent = repeating && !editingBillId ? 'Primeiro vencimento' : 'Vencimento';
+    billsPage.dueLabel.textContent = !repeating || editingBillId ? 'Vencimento' : kind === 'custom' ? 'A partir de' : 'Primeiro vencimento';
     const preview = billsPage.repeatPreview;
     preview.hidden = !repeating;
     if (!repeating) return;
@@ -2900,19 +2942,32 @@
       return;
     }
     if (repeat.error) {
-      preview.textContent = repeat.error;
+      // O erro aparece no próprio formulário ao salvar; aqui só não há prévia.
+      preview.hidden = true;
       return;
     }
     const bill = editingBillId ? bills.find(entry => entry.id === editingBillId) : null;
     const draft = draftSeries(bill, dueIso, repeat);
-    const dates = [];
+    const items = [];
+    let more = false;
     for (const item of seriesUpcoming(draft)) {
       if (item.occurrence <= (bill && bill.occurrence ? bill.occurrence : 0)) continue;
-      dates.push(formatIsoDate(item.due));
-      if (dates.length === 4) break;
+      if (items.length === 4) {
+        more = true;
+        break;
+      }
+      items.push(item);
     }
-    const label = bill ? 'Próximas contas' : 'Vencimentos';
-    preview.textContent = `${describeRule(repeat.rule)}. ${dates.length ? `${label}: ${dates.join(', ')}${dates.length === 4 ? '…' : '.'}` : 'Nenhum vencimento com esse término.'}`;
+    const parts = [`${describeRule(repeat.rule)}.`];
+    if (!items.length) {
+      parts.push('Nenhum vencimento com esse término.');
+    } else {
+      if (!bill && items[0].due !== dueIso) parts.push(`A primeira conta será em ${formatIsoDate(items[0].due)}.`);
+      parts.push(`${bill ? 'Próximas contas' : 'Vencimentos'}: ${items.map(item => formatIsoDate(item.due)).join(', ')}${more ? '…' : '.'}`);
+    }
+    if (repeat.maxCount) parts.push(`Termina depois de ${plural(repeat.maxCount, 'vez', 'vezes')}.`);
+    else if (repeat.endsOn) parts.push(`Termina em ${formatIsoDate(repeat.endsOn)}.`);
+    preview.textContent = parts.join(' ');
   }
 
   function closeBillEditor() {
@@ -2936,7 +2991,9 @@
     closeBillEditor();
     editingBillId = bill ? bill.id : null;
     const isPaid = Boolean(bill && bill.paid_at);
-    billsPage.editHeading.textContent = bill ? 'Editar conta' : 'Nova conta';
+    const inSeries = Boolean(bill && bill.series_id && seriesById(bill.series_id));
+    billsPage.editHeading.textContent = inSeries ? 'Editar conta recorrente' : bill ? 'Editar conta' : 'Nova conta';
+    document.getElementById('billSeriesEditNote').hidden = !inSeries;
     billsPage.editSubmit.textContent = bill ? 'Salvar alterações' : 'Salvar conta';
     billsPage.editTitle.value = bill ? bill.title : '';
     billsPage.editAmount.value = bill ? formatMoneyInput(bill.amount) : '';
@@ -2972,6 +3029,10 @@
   function focusBillReturn() {
     const target = billFocusReturn;
     billFocusReturn = null;
+    if (target && target.seriesId) {
+      const edit = billsPage.seriesBody.querySelector(`[data-series-row="${CSS.escape(target.seriesId)}"] [data-series-action="edit"]`);
+      if (edit && !billsPage.seriesPanel.hidden) return edit.focus();
+    }
     const row = target && billsPage.body.querySelector(`[data-bill-row="${CSS.escape(target.id)}"]`);
     const button = row && (row.querySelector(`[data-bill-action="${target.action}"]`) || row.querySelector('[data-bill-action]'));
     if (button) {
@@ -3225,7 +3286,7 @@
   // Pergunta "só esta" ou "esta e as próximas". Devolve 'one', 'following' ou 'cancel'.
   function askDeleteScope(bill) {
     const dialog = billsPage.deleteDialog;
-    billsPage.deleteText.textContent = `“${bill.title}”, vencimento ${formatIsoDate(bill.due_date)}, faz parte de uma conta recorrente. Excluir só esta conta ou esta e as próximas (a repetição para)?`;
+    billsPage.deleteText.textContent = `“${bill.title}”, com vencimento em ${formatIsoDate(bill.due_date)}, se repete. Excluir só esta conta, ou esta e todas as próximas? Na segunda opção, nenhuma conta nova será criada. Não dá para desfazer.`;
     const form = dialog.querySelector('form');
     return new Promise(resolve => {
       // A escolha vem do botão no envio (síncrono); Esc ou fechar contam como cancelar.
@@ -3246,7 +3307,7 @@
       form.addEventListener('submit', onSubmit);
       dialog.addEventListener('cancel', onCancel);
       dialog.showModal();
-      document.getElementById('billDeleteOne').focus();
+      document.getElementById('billDeleteCancel').focus();
     });
   }
 
@@ -3256,7 +3317,7 @@
     if (button.dataset.seriesAction === 'edit') {
       const bill = bills.find(entry => entry.id === button.dataset.billId);
       if (!bill) return;
-      billFocusReturn = null;
+      billFocusReturn = { seriesId: bill.series_id };
       openBillEditor(bill);
       return;
     }
@@ -3304,23 +3365,27 @@
   billsPage.editDueDate.addEventListener('change', syncRepeatForm);
   // Digitar num campo de uma opção marca a opção.
   [[billsPage.repeatDay, 'day'], [billsPage.repeatNth, 'weekday'], [billsPage.repeatWeekday, 'weekday'], [billsPage.repeatBusiness, 'business']].forEach(([field, mode]) => {
-    field.addEventListener('focus', () => {
+    const pick = () => {
       const radio = billsPage.repeatModes.querySelector(`input[name="billRepeatMode"][value="${mode}"]`);
       if (!radio.checked) {
         radio.checked = true;
         syncRepeatForm();
       }
-    });
+    };
+    // Mexer no campo (clicar, digitar, escolher) marca a opção; só passar por ele com Tab não.
+    ['pointerdown', 'input', 'change'].forEach(type => field.addEventListener(type, pick));
   });
   [[billsPage.repeatEndDate, 'date'], [billsPage.repeatCount, 'count']].forEach(([field, value]) => {
-    field.addEventListener('focus', () => {
+    const pick = () => {
       const radio = billsPage.repeatEnd.querySelector(`input[name="billRepeatEnd"][value="${value}"]`);
       if (!radio.checked) {
         radio.checked = true;
         syncRepeatForm();
       }
-    });
+    };
+    ['pointerdown', 'input', 'change'].forEach(type => field.addEventListener(type, pick));
   });
+  billsPage.repeatWeekday.addEventListener('change', syncNthLabels);
 
   billsPage.newButton.addEventListener('click', () => {
     billFocusReturn = null;
