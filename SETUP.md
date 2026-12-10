@@ -15,6 +15,7 @@ No SQL Editor, execute **nesta ordem**:
 7. `supabase/migrations/20261209120000_sales_login_lock.sql` (bloqueio do PIN que resiste a tentativas simultâneas; o app de vendas precisa dela para o login funcionar)
 8. `supabase/migrations/20261210120000_bill_payment_details.sql` (data e valor pagos das contas; a tela Contas a pagar precisa dela)
 9. `supabase/migrations/20261210130000_bill_series.sql` (contas recorrentes: regras de repetição e criação da próxima conta)
+10. `supabase/migrations/20261211120000_sales_closings.sql` (fechamento do dia por entregador: conferência do dinheiro no painel; rode **antes** de publicar o app de vendas com o fechamento)
 
 A segunda migração faz o banco recusar qualquer sessão que não tenha sido criada pelo login com Google, mesmo que alguém consiga entrar por outro método. Ela também limita os arquivos enviados a 20 MB e a PDF, Word e imagens.
 

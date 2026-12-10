@@ -126,7 +126,9 @@ function handle(req, res, url) {
   if (url.pathname === '/api/config') return send('application/javascript', "window.APP_CONFIG = { supabaseUrl: 'https://mock.supabase.co', supabaseAnonKey: 'mock' };");
   if (url.pathname === '/vendor/supabase-2.120.0.js') return send('application/javascript', stub);
   if (url.pathname === '/api/admin-users') return json({ users });
-  if (url.pathname === '/api/sales-admin') {
+  // QA_SALES_API=1: /api/sales-admin roda a função de verdade contra o Supabase das variáveis de ambiente
+  // (use um banco local de teste, nunca o de produção). O usuário vem do token fictício acima (sub u-admin).
+  if (url.pathname === '/api/sales-admin' && process.env.QA_SALES_API !== '1') {
     const view = url.searchParams.get('view');
     if (view === 'rows') return json({ configured: true, ok: true, name: 'Controle de vendas (fictício)', url: 'https://docs.google.com/spreadsheets/d/mock', salesAppUrl: 'http://localhost:3001', rows });
     if (view === 'sales') return json({ sales, total: sales.reduce((s, x) => s + x.total, 0) });

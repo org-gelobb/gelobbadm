@@ -201,6 +201,56 @@ function saleTotal(sale) {
   return Math.round((Number(sale.ice_qty) * Number(sale.ice_unit) + Number(sale.water_qty) * Number(sale.water_unit)) * 100) / 100;
 }
 
+// ---------- Fechamento do dia (tabela sales_closings) ----------
+const CLOSING_COLUMNS = 'id, employee_id, seller_name, closing_date, expected_cash, delivered_cash, notes, needs_review, confirmed_by_name, confirmed_at';
+
+const toCents = value => Math.round(Number(value) * 100);
+
+// Totais de um dia por forma de pagamento, somados em centavos.
+// cash = dinheiro que o entregador precisa devolver (só as vendas em dinheiro).
+function summarizeDay(sales) {
+  const byPayment = {};
+  Object.keys(PAYMENTS).forEach(code => { byPayment[code] = { count: 0, total: 0 }; });
+  let total = 0;
+  sales.forEach(sale => {
+    const value = toCents(saleTotal(sale));
+    total += value;
+    const entry = byPayment[sale.payment];
+    if (entry) {
+      entry.count += 1;
+      entry.total += value;
+    }
+  });
+  Object.values(byPayment).forEach(entry => { entry.total /= 100; });
+  return { count: sales.length, total: total / 100, cash: byPayment.dinheiro.total, byPayment };
+}
+
+// Situação do dia: sem conferência ou reaberto (venda corrigida depois) = pendente;
+// conferido sem diferença = conferido; qualquer diferença, mesmo de centavos = diferenca.
+// detailed inclui a observação e quem conferiu (só para o painel).
+function publicClosing(closing, detailed = false) {
+  if (!closing) return { status: 'pendente', reopened: false };
+  const difference = (toCents(closing.delivered_cash) - toCents(closing.expected_cash)) / 100;
+  const result = {
+    status: closing.needs_review ? 'pendente' : difference === 0 ? 'conferido' : 'diferenca',
+    reopened: Boolean(closing.needs_review),
+    expectedCash: Number(closing.expected_cash),
+    deliveredCash: Number(closing.delivered_cash),
+    difference,
+    confirmedAt: closing.confirmed_at
+  };
+  if (detailed) {
+    result.notes = closing.notes;
+    result.confirmedByName = closing.confirmed_by_name;
+  }
+  return result;
+}
+
+// A migração do fechamento ainda não rodou (tabela inexistente no banco ou no cache do PostgREST).
+function missingTable(error) {
+  return Boolean(error && (error.code === '42P01' || error.code === 'PGRST205'));
+}
+
 // Linha no formato da planilha "SAÍDA": colunas B a K (a data, coluna A, vai separada).
 function sheetRow(sale) {
   const iceQty = Number(sale.ice_qty);
@@ -346,6 +396,10 @@ module.exports = {
   addDays,
   parseSaleInput,
   saleTotal,
+  CLOSING_COLUMNS,
+  summarizeDay,
+  publicClosing,
+  missingTable,
   sheetRow,
   sheetFields,
   sheetConfigured,

@@ -576,6 +576,67 @@ footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8p
 .sales-actions-group { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
 .sales-employee-list { margin-top: 18px; }
 
+/* Fechamento do dia: um cartão por vendedor, com a conferência do dinheiro. */
+.closing-help { margin-bottom: 14px; }
+.closing-list { display: grid; gap: 14px; margin-top: 14px; }
+.tab-count { display: inline-grid; min-width: 22px; height: 22px; place-items: center; margin-left: 8px; padding: 0 6px; border-radius: var(--r-pill); background: var(--amber-soft); color: var(--amber); font-size: 12px; font-weight: 800; }
+.closing-pending { display: grid; gap: 10px; margin-bottom: 14px; padding: 14px 16px; border-radius: var(--r-md); background: var(--sunken); }
+.closing-pending h3 { margin: 0; color: var(--ink); font-size: 14px; }
+.closing-pending h3 span { color: var(--muted); font-weight: 600; }
+.closing-pending-days { display: flex; flex-wrap: wrap; gap: 8px; color: var(--muted); font-size: 13px; }
+.closing-pending-day {
+  display: grid; min-height: 44px; max-width: 100%; align-content: center; gap: 1px; padding: 6px 14px; border: 1.5px solid #e9d4a6; border-radius: var(--r-sm);
+  background: var(--amber-soft); color: var(--amber); font-size: 13px; text-align: left; transition: border-color .15s, background-color .15s;
+}
+.closing-pending-day strong { color: var(--ink); font-size: 14px; }
+.closing-pending-day span { overflow-wrap: anywhere; }
+.closing-pending-day:hover { border-color: var(--amber); }
+.closing-pending-day[aria-pressed="true"] { border-color: var(--marinho); background: var(--surface); box-shadow: 0 0 0 1px var(--marinho); }
+.closing-pending-empty { margin: 0; color: var(--green); font-weight: 600; }
+.closing-card { display: grid; gap: 16px; padding: 18px; border: 1px solid var(--line); border-left: 4px solid var(--amber); border-radius: var(--r-md); background: var(--surface); }
+.closing-card.is-conferido { border-left-color: var(--green); }
+.closing-card.is-diferenca { border-left-color: var(--red); }
+.closing-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.closing-card-head h3 { margin: 0; font-size: 17px; overflow-wrap: anywhere; }
+.closing-card-head p { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
+.closing-figures { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin: 0; }
+.closing-figures div { display: grid; gap: 2px; align-content: start; padding: 10px 12px; border-radius: var(--r-sm); background: var(--sunken); }
+.closing-figures dt { color: var(--muted); font-size: 12px; font-weight: 700; }
+.closing-figures dd { display: grid; margin: 0; color: var(--ink); font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.closing-figures small { color: var(--subtle); font-size: 12px; font-weight: 500; }
+.closing-figures .closing-expected { background: var(--marinho); }
+.closing-figures .closing-expected dt, .closing-figures .closing-expected small { color: var(--gelo); }
+.closing-figures .closing-expected dd { color: var(--neve); font-size: 18px; }
+.closing-form { display: grid; grid-template-columns: minmax(150px, 190px) minmax(130px, 170px) minmax(180px, 1fr); align-items: end; gap: 12px; }
+.closing-list.is-loading { opacity: .45; pointer-events: none; transition: opacity .15s; }
+.closing-form input[name="delivered"] { font-variant-numeric: tabular-nums; }
+.closing-diff { display: grid; gap: 6px; align-content: end; min-height: 44px; color: var(--muted); font-size: 13px; font-weight: 700; }
+.closing-diff strong { display: flex; min-height: 44px; align-items: center; color: var(--subtle); font-size: 15px; font-variant-numeric: tabular-nums; }
+.closing-diff.is-ok strong { color: var(--green); }
+.closing-diff.is-off strong { color: var(--red); }
+.closing-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; grid-column: 1 / -1; }
+.closing-actions .contract-end-button { min-height: 44px; }
+.closing-form-status { grid-column: 1 / -1; }
+.closing-form-status.is-error { color: var(--red); }
+.closing-meta { margin: 0; color: var(--muted); font-size: 13px; }
+.closing-meta.is-warning { color: var(--amber); font-weight: 600; }
+@media (max-width: 1120px) {
+  .closing-figures { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .closing-figures .closing-expected { grid-column: 1 / -1; }
+  .closing-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .closing-notes { grid-column: 1 / -1; }
+  .closing-actions { justify-content: flex-start; }
+}
+@media (max-width: 700px) {
+  .closing-figures { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 520px) {
+  .closing-card { padding: 14px; }
+  .closing-figures { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .closing-form { grid-template-columns: minmax(0, 1fr); }
+  .closing-actions .button, .closing-actions .contract-end-button { flex: 1 1 100%; }
+}
+
 /* ---------- Desktop: menu fixo e recolhível ---------- */
 @media (min-width: 901px) {
   .app { padding-left: var(--rail); transition: padding-left .22s var(--ease); }

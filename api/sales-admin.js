@@ -1,5 +1,6 @@
 // Vendas do painel (login Google). Acesso master do app: só administradores.
-// A leitura da planilha do app (view=rows) vale também para quem tem acesso ao Financeiro.
+// A leitura da planilha do app (view=rows) e o fechamento do dia (view=closing, confirmClosing,
+// pendingClosings, reopenClosing) valem também para quem tem acesso ao Financeiro.
 const {
   SALE_COLUMNS,
   PublicError,
@@ -14,6 +15,12 @@ const {
   isValidIsoDate,
   parseSaleInput,
   saleTotal,
+  todayInSaoPaulo,
+  addDays,
+  CLOSING_COLUMNS,
+  summarizeDay,
+  publicClosing,
+  missingTable,
   sheetConfigured,
   callSheet,
   syncSaleToSheet,
@@ -47,7 +54,7 @@ async function requireUser(request, client, allowFinance) {
   if (!isGoogleSession(readTokenClaims(match[1]))) throw new PublicError(401, 'Entre com a sua conta Google.');
   const { data: profile, error } = await client
     .from('user_profiles')
-    .select('user_id, is_admin, permissions')
+    .select('user_id, is_admin, permissions, username, full_name, email')
     .eq('user_id', authData.user.id)
     .maybeSingle();
   if (error) throw error;
@@ -55,7 +62,11 @@ async function requireUser(request, client, allowFinance) {
   if (!profile || !(profile.is_admin || (allowFinance && canFinance))) {
     throw new PublicError(403, allowFinance ? 'Sua conta não tem acesso ao Financeiro.' : 'Somente administradores gerenciam o app de vendas.');
   }
-  return { isAdmin: profile.is_admin };
+  return {
+    id: profile.user_id,
+    isAdmin: profile.is_admin,
+    name: String(profile.full_name || profile.username || profile.email || '').trim().slice(0, 80)
+  };
 }
 
 function publicEmployee(employee) {
@@ -74,6 +85,107 @@ async function getSale(client, id) {
   if (error) throw error;
   if (!data) throw new PublicError(404, 'Venda não encontrada. Atualize a lista.');
   return data;
+}
+
+// Uma venda corrigida ou excluída num dia já conferido reabre a conferência desse dia
+// (e do dia de destino, se a data mudou), para o admin conferir de novo.
+async function reopenClosings(client, employeeId, dates) {
+  if (!employeeId) return;
+  const { error } = await client
+    .from('sales_closings')
+    .update({ needs_review: true })
+    .eq('employee_id', employeeId)
+    .in('closing_date', [...new Set(dates)]);
+  if (error && !missingTable(error)) throw error;
+}
+
+function closingDate(value) {
+  if (!isValidIsoDate(value)) throw new PublicError(400, 'Data inválida.');
+  if (value > todayInSaoPaulo()) throw new PublicError(400, 'Não dá para conferir um dia que ainda não chegou.');
+  return value;
+}
+
+async function closingTable(client) {
+  const { error } = await client.from('sales_closings').select('id').limit(1);
+  if (missingTable(error)) throw new PublicError(503, 'Falta rodar a migração do fechamento do dia no Supabase (20261211120000_sales_closings.sql).');
+  if (error) throw error;
+}
+
+// Fechamento de um dia: uma linha por vendedor que vendeu (ou que já foi conferido) nesse dia.
+async function listClosing(client, date) {
+  closingDate(date);
+  await closingTable(client);
+  const [salesResult, closingsResult, employeesResult] = await Promise.all([
+    client.from('sales').select(SALE_COLUMNS).eq('sale_date', date).order('created_at').limit(5000),
+    client.from('sales_closings').select(CLOSING_COLUMNS).eq('closing_date', date),
+    client.from('sales_employees').select('id, name')
+  ]);
+  for (const result of [salesResult, closingsResult, employeesResult]) if (result.error) throw result.error;
+  const names = new Map(employeesResult.data.map(employee => [employee.id, employee.name]));
+  const groups = new Map();
+  const group = (key, employeeId, name) => {
+    if (!groups.has(key)) groups.set(key, { employeeId, name, sales: [], closing: null });
+    return groups.get(key);
+  };
+  // Agrupa por funcionário (o nome da venda pode ter sido corrigido à mão no painel).
+  // Vendas de funcionário excluído não têm employee_id: aparecem pelo nome, sem conferência.
+  salesResult.data.forEach(sale => {
+    const entry = sale.employee_id
+      ? group(sale.employee_id, sale.employee_id, names.get(sale.employee_id) || sale.seller_name)
+      : group(`nome:${sale.seller_name}`, null, sale.seller_name);
+    entry.sales.push(sale);
+  });
+  closingsResult.data.forEach(row => {
+    const entry = row.employee_id
+      ? group(row.employee_id, row.employee_id, names.get(row.employee_id) || row.seller_name)
+      : group(`conferido:${row.id}`, null, row.seller_name);
+    entry.closing = row;
+  });
+  const sellers = [...groups.values()]
+    .map(entry => ({
+      employeeId: entry.employeeId,
+      name: entry.name,
+      ...summarizeDay(entry.sales),
+      closing: publicClosing(entry.closing, true)
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+  return { date, sellers, ...summarizeDay(salesResult.data) };
+}
+
+// Dias com venda e sem conferência (ou reabertos) nos últimos PENDING_DAYS dias, incluindo hoje.
+// A janela é limitada porque as vendas de antes do fechamento existir nunca foram conferidas.
+const PENDING_DAYS = 30;
+
+async function listPendingClosings(client) {
+  await closingTable(client);
+  const today = todayInSaoPaulo();
+  const from = addDays(today, -(PENDING_DAYS - 1));
+  const [salesResult, closingsResult, employeesResult] = await Promise.all([
+    client.from('sales').select('employee_id, seller_name, sale_date').not('employee_id', 'is', null)
+      .gte('sale_date', from).lte('sale_date', today).limit(20000),
+    client.from('sales_closings').select('employee_id, closing_date, needs_review').not('employee_id', 'is', null)
+      .gte('closing_date', from).lte('closing_date', today),
+    client.from('sales_employees').select('id, name')
+  ]);
+  for (const result of [salesResult, closingsResult, employeesResult]) if (result.error) throw result.error;
+  const names = new Map(employeesResult.data.map(employee => [employee.id, employee.name]));
+  const closings = new Map(closingsResult.data.map(row => [`${row.closing_date}|${row.employee_id}`, row]));
+  const days = new Map();
+  salesResult.data.forEach(sale => {
+    const key = `${sale.sale_date}|${sale.employee_id}`;
+    const closing = closings.get(key);
+    if (closing && !closing.needs_review) return;
+    if (!days.has(sale.sale_date)) days.set(sale.sale_date, new Map());
+    days.get(sale.sale_date).set(sale.employee_id, {
+      employeeId: sale.employee_id,
+      name: names.get(sale.employee_id) || sale.seller_name,
+      reopened: Boolean(closing)
+    });
+  });
+  const list = [...days.entries()]
+    .sort(([a], [b]) => (a < b ? 1 : -1))
+    .map(([date, sellers]) => ({ date, sellers: [...sellers.values()].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR')) }));
+  return { from, today, days: list, count: list.reduce((sum, day) => sum + day.sellers.length, 0) };
 }
 
 function duplicateName(error) {
@@ -153,6 +265,7 @@ const actions = {
       .select(SALE_COLUMNS)
       .single();
     if (error) throw error;
+    await reopenClosings(client, current.employee_id, [current.sale_date, data.sale_date]);
     const synced = await syncSaleToSheet(client, data);
     return { status: 200, body: { sale: publicSale(synced) } };
   },
@@ -177,9 +290,65 @@ const actions = {
     }
     const { error } = await client.from('sales').delete().eq('id', sale.id);
     if (error) throw error;
+    await reopenClosings(client, sale.employee_id, [sale.sale_date]);
     return { status: 200, body: { deleted: true } };
+  },
+
+  // Registra (ou corrige) quanto dinheiro o entregador entregou no dia.
+  async confirmClosing(client, body, user) {
+    if (typeof body.employeeId !== 'string' || !uuidPattern.test(body.employeeId)) throw new PublicError(400, 'Funcionário inválido.');
+    const date = closingDate(body.date);
+    const delivered = typeof body.delivered === 'number' ? Math.round(body.delivered * 100) / 100 : NaN;
+    if (!Number.isFinite(delivered) || delivered < 0 || delivered > 10000000) throw new PublicError(400, 'Informe quanto foi entregue em dinheiro.');
+    const notes = typeof body.notes === 'string' ? body.notes.trim().replace(/\s+/g, ' ') : '';
+    if (notes.length > 300) throw new PublicError(400, 'A observação pode ter até 300 caracteres.');
+    await closingTable(client);
+
+    const [{ data: employee, error: employeeError }, { data: sales, error: salesError }] = await Promise.all([
+      client.from('sales_employees').select('id, name').eq('id', body.employeeId).maybeSingle(),
+      client.from('sales').select(SALE_COLUMNS).eq('employee_id', body.employeeId).eq('sale_date', date).limit(5000)
+    ]);
+    if (employeeError) throw employeeError;
+    if (salesError) throw salesError;
+    if (!employee) throw new PublicError(404, 'Funcionário não encontrado. Atualize a lista.');
+    if (!sales.length) throw new PublicError(400, `${employee.name} não tem vendas nesse dia.`);
+    // O esperado é calculado agora, no servidor: se entrou ou mudou alguma venda desde que a tela abriu, vale o novo.
+    const expected = summarizeDay(sales).cash;
+    if (Math.round(delivered * 100) !== Math.round(expected * 100) && !notes) {
+      throw new PublicError(400, `Há diferença entre o entregue e o esperado (R$ ${expected.toFixed(2).replace('.', ',')}). Explique na observação.`);
+    }
+    const { data, error } = await client
+      .from('sales_closings')
+      .upsert({
+        employee_id: employee.id,
+        seller_name: employee.name,
+        closing_date: date,
+        expected_cash: expected,
+        delivered_cash: delivered,
+        notes,
+        needs_review: false,
+        confirmed_by: user.id,
+        confirmed_by_name: user.name,
+        confirmed_at: new Date().toISOString()
+      }, { onConflict: 'employee_id,closing_date' })
+      .select(CLOSING_COLUMNS)
+      .single();
+    if (error) throw error;
+    return { status: 200, body: { closing: publicClosing(data, true) } };
+  },
+
+  // Desfaz a conferência (ex.: conferiu o vendedor errado). O vendedor volta a poder lançar vendas nesse dia.
+  async reopenClosing(client, body) {
+    if (typeof body.employeeId !== 'string' || !uuidPattern.test(body.employeeId)) throw new PublicError(400, 'Funcionário inválido.');
+    if (!isValidIsoDate(body.date)) throw new PublicError(400, 'Data inválida.');
+    await closingTable(client);
+    const { error } = await client.from('sales_closings').delete().eq('employee_id', body.employeeId).eq('closing_date', body.date);
+    if (error) throw error;
+    return { status: 200, body: { reopened: true } };
   }
 };
+
+const FINANCE_ACTIONS = new Set(['confirmClosing', 'reopenClosing']);
 
 async function listSales(client, month) {
   if (!/^\d{4}-\d{2}$/.test(month || '')) throw new PublicError(400, 'Mês inválido.');
@@ -217,13 +386,25 @@ module.exports = async function handler(request, response) {
   try {
     const client = createAdminClient();
     const view = request.query && typeof request.query.view === 'string' ? request.query.view : '';
-    const user = await requireUser(request, client, request.method === 'GET' && view === 'rows');
+    const body = request.body && typeof request.body === 'object' && !Array.isArray(request.body) ? request.body : {};
+    const allowFinance = request.method === 'GET'
+      ? view === 'rows' || view === 'closing' || view === 'pendingClosings'
+      : FINANCE_ACTIONS.has(body.action);
+    const user = await requireUser(request, client, allowFinance);
 
     if (request.method === 'GET') {
       if (view === 'employees') {
         const { data, error } = await client.from('sales_employees').select(EMPLOYEE_COLUMNS).order('name');
         if (error) throw error;
         response.status(200).json({ employees: data.map(publicEmployee) });
+        return;
+      }
+      if (view === 'pendingClosings') {
+        response.status(200).json(await listPendingClosings(client));
+        return;
+      }
+      if (view === 'closing') {
+        response.status(200).json(await listClosing(client, request.query.date));
         return;
       }
       if (view === 'sales') {
@@ -252,10 +433,9 @@ module.exports = async function handler(request, response) {
       throw new PublicError(400, 'Consulta inválida.');
     }
 
-    const body = request.body && typeof request.body === 'object' && !Array.isArray(request.body) ? request.body : {};
     const action = Object.prototype.hasOwnProperty.call(actions, body.action) ? actions[body.action] : null;
     if (!action) throw new PublicError(400, 'Ação inválida.');
-    const result = await action(client, body);
+    const result = await action(client, body, user);
     response.status(result.status).json(result.body);
   } catch (error) {
     handleFailure(response, error, 'Sales admin request failed:');
