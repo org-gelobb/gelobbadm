@@ -741,7 +741,7 @@ footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8p
 .fiscal-checkbox { display: flex; align-items: center; gap: 10px; align-self: end; min-height: 44px; }
 .fiscal-results { display: grid; gap: 6px; max-height: 280px; overflow-y: auto; }
 .fiscal-result { display: grid; gap: 2px; width: 100%; padding: 10px 14px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--sunken); color: var(--text); text-align: left; cursor: pointer; }
-.fiscal-result:hover, .fiscal-result:focus-visible { border-color: var(--marinho); background: var(--gelo); }
+.fiscal-result:hover, .fiscal-result:focus-visible, .fiscal-result.active { border-color: var(--marinho); background: var(--gelo); }
 .fiscal-result strong { color: var(--ink); font-size: 14px; }
 .fiscal-result small { color: var(--muted); font-size: 12px; }
 .fiscal-items { display: grid; gap: 12px; }

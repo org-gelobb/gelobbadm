@@ -508,20 +508,118 @@
     });
   }
 
+  function describeCustomer(c) {
+    return [
+      c.name || c.tradeName || formatDocument(c.document),
+      [formatDocument(c.document), c.tradeName && c.tradeName !== c.name ? c.tradeName : '', c.address.city && `${c.address.city}/${c.address.uf}`, c.status, c.source === 'brasilapi' ? 'Receita Federal' : ''].filter(Boolean).join(' · ')
+    ];
+  }
+
+  // ---------- Sugestões de cliente enquanto digita ----------
+  let suggestTimer = null;
+  let suggestSeq = 0;
+  let suggestSource = null;
+  let activeSuggestion = -1;
+
+  function customerTermFrom(input) {
+    const value = input.value.trim();
+    if (input === el.document) {
+      const onlyDigits = value.replace(/\D/g, '');
+      return onlyDigits.length >= 3 ? onlyDigits : '';
+    }
+    const onlyDigits = value.replace(/\D/g, '');
+    if (/^[\d./\s-]+$/.test(value)) return onlyDigits.length >= 3 ? onlyDigits : '';
+    return value.length >= 3 ? value : '';
+  }
+
+  function hideSuggestions() {
+    clearTimeout(suggestTimer);
+    suggestSeq += 1;
+    activeSuggestion = -1;
+    el.customerResults.hidden = true;
+    el.customerResults.replaceChildren();
+  }
+
+  function highlightSuggestion(index) {
+    const buttons = [...el.customerResults.querySelectorAll('.fiscal-result')];
+    if (!buttons.length) return;
+    activeSuggestion = (index + buttons.length) % buttons.length;
+    buttons.forEach((button, i) => button.classList.toggle('active', i === activeSuggestion));
+    buttons[activeSuggestion].scrollIntoView({ block: 'nearest' });
+  }
+
+  function pickCustomer(customer) {
+    fillCustomer(customer);
+    hideSuggestions();
+    say(el.formStatus, '');
+  }
+
+  async function suggestCustomers(input) {
+    const term = customerTermFrom(input);
+    if (!term) { hideSuggestions(); return; }
+    const seq = ++suggestSeq;
+    suggestSource = input;
+    try {
+      const result = await request('GET', `?view=customers&suggest=1&q=${encodeURIComponent(term)}`);
+      if (seq !== suggestSeq || document.activeElement !== input) return;
+      activeSuggestion = -1;
+      if (!result.customers.length) {
+        el.customerResults.replaceChildren();
+        el.customerResults.hidden = true;
+        return;
+      }
+      renderResults(el.customerResults, result.customers, describeCustomer, pickCustomer, '');
+    } catch {
+      // Falha na sugestão não atrapalha a digitação; o botão Buscar mostra o erro.
+    }
+  }
+
+  function bindCustomerSuggestions(input) {
+    input.addEventListener('input', () => {
+      clearTimeout(suggestTimer);
+      suggestTimer = setTimeout(() => suggestCustomers(input), 300);
+    });
+    input.addEventListener('keydown', event => {
+      const open = !el.customerResults.hidden && suggestSource === input && el.customerResults.querySelector('.fiscal-result');
+      if (event.key === 'ArrowDown' && open) { event.preventDefault(); highlightSuggestion(activeSuggestion + 1); }
+      else if (event.key === 'ArrowUp' && open) { event.preventDefault(); highlightSuggestion(activeSuggestion - 1); }
+      else if (event.key === 'Escape' && open) { event.preventDefault(); hideSuggestions(); }
+      else if (event.key === 'Enter') {
+        if (open && activeSuggestion >= 0) {
+          event.preventDefault();
+          el.customerResults.querySelectorAll('.fiscal-result')[activeSuggestion].click();
+        } else if (input === el.customerSearch) {
+          event.preventDefault();
+          searchCustomers();
+        }
+      }
+    });
+    input.addEventListener('blur', () => {
+      // Espera o clique na sugestão acontecer antes de fechar a lista.
+      setTimeout(() => {
+        if (suggestSource === input && !el.customerResults.contains(document.activeElement) && document.activeElement !== input) hideSuggestions();
+      }, 200);
+    });
+  }
+
   async function searchCustomers() {
     const term = el.customerSearch.value.trim();
     if (term.length < 3) {
       say(el.formStatus, 'Digite pelo menos 3 letras ou o CPF/CNPJ para buscar o cliente.', 'error');
       return;
     }
+    clearTimeout(suggestTimer);
+    const seq = ++suggestSeq;
+    suggestSource = el.customerSearch;
     el.customerSearchButton.disabled = true;
     say(el.formStatus, 'Buscando cliente…');
     try {
       const result = await request('GET', `?view=customers&q=${encodeURIComponent(term)}`);
+      if (seq !== suggestSeq) return;
       say(el.formStatus, '');
-      renderResults(el.customerResults, result.customers,
-        c => [c.name || c.tradeName || formatDocument(c.document), [formatDocument(c.document), c.address.city && `${c.address.city}/${c.address.uf}`, c.status, c.source === 'brasilapi' ? 'Receita Federal' : ''].filter(Boolean).join(' · ')],
-        fillCustomer, 'Nenhum cliente encontrado. Preencha os dados abaixo.');
+      activeSuggestion = -1;
+      renderResults(el.customerResults, result.customers, describeCustomer,
+        pickCustomer, 'Nenhum cliente encontrado. Preencha os dados abaixo.');
     } catch (error) {
       say(el.formStatus, error.message, 'error');
     } finally {
@@ -719,9 +817,8 @@
     if (el.ieIndicator.value !== '9' && !isNfce()) el.finalConsumer.checked = false;
   });
   el.customerSearchButton.addEventListener('click', searchCustomers);
-  el.customerSearch.addEventListener('keydown', event => {
-    if (event.key === 'Enter') { event.preventDefault(); searchCustomers(); }
-  });
+  [el.customerSearch, el.document, el.name].forEach(bindCustomerSuggestions);
+  el.customerResults.addEventListener('mousedown', event => event.preventDefault());
   el.cepButton.addEventListener('click', searchCep);
   el.cep.addEventListener('keydown', event => {
     if (event.key === 'Enter') { event.preventDefault(); searchCep(); }

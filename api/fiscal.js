@@ -165,12 +165,16 @@ const views = {
   async customers(request) {
     const term = searchTerm(request.query.q);
     if (term.length < 3) throw new PublicError(400, 'Digite pelo menos 3 letras ou o CPF/CNPJ.');
+    // Sugestões enquanto digita (suggest=1) consultam só o cadastro da Brasil NFe;
+    // a Receita entra quando o CNPJ está completo ou na busca pelo botão.
+    const suggest = request.query.suggest === '1';
+    const fullCnpj = digits(term).length === 14 && /^[\d./\s-]+$/.test(term);
     const result = await callBrasilNfe('Cadastro/ConsultarCliente', {
       Termo: term,
       TipoBusca: 'auto',
-      Fontes: ['local', 'brasilapi'],
+      Fontes: suggest && !fullCnpj ? ['local'] : ['local', 'brasilapi'],
       IncluirInativas: false,
-      Limite: 10,
+      Limite: suggest ? 8 : 10,
       Offset: 0
     });
     const matches = result && Array.isArray(result.Matches) ? result.Matches : [];

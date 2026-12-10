@@ -92,7 +92,17 @@ function fiscal(url, json) {
   if (view === 'notes') return json({ environmentLabel: 'Homologação', notes: fiscalNotes, total: fiscalNotes.filter(n => n.status === 1).reduce((s, n) => s + n.value, 0), warnings: [] });
   if (view === 'taxes') return json({ taxes: [{ code: 'trib-venda', cfop: 5102, description: 'Venda de mercadoria - Simples Nacional', cstIcms: '102' }, { code: 'trib-st', cfop: 5405, description: 'Venda com ST', cstIcms: '500' }] });
   if (view === 'products') return json({ products: [{ code: 'GELO5', description: 'GELO EM CUBOS 5KG', ncm: '22019000', unit: 'PCT', price: 10 }, { code: 'AGUA20', description: 'ÁGUA MINERAL 20L', ncm: '22011000', unit: 'UN', price: 15 }] });
-  if (view === 'customers') return json({ customers: [{ document: '11222333000181', name: 'Comercial Exemplo Ltda', tradeName: '', ie: '110042490114', ieIndicator: 1, email: 'email@exemplo.com.br', phone: '11999990000', status: 'ATIVA', source: 'local', address: { cep: '01001000', street: 'Rua das Flores', number: '123', complement: '', district: 'Centro', cityCode: '3550308', city: 'São Paulo', uf: 'SP' } }] });
+  if (view === 'customers') {
+    const addr = city => ({ cep: '01001000', street: 'Rua das Flores', number: '123', complement: '', district: 'Centro', cityCode: '3550308', city, uf: 'SP' });
+    const all = [
+      { document: '11222333000181', name: 'Comercial Exemplo Ltda', tradeName: 'Exemplo', ie: '110042490114', ieIndicator: 1, email: 'email@exemplo.com.br', phone: '11999990000', status: 'ATIVA', source: 'local', address: addr('São Paulo') },
+      { document: '44555666000199', name: 'Bar Demonstração Ltda', tradeName: 'Bar Demo', ie: '', ieIndicator: 9, email: '', phone: '', status: 'ATIVA', source: 'local', address: addr('Campinas') },
+      { document: '12345678909', name: 'Cliente Pessoa Física Teste', tradeName: '', ie: '', ieIndicator: 9, email: 'pf@exemplo.com.br', phone: '', status: '', source: 'local', address: addr('São Paulo') }
+    ];
+    const q = String(url.searchParams.get('q') || '').toLowerCase();
+    const qd = q.replace(/\D/g, '');
+    return json({ customers: all.filter(c => (qd.length >= 3 && c.document.includes(qd)) || c.name.toLowerCase().includes(q) || c.tradeName.toLowerCase().includes(q)) });
+  }
   if (view === 'cep') return json({ address: { cep: '01001000', street: 'Praça da Sé', complement: 'lado ímpar', district: 'Sé', cityCode: '3550308', city: 'São Paulo', uf: 'SP' } });
   return json({ result: { ok: false, message: 'Modo de teste: nada foi enviado à SEFAZ.', errors: [], warnings: [] } });
 }
