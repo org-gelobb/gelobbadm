@@ -232,6 +232,15 @@
     nextPage: document.getElementById('nextEntriesPage')
   };
   const datasets = { expenses: [], sales: [] };
+  // Compras: categorias (lista única, também usada nas notas de entrada) e ajustes das despesas que vêm
+  // de outro lugar (avisos pagos e parcelas de notas de entrada), guardados por id.
+  const DEFAULT_EXPENSE_CATEGORIES = ['Contas', 'Alimentação', 'Compras', 'Transporte', 'Assinaturas', 'Embalagens', 'Matéria-prima',
+    'Manutenção', 'Combustível', 'Aluguel', 'Salários/pagamentos', 'Impostos', 'Outros'];
+  let expenseCategories = [...DEFAULT_EXPENSE_CATEGORIES];
+  let expenseOverrides = {};
+  let expenseParcels = [];
+  let expenseLinkedBills = new Set();
+  let expenseParcelsError = '';
   const contractRecords = {
     collaborators: [{
       id: 'demo-collaborator-timesheet',
@@ -335,9 +344,11 @@
     if (area === 'finance') {
       return {
         datasets: {
-          expenses: datasets.expenses.map(entry => ({ ...entry, date: serializeDateOnly(entry.date) })),
+          expenses: datasets.expenses.map(serializeExpense),
           sales: []
         },
+        expenseCategories,
+        expenseOverrides,
         // Formato compacto: cada planilha pode ter milhares de vendas.
         salesSources: salesSources.map(({ id, name, addedAt, entries }) => ({
           id,
@@ -423,7 +434,11 @@
 
     if (area === 'finance') {
       const saved = data.payload.datasets || {};
-      datasets.expenses = (saved.expenses || []).map(entry => ({ ...entry, date: restoreDashboardDate(entry.date) }));
+      datasets.expenses = (saved.expenses || []).map(restoreExpense);
+      expenseCategories = Array.isArray(data.payload.expenseCategories) && data.payload.expenseCategories.length
+        ? data.payload.expenseCategories.filter(item => typeof item === 'string' && item.trim())
+        : [...DEFAULT_EXPENSE_CATEGORIES];
+      expenseOverrides = data.payload.expenseOverrides && typeof data.payload.expenseOverrides === 'object' ? data.payload.expenseOverrides : {};
       salesSources = (data.payload.salesSources || []).map(source => ({
         id: source.id,
         name: source.name,
@@ -474,7 +489,10 @@
   async function loadDashboardData() {
     const areas = ['finance', 'people', 'suppliers'].filter(hasPermission);
     await Promise.all(areas.map(loadDashboardArea));
-    if (hasPermission('finance')) await loadBills();
+    if (hasPermission('finance')) {
+      await loadBills();
+      loadExpenseParcels();
+    }
     renderContractRecords();
     if (hasPermission('people')) {
       renderTimesheetPage();
@@ -2760,6 +2778,7 @@
     renderBillsBadges();
     renderBellList();
     renderBillsPage();
+    refreshExpensesView();
   }
 
   async function loadBills({ ensure = true } = {}) {
@@ -4998,25 +5017,47 @@
       };
       if (indexes.date < 0 || indexes.amount < 0) throw new Error('A aba “Lançamentos” precisa ter as colunas Data e Valor.');
       const parsed = [];
+      const now = new Date().toISOString();
       for (const row of rows.slice(1)) {
         const amount = parseAmount(row[indexes.amount]);
         const date = parseDate(row[indexes.date]);
         if (!(amount > 0) || !date) continue;
+        // A coluna "Comprovante" do modelo traz quem recebeu: vira "Favorecido". Link continua como link.
+        const receiptText = valueAt(row, indexes.receipt);
+        const isLink = /^https?:\/\//i.test(receiptText);
         parsed.push({
+          id: newExpenseId(),
+          source: 'import',
           date,
           description: valueAt(row, indexes.description),
-          category: valueAt(row, indexes.category) || 'Sem categoria',
+          category: valueAt(row, indexes.category) || 'Outros',
           payment: valueAt(row, indexes.payment),
           amount,
-          receipt: valueAt(row, indexes.receipt),
+          payee: isLink ? '' : receiptText,
+          receipt: isLink ? receiptText : '',
+          receiptFile: null,
           notes: valueAt(row, indexes.notes),
-          region: ''
+          createdBy: currentUser ? currentUser.email : '',
+          createdAt: now,
+          updatedBy: '',
+          updatedAt: ''
         });
       }
-      parsed.sort((a, b) => b.date - a.date);
       if (!parsed.length) throw new Error('Não encontrei lançamentos com data válida e valor maior que zero na planilha.');
+      // Soma à base: pula o que já existe (mesma data, descrição, valor e favorecido).
+      const existing = new Set(datasets.expenses.map(expenseFingerprint));
+      const added = parsed.filter(entry => {
+        const key = expenseFingerprint(entry);
+        if (existing.has(key)) return false;
+        existing.add(key);
+        return true;
+      });
+      if (!added.length) {
+        setInfo(`Nenhuma despesa nova: as ${number.format(parsed.length)} linhas da planilha já estavam no painel.`);
+        return;
+      }
       const previousData = datasets.expenses;
-      datasets.expenses = parsed;
+      datasets.expenses = [...datasets.expenses, ...added].sort((a, b) => b.date - a.date);
       try {
         await saveDashboardArea('finance');
       } catch (saveError) {
@@ -5024,7 +5065,7 @@
         throw saveError;
       }
       if (activeModule === 'expenses') syncModule();
-      setError('');
+      setInfo(`${number.format(added.length)} despesa(s) importada(s)${parsed.length > added.length ? `; ${number.format(parsed.length - added.length)} já estavam no painel` : ''}.`);
     } catch (error) {
       setError(error instanceof Error ? error.message : 'Ocorreu um erro ao ler a planilha.');
     } finally {
@@ -5364,7 +5405,7 @@
   }
 
   function populateFilters() {
-    const allEntries = datasets[activeModule];
+    const allEntries = moduleEntries();
     const currentYear = elements.year.value;
     const years = [...new Set(allEntries.map(entry => entry.date.getFullYear()))].sort((a, b) => b - a);
     elements.year.replaceChildren(new Option('Todos os anos', ''));
@@ -5389,7 +5430,7 @@
   }
 
   function filteredEntries() {
-    const allEntries = datasets[activeModule];
+    const allEntries = moduleEntries();
     const year = elements.year.value;
     const month = elements.month.value;
     const category = elements.category.value;
@@ -5398,7 +5439,7 @@
       (!year || entry.date.getFullYear() === Number(year)) &&
       (month === '' || entry.date.getMonth() === Number(month)) &&
       (!category || entry.category === category) &&
-      (!query || normalize(`${entry.description} ${entry.category} ${entry.payment} ${entry.receipt} ${entry.notes}`).includes(query))
+      (!query || normalize(`${entry.description} ${entry.category} ${entry.payment} ${entry.receipt} ${entry.payee || ''} ${entry.notes}`).includes(query))
     );
   }
 
@@ -5572,7 +5613,7 @@
   }
 
   function updateTable(entries) {
-    const allEntries = datasets[activeModule];
+    const allEntries = moduleEntries();
     const isSales = activeModule === 'sales';
     const pageSize = Number(elements.pageSize.value);
     const totalPages = Math.max(1, Math.ceil(entries.length / pageSize));
@@ -5581,12 +5622,19 @@
     const visible = entries.slice(startIndex, startIndex + pageSize);
     const headers = activeModule === 'sales'
       ? ['Data', 'Endereço', 'Bairro', 'Pagamento', 'Valor da venda', 'Planilha']
-      : ['Data', 'Descrição', 'Categoria', 'Pagamento', 'Valor', 'Comprovante'];
+      : ['Data', 'Descrição', 'Categoria', 'Pagamento', 'Valor', 'Comprovante', 'Ações'];
     const headerRow = document.getElementById('tableHeaders');
     headerRow.replaceChildren();
     headers.forEach((label, index) => {
       const cell = document.createElement('th');
       cell.textContent = label;
+      if (label === 'Ações') {
+        cell.textContent = '';
+        const hidden = document.createElement('span');
+        hidden.className = 'sr-only';
+        hidden.textContent = label;
+        cell.append(hidden);
+      }
       if (index === 4) cell.className = 'amount';
       headerRow.append(cell);
     });
@@ -5602,7 +5650,9 @@
       cell.className = 'empty-row';
       cell.textContent = allEntries.length ? 'Nenhum registro corresponde aos filtros.' : activeModule === 'sales'
         ? 'As vendas do app e das planilhas anexadas aparecem aqui.'
-        : 'Seus lançamentos aparecerão aqui após importar a planilha.';
+        : 'Nenhuma despesa ainda. Use “Nova despesa” ou importe a planilha.';
+    } else if (!isSales) {
+      visible.forEach(entry => renderExpenseRow(entry));
     } else {
       visible.forEach(entry => {
         const row = elements.rows.insertRow();
@@ -5715,7 +5765,7 @@
 
   function render() {
     const entries = filteredEntries();
-    const allEntries = datasets[activeModule];
+    const allEntries = moduleEntries();
     const total = entries.reduce((sum, entry) => sum + entry.amount, 0);
     const months = new Set(entries.map(entry => `${entry.date.getFullYear()}-${entry.date.getMonth()}`)).size;
     const categories = new Map();
@@ -5736,7 +5786,7 @@
     const top = [...categories].sort((a, b) => b[1].amount - a[1].amount)[0];
     const sortedAddresses = [...addresses.values()].sort((a, b) => b.count - a.count);
     const topAddress = sortedAddresses.find(address => /\d/.test(address.label)) || sortedAddresses[0];
-    const receipts = entries.filter(entry => entry.receipt).length;
+    const receipts = activeModule === 'sales' ? entries.filter(entry => entry.receipt).length : entries.filter(hasExpenseReceipt).length;
     document.getElementById('totalValue').textContent = money.format(total);
     document.getElementById('totalSub').textContent = `${number.format(entries.length)} ${activeModule === 'sales' ? entries.length === 1 ? 'venda registrada' : 'vendas registradas' : entries.length === 1 ? 'gasto registrado' : 'gastos registrados'}`;
     document.getElementById('averageValue').textContent = money.format(months ? total / months : 0);
@@ -5754,7 +5804,7 @@
       ? top ? `${money.format(top[1].amount)} em vendas · ${number.format(top[1].count)} compras` : 'Região das vendas'
       : allEntries.length
         ? `${number.format(entries.length - receipts)} ${entries.length - receipts === 1 ? 'sem comprovante' : 'sem comprovantes'} no filtro`
-        : 'Links ou nomes preenchidos';
+        : 'Arquivos anexados';
     document.getElementById('topCategoryLabel').textContent = activeModule === 'sales' ? 'Endereço com mais compras' : 'Categoria principal';
     document.getElementById('receiptLabel').textContent = activeModule === 'sales' ? 'Região principal' : 'Comprovantes vinculados';
     document.getElementById('receiptValue').textContent = activeModule === 'sales'
@@ -5772,7 +5822,10 @@
     document.getElementById('tableTitle').textContent = activeModule === 'sales' ? 'Vendas registradas' : 'Lançamentos de despesas';
     document.getElementById('tableSubtitle').textContent = activeModule === 'sales'
       ? 'Vendas da planilha do app e das planilhas anexadas.'
-      : 'Consulte e filtre os gastos importados da planilha.';
+      : expenseParcelsError
+        ? `Despesas lançadas, avisos pagos e notas de entrada. ${expenseParcelsError}`
+        : 'Despesas lançadas aqui, avisos de contas pagos e parcelas das notas de entrada.';
+    if (activeModule === 'expenses') renderExpenseReceipts(entries);
     renderSalesWeekdayAnalysis(entries);
     drawMonthly(entries);
     drawCategories(entries);
@@ -5781,26 +5834,32 @@
 
   function syncModule() {
     const isSales = activeModule === 'sales';
-    const hasData = datasets[activeModule].length > 0;
+    const hasData = moduleEntries().length > 0;
     currentPage = 1;
     elements.chartGrid.classList.toggle('sales-view', isSales);
     elements.categoryPanel.hidden = isSales;
-    elements.pageSize.disabled = !datasets[activeModule].length;
-    elements.uploadLabel.textContent = hasData ? 'Trocar planilha' : 'Importar compras/despesas';
+    elements.pageSize.disabled = !hasData;
+    elements.uploadLabel.textContent = 'Importar planilha';
     document.getElementById('welcome').hidden = isSales;
+    expense.tabs.hidden = isSales;
+    if (isSales) {
+      expense.form.hidden = true;
+      expense.categoriesPanel.hidden = true;
+      setExpenseTab('entries', false);
+    }
     elements.input.accept = '.xlsx,.xls,.csv';
-    elements.search.disabled = !datasets[activeModule].length;
+    elements.search.disabled = !hasData;
     elements.category.options[0].textContent = isSales ? 'Todas as regiões' : 'Todas as categorias';
     elements.search.placeholder = isSales ? 'Buscar endereço ou região' : 'Buscar descrição ou comprovante';
     document.getElementById('footerHint').textContent = isSales
       ? 'Vendas da planilha do app e das planilhas anexadas.'
-      : 'Importe a aba “Lançamentos” do arquivo Controle_Gastos_WhatsApp.xlsx.';
+      : 'Importar planilha aceita a aba “Lançamentos” do modelo Controle_Gastos_WhatsApp.xlsx.';
     populateFiltersForActiveModule();
     render();
   }
 
   function populateFiltersForActiveModule() {
-    if (datasets[activeModule].length) {
+    if (moduleEntries().length) {
       populateFilters();
       return;
     }
@@ -5811,6 +5870,731 @@
     elements.month.disabled = true;
     elements.category.disabled = true;
   }
+
+  // ---------- Compras: despesas lançadas no painel ----------
+  // Três origens na mesma lista: despesas digitadas ou importadas (guardadas em datasets.expenses),
+  // avisos de contas pagos (bill_reminders) e parcelas das notas de entrada lançadas (Notas fiscais > Lançadas).
+  // As duas últimas são calculadas na hora; o que o usuário ajusta nelas fica em expenseOverrides.
+  const expense = {
+    tabs: document.getElementById('expenseTabs'),
+    entriesTab: document.getElementById('expenseEntriesTab'),
+    receiptsTab: document.getElementById('expenseReceiptsTab'),
+    newButton: document.getElementById('expenseNewButton'),
+    exportButton: document.getElementById('expenseExportButton'),
+    categoriesButton: document.getElementById('expenseCategoriesButton'),
+    receiptInput: document.getElementById('expenseReceiptInput'),
+    form: document.getElementById('expenseForm'),
+    formTitle: document.getElementById('expenseFormTitle'),
+    formSource: document.getElementById('expenseFormSource'),
+    date: document.getElementById('expenseDate'),
+    amount: document.getElementById('expenseAmount'),
+    description: document.getElementById('expenseDescription'),
+    category: document.getElementById('expenseCategory'),
+    payment: document.getElementById('expensePayment'),
+    payee: document.getElementById('expensePayee'),
+    notes: document.getElementById('expenseNotes'),
+    receiptName: document.getElementById('expenseReceiptName'),
+    formReceipt: document.getElementById('expenseFormReceipt'),
+    receiptOpen: document.getElementById('expenseReceiptOpen'),
+    receiptRemove: document.getElementById('expenseReceiptRemove'),
+    audit: document.getElementById('expenseFormAudit'),
+    status: document.getElementById('expenseFormStatus'),
+    remove: document.getElementById('expenseDelete'),
+    cancel: document.getElementById('expenseCancel'),
+    save: document.getElementById('expenseSave'),
+    categoriesPanel: document.getElementById('expenseCategoriesPanel'),
+    categoryList: document.getElementById('expenseCategoryList'),
+    categoryForm: document.getElementById('expenseCategoryForm'),
+    categoryInput: document.getElementById('expenseCategoryInput'),
+    categoriesStatus: document.getElementById('expenseCategoriesStatus'),
+    categoriesClose: document.getElementById('expenseCategoriesClose'),
+    receiptsPanel: document.getElementById('expenseReceiptsPanel'),
+    missingTitle: document.getElementById('expenseMissingTitle'),
+    missingBody: document.getElementById('expenseMissingBody'),
+    attachedTitle: document.getElementById('expenseAttachedTitle'),
+    attachedBody: document.getElementById('expenseAttachedBody'),
+    kpis: document.getElementById('moduleKpis'),
+    tablePanel: document.getElementById('moduleTablePanel')
+  };
+  const RECEIPT_TYPES = ['application/pdf', 'image/png', 'image/jpeg', 'image/webp', 'image/gif'];
+  const RECEIPT_MAX_BYTES = 10 * 1024 * 1024;
+  let expenseTab = 'entries';
+  let editingExpense = null; // { id, derived }
+  let pendingReceipt = null; // { file } escolhido no formulário
+  let removeReceipt = false;
+  let receiptTargetId = null; // anexar direto da tabela
+
+  function newExpenseId() {
+    return (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : `exp-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  }
+
+  function restoreExpense(entry) {
+    // Despesas importadas antes do campo "Favorecido": a coluna Comprovante trazia quem recebeu.
+    const legacy = entry.payee === undefined;
+    const receiptIsLink = /^https?:\/\//i.test(entry.receipt || '');
+    return {
+      ...entry,
+      id: entry.id || newExpenseId(),
+      source: entry.source || 'import',
+      date: restoreDashboardDate(entry.date),
+      payee: legacy ? (receiptIsLink ? '' : entry.receipt || '') : entry.payee || '',
+      receipt: legacy && !receiptIsLink ? '' : entry.receipt || '',
+      receiptFile: entry.receiptFile && entry.receiptFile.path ? entry.receiptFile : null
+    };
+  }
+
+  function serializeReceiptFile(file) {
+    return file && file.path ? { path: file.path, name: file.name || 'comprovante', type: file.type || '', size: Number(file.size) || 0 } : null;
+  }
+
+  function serializeExpense(entry) {
+    const { url, ...rest } = entry;
+    return { ...rest, date: serializeDateOnly(entry.date), receiptFile: serializeReceiptFile(entry.receiptFile) };
+  }
+
+  function expenseFingerprint(entry) {
+    return [serializeDateOnly(entry.date), normalize(entry.description || ''), Math.round(Number(entry.amount) * 100), normalize(entry.payee || '')].join('|');
+  }
+
+  function hasExpenseReceipt(entry) {
+    return Boolean(entry.receiptFile && entry.receiptFile.path) || /^https?:\/\//i.test(entry.receipt || '');
+  }
+
+  function isoToday() {
+    return serializeDateOnly(new Date());
+  }
+
+  function billPaidDate(bill) {
+    if (bill.paid_on) return bill.paid_on;
+    return bill.paid_at ? serializeDateOnly(new Date(bill.paid_at)) : '';
+  }
+
+  function derivedExpenses() {
+    const out = [];
+    expenseParcels.forEach(parcel => {
+      const override = expenseOverrides[parcel.id] || {};
+      const bill = parcel.billId ? bills.find(item => item.id === parcel.billId) : null;
+      const paidOn = bill ? (bill.paid_at ? billPaidDate(bill) : '') : (parcel.paidAt || '');
+      const paidAmount = bill && bill.paid_at ? billPaidAmount(bill) : null;
+      let date;
+      try {
+        date = restoreDashboardDate(parcel.dueDate);
+      } catch {
+        return;
+      }
+      out.push({
+        id: parcel.id,
+        source: 'nfe',
+        date,
+        description: `NF-e ${parcel.number ?? '—'} · ${parcel.supplierName || 'Fornecedor'}${parcel.installments > 1 ? ` (${parcel.installment}/${parcel.installments})` : ''}`,
+        category: override.category || parcel.category || 'Outros',
+        payment: override.payment || '',
+        amount: paidOn && paidAmount !== null ? paidAmount : Number(parcel.value) || 0,
+        dueAmount: Number(parcel.value) || 0,
+        payee: override.payee || parcel.supplierName || '',
+        receipt: '',
+        receiptFile: override.receiptFile || null,
+        notes: override.notes || parcel.note || '',
+        paidOn,
+        updatedBy: override.updatedBy || '',
+        updatedAt: override.updatedAt || ''
+      });
+    });
+    bills.forEach(bill => {
+      if (!bill.paid_at || expenseLinkedBills.has(bill.id)) return;
+      const id = `bill:${bill.id}`;
+      const override = expenseOverrides[id] || {};
+      const paidOn = billPaidDate(bill);
+      let date;
+      try {
+        date = restoreDashboardDate(paidOn);
+      } catch {
+        return;
+      }
+      out.push({
+        id,
+        source: 'bill',
+        date,
+        description: bill.title,
+        category: override.category || 'Contas',
+        payment: override.payment || '',
+        amount: billPaidAmount(bill) ?? 0,
+        payee: override.payee || '',
+        receipt: '',
+        receiptFile: override.receiptFile || null,
+        notes: override.notes || '',
+        paidOn,
+        updatedBy: override.updatedBy || '',
+        updatedAt: override.updatedAt || ''
+      });
+    });
+    return out;
+  }
+
+  function moduleEntries() {
+    if (activeModule !== 'expenses') return datasets[activeModule];
+    return [...datasets.expenses, ...derivedExpenses()].sort((a, b) => b.date - a.date);
+  }
+
+  // Atualiza as opções dos filtros mantendo o que a pessoa escolheu (inclusive "Todos os anos").
+  function repopulateExpenseFilters() {
+    const kept = { year: elements.year.value, month: elements.month.value, category: elements.category.value };
+    const hadOptions = elements.year.options.length > 1;
+    populateFiltersForActiveModule();
+    if (!hadOptions) return;
+    ['year', 'month', 'category'].forEach(name => {
+      const select = elements[name];
+      if ([...select.options].some(option => option.value === kept[name])) select.value = kept[name];
+    });
+  }
+
+  function findExpense(id) {
+    return moduleEntries().find(entry => entry.id === id) || null;
+  }
+
+  async function loadExpenseParcels() {
+    try {
+      const token = await window.gelobbPanel.accessToken();
+      const response = await fetch('/api/fiscal?view=expenseParcels', {
+        headers: { Authorization: `Bearer ${token}` },
+        credentials: 'same-origin',
+        cache: 'no-store'
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || 'as notas de entrada não responderam');
+      expenseParcels = Array.isArray(result.parcels) ? result.parcels : [];
+      expenseLinkedBills = new Set(Array.isArray(result.linkedBillIds) ? result.linkedBillIds : []);
+      expenseParcelsError = '';
+    } catch (error) {
+      expenseParcels = [];
+      expenseParcelsError = `As notas de entrada não entraram agora (${error.message}).`;
+    }
+    refreshExpensesView();
+  }
+
+  function refreshExpensesView() {
+    if (activeModule !== 'expenses' || moduleView.hidden) return;
+    repopulateExpenseFilters();
+    render();
+  }
+
+  // Salva o Financeiro; se falhar, volta ao estado anterior.
+  async function saveExpenseChange(change) {
+    const snapshot = {
+      expenses: datasets.expenses,
+      overrides: expenseOverrides,
+      categories: expenseCategories
+    };
+    datasets.expenses = datasets.expenses.map(entry => ({ ...entry }));
+    expenseOverrides = JSON.parse(JSON.stringify(expenseOverrides));
+    expenseCategories = [...expenseCategories];
+    change();
+    try {
+      await saveDashboardArea('finance');
+    } catch (error) {
+      datasets.expenses = snapshot.expenses;
+      expenseOverrides = snapshot.overrides;
+      expenseCategories = snapshot.categories;
+      throw error;
+    }
+  }
+
+  function checkReceiptFile(file) {
+    if (!file) return 'Escolha um arquivo.';
+    if (!RECEIPT_TYPES.includes(file.type)) return 'Use foto (JPG, PNG, WebP ou GIF) ou PDF.';
+    if (file.size > RECEIPT_MAX_BYTES) return 'O arquivo passa de 10 MB.';
+    return '';
+  }
+
+  async function uploadReceipt(file) {
+    const item = await uploadPrivateFile('finance', { file });
+    return { path: item.path, name: file.name, type: file.type, size: file.size };
+  }
+
+  async function openReceipt(file) {
+    // Abre a janela antes de esperar o link, para o navegador não bloquear como pop-up.
+    const win = window.open('about:blank', '_blank');
+    try {
+      const { data, error } = await supabaseClient.storage.from(dashboardFileBucket).createSignedUrl(file.path, 10 * 60);
+      if (error) throw error;
+      if (win) {
+        win.opener = null;
+        win.location.href = data.signedUrl;
+      } else {
+        window.location.href = data.signedUrl;
+      }
+    } catch (error) {
+      if (win) win.close();
+      setError(`Não foi possível abrir o comprovante: ${error.message || error}`);
+    }
+  }
+
+  function sourceLabel(entry) {
+    if (entry.source === 'nfe') return entry.paidOn ? `Nota de entrada · paga em ${formatIsoDate(entry.paidOn)}` : 'Nota de entrada · a pagar';
+    if (entry.source === 'bill') return `Aviso de conta · pago em ${formatIsoDate(entry.paidOn)}`;
+    return '';
+  }
+
+  function smallActionButton(label, danger) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = danger ? 'contract-end-button' : 'contract-edit-button';
+    button.textContent = label;
+    return button;
+  }
+
+  function receiptCell(entry, cell) {
+    if (entry.receiptFile && entry.receiptFile.path) {
+      const open = smallActionButton('Abrir');
+      open.title = entry.receiptFile.name || 'Comprovante';
+      open.addEventListener('click', () => openReceipt(entry.receiptFile));
+      cell.append(open);
+    } else if (/^https?:\/\//i.test(entry.receipt || '')) {
+      const link = document.createElement('a');
+      link.className = 'receipt-link';
+      link.href = entry.receipt;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.textContent = 'Abrir link';
+      cell.append(link);
+    } else {
+      const attach = smallActionButton('Anexar');
+      attach.addEventListener('click', () => {
+        receiptTargetId = entry.id;
+        expense.receiptInput.value = '';
+        expense.receiptInput.click();
+      });
+      cell.append(attach);
+    }
+  }
+
+  function renderExpenseRow(entry) {
+    const row = elements.rows.insertRow();
+    row.insertCell().textContent = entry.date.toLocaleDateString('pt-BR');
+    const description = row.insertCell();
+    const title = document.createElement('div');
+    title.textContent = entry.description || '—';
+    description.append(title);
+    const extra = [entry.payee, sourceLabel(entry)].filter(Boolean).join(' · ');
+    if (extra) {
+      const small = document.createElement('small');
+      small.className = 'expense-row-meta';
+      small.textContent = extra;
+      description.append(small);
+    }
+    const category = row.insertCell();
+    const badge = document.createElement('span');
+    badge.className = 'badge';
+    badge.textContent = entry.category;
+    category.append(badge);
+    row.insertCell().textContent = entry.payment || '—';
+    const amount = row.insertCell();
+    amount.className = 'amount';
+    amount.textContent = money.format(entry.amount);
+    receiptCell(entry, row.insertCell());
+    const actions = row.insertCell();
+    actions.className = 'sales-actions';
+    const group = document.createElement('div');
+    group.className = 'sales-actions-group';
+    const edit = smallActionButton('Editar');
+    edit.addEventListener('click', () => openExpenseForm(entry));
+    group.append(edit);
+    actions.append(group);
+  }
+
+  function renderExpenseReceipts(entries) {
+    if (expense.receiptsPanel.hidden) return;
+    const missing = entries.filter(entry => !hasExpenseReceipt(entry));
+    const attached = entries.filter(hasExpenseReceipt);
+    expense.missingTitle.textContent = `Sem comprovante (${number.format(missing.length)})`;
+    expense.attachedTitle.textContent = `Com comprovante (${number.format(attached.length)})`;
+    const fill = (body, list, columns, emptyText) => {
+      body.replaceChildren();
+      if (!list.length) {
+        const row = body.insertRow();
+        const cell = row.insertCell();
+        cell.colSpan = 5;
+        cell.className = 'empty-row';
+        cell.textContent = emptyText;
+        return;
+      }
+      list.slice(0, 500).forEach(entry => {
+        const row = body.insertRow();
+        row.insertCell().textContent = entry.date.toLocaleDateString('pt-BR');
+        row.insertCell().textContent = entry.description || '—';
+        row.insertCell().textContent = columns(entry);
+        const amount = row.insertCell();
+        amount.className = 'amount';
+        amount.textContent = money.format(entry.amount);
+        const actions = row.insertCell();
+        actions.className = 'sales-actions';
+        const group = document.createElement('div');
+        group.className = 'sales-actions-group';
+        receiptCell(entry, group);
+        if (hasExpenseReceipt(entry) && entry.receiptFile) {
+          const change = smallActionButton('Trocar');
+          change.addEventListener('click', () => {
+            receiptTargetId = entry.id;
+            expense.receiptInput.value = '';
+            expense.receiptInput.click();
+          });
+          group.append(change);
+        }
+        actions.append(group);
+      });
+    };
+    fill(expense.missingBody, missing, entry => entry.payee || '—', 'Todas as despesas do período têm comprovante.');
+    fill(expense.attachedBody, attached, entry => (entry.receiptFile ? entry.receiptFile.name : 'Link'), 'Nenhum comprovante anexado no período.');
+  }
+
+  function setExpenseTab(tab, rerender = true) {
+    expenseTab = tab;
+    const receipts = tab === 'receipts';
+    expense.entriesTab.setAttribute('aria-selected', String(!receipts));
+    expense.receiptsTab.setAttribute('aria-selected', String(receipts));
+    expense.receiptsPanel.hidden = !receipts || activeModule !== 'expenses';
+    expense.kpis.hidden = receipts && activeModule === 'expenses';
+    elements.chartGrid.hidden = receipts && activeModule === 'expenses';
+    expense.tablePanel.hidden = receipts && activeModule === 'expenses';
+    if (rerender && activeModule === 'expenses') render();
+  }
+
+  // Anexo direto pela tabela (Anexar / Trocar).
+  async function attachReceiptFromTable() {
+    const file = expense.receiptInput.files && expense.receiptInput.files[0];
+    const id = receiptTargetId;
+    receiptTargetId = null;
+    if (!file || !id) return;
+    const problem = checkReceiptFile(file);
+    if (problem) {
+      setError(problem);
+      return;
+    }
+    const entry = findExpense(id);
+    if (!entry) return;
+    setInfo('Enviando o comprovante…');
+    try {
+      const uploaded = await uploadReceipt(file);
+      const previous = entry.receiptFile;
+      await saveExpenseChange(() => applyExpenseUpdate(entry, { receiptFile: uploaded }));
+      if (previous && previous.path) deletePrivateFile(previous.path).catch(() => {});
+      setInfo(`Comprovante anexado em “${entry.description}”.`);
+      render();
+    } catch (error) {
+      setError(error.message || 'Não foi possível anexar o comprovante.');
+    }
+  }
+
+  // Aplica campos numa despesa: guardada (datasets.expenses) ou calculada (expenseOverrides).
+  function applyExpenseUpdate(entry, changes) {
+    const stamp = { updatedBy: currentUser ? currentUser.email : '', updatedAt: new Date().toISOString() };
+    if (entry.source === 'nfe' || entry.source === 'bill') {
+      const allowed = ['category', 'payment', 'payee', 'notes', 'receiptFile'];
+      const current = expenseOverrides[entry.id] || {};
+      const next = { ...current, ...stamp };
+      allowed.forEach(field => { if (field in changes) next[field] = field === 'receiptFile' ? serializeReceiptFile(changes[field]) : changes[field]; });
+      expenseOverrides[entry.id] = next;
+      return;
+    }
+    datasets.expenses = datasets.expenses.map(item => (item.id === entry.id ? { ...item, ...changes, ...stamp } : item));
+  }
+
+  function fillCategorySelect(selected) {
+    const list = [...expenseCategories];
+    if (selected && !list.includes(selected)) list.push(selected);
+    expense.category.replaceChildren(new Option('Escolha a categoria', ''), ...list.map(item => new Option(item, item)));
+    expense.category.value = selected || '';
+  }
+
+  function syncReceiptControls(file) {
+    const current = removeReceipt ? null : file;
+    if (pendingReceipt) expense.receiptName.textContent = `${pendingReceipt.name} (novo)`;
+    else expense.receiptName.textContent = current ? current.name || 'Comprovante' : 'Nenhum arquivo';
+    expense.receiptOpen.hidden = !current || Boolean(pendingReceipt);
+    expense.receiptRemove.hidden = !(current || pendingReceipt);
+  }
+
+  function openExpenseForm(entry) {
+    expense.categoriesPanel.hidden = true;
+    editingExpense = entry ? { id: entry.id, derived: entry.source === 'nfe' || entry.source === 'bill' } : null;
+    pendingReceipt = null;
+    removeReceipt = false;
+    expense.formReceipt.value = '';
+    const derived = Boolean(editingExpense && editingExpense.derived);
+    expense.formTitle.textContent = entry ? 'Editar despesa' : 'Nova despesa';
+    expense.formSource.hidden = !derived;
+    expense.formSource.textContent = derived
+      ? `${sourceLabel(entry)}. Data, valor e descrição vêm de ${entry.source === 'nfe' ? 'Notas fiscais > Lançadas' : 'Avisos de contas'} e só mudam lá.`
+      : '';
+    expense.date.value = entry ? serializeDateOnly(entry.date) : isoToday();
+    expense.amount.value = entry ? formatMoneyInput(entry.amount) : '';
+    expense.description.value = entry ? entry.description || '' : '';
+    [expense.date, expense.amount, expense.description].forEach(field => { field.disabled = derived; });
+    fillCategorySelect(entry ? entry.category : '');
+    const payments = [...expense.payment.options].map(option => option.value);
+    if (entry && entry.payment && !payments.includes(entry.payment)) expense.payment.add(new Option(entry.payment, entry.payment));
+    expense.payment.value = entry ? entry.payment || '' : '';
+    expense.payee.value = entry ? entry.payee || '' : '';
+    expense.notes.value = entry ? entry.notes || '' : '';
+    syncReceiptControls(entry ? entry.receiptFile : null);
+    const audit = [];
+    if (entry && entry.createdBy) audit.push(`Lançada por ${entry.createdBy}${entry.createdAt ? ` em ${new Date(entry.createdAt).toLocaleString('pt-BR')}` : ''}`);
+    if (entry && entry.updatedBy) audit.push(`alterada por ${entry.updatedBy}${entry.updatedAt ? ` em ${new Date(entry.updatedAt).toLocaleString('pt-BR')}` : ''}`);
+    expense.audit.textContent = audit.join('; ');
+    expense.remove.hidden = !entry || derived;
+    expense.status.textContent = '';
+    expense.form.hidden = false;
+    expense.form.scrollIntoView({ block: 'nearest' });
+    (derived ? expense.category : expense.date).focus();
+  }
+
+  function closeExpenseForm() {
+    editingExpense = null;
+    pendingReceipt = null;
+    expense.form.hidden = true;
+  }
+
+  async function submitExpenseForm(event) {
+    event.preventDefault();
+    const say = (message, tone) => {
+      expense.status.textContent = message;
+      expense.status.style.color = tone === 'error' ? '#b42318' : tone === 'ok' ? '#1f7a4f' : '';
+    };
+    const entry = editingExpense ? findExpense(editingExpense.id) : null;
+    if (editingExpense && !entry) {
+      say('Esta despesa não existe mais. Feche e atualize a tela.', 'error');
+      return;
+    }
+    const derived = Boolean(editingExpense && editingExpense.derived);
+    const category = expense.category.value;
+    if (!category) return say('Escolha a categoria.', 'error');
+    let date = null;
+    let amount = null;
+    const description = expense.description.value.trim().replace(/\s+/g, ' ');
+    if (!derived) {
+      date = expense.date.value ? parseDate(expense.date.value) : null;
+      if (!date) return say('Informe a data.', 'error');
+      amount = parseMoneyInput(expense.amount.value);
+      if (!(amount > 0)) return say('Informe um valor maior que zero.', 'error');
+      if (!description) return say('Informe a descrição.', 'error');
+    }
+    expense.save.disabled = true;
+    say(pendingReceipt ? 'Enviando o comprovante…' : 'Salvando…');
+    try {
+      let receiptFile = entry ? entry.receiptFile : null;
+      const previousFile = receiptFile;
+      if (pendingReceipt) receiptFile = await uploadReceipt(pendingReceipt);
+      else if (removeReceipt) receiptFile = null;
+      const fields = {
+        category,
+        payment: expense.payment.value,
+        payee: expense.payee.value.trim().replace(/\s+/g, ' '),
+        notes: expense.notes.value.trim(),
+        receiptFile
+      };
+      await saveExpenseChange(() => {
+        if (entry) {
+          applyExpenseUpdate(entry, derived ? fields : { ...fields, date, amount, description });
+        } else {
+          datasets.expenses = [{
+            id: newExpenseId(),
+            source: 'manual',
+            date,
+            description,
+            amount,
+            receipt: '',
+            ...fields,
+            createdBy: currentUser ? currentUser.email : '',
+            createdAt: new Date().toISOString(),
+            updatedBy: '',
+            updatedAt: ''
+          }, ...datasets.expenses];
+        }
+      });
+      if (previousFile && previousFile.path && previousFile.path !== (receiptFile && receiptFile.path)) {
+        deletePrivateFile(previousFile.path).catch(() => {});
+      }
+      closeExpenseForm();
+      setInfo(entry ? 'Despesa atualizada.' : 'Despesa lançada.');
+      repopulateExpenseFilters();
+      render();
+    } catch (error) {
+      say(error.message || 'Não foi possível salvar a despesa.', 'error');
+    } finally {
+      expense.save.disabled = false;
+    }
+  }
+
+  async function deleteExpense() {
+    const entry = editingExpense ? findExpense(editingExpense.id) : null;
+    if (!entry || editingExpense.derived) return;
+    if (!window.confirm(`Excluir a despesa “${entry.description}” de ${money.format(entry.amount)}? O comprovante anexado também será apagado.`)) return;
+    expense.remove.disabled = true;
+    try {
+      await saveExpenseChange(() => {
+        datasets.expenses = datasets.expenses.filter(item => item.id !== entry.id);
+      });
+      if (entry.receiptFile && entry.receiptFile.path) deletePrivateFile(entry.receiptFile.path).catch(() => {});
+      closeExpenseForm();
+      setInfo('Despesa excluída.');
+      repopulateExpenseFilters();
+      render();
+    } catch (error) {
+      expense.status.textContent = error.message || 'Não foi possível excluir.';
+    } finally {
+      expense.remove.disabled = false;
+    }
+  }
+
+  // ---------- Categorias ----------
+  function renderCategoryList() {
+    expense.categoryList.replaceChildren(...expenseCategories.map(category => {
+      const item = document.createElement('li');
+      const label = document.createElement('span');
+      label.textContent = category;
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'contract-end-button';
+      remove.textContent = 'Tirar';
+      remove.setAttribute('aria-label', `Tirar a categoria ${category}`);
+      remove.addEventListener('click', () => changeCategories(expenseCategories.filter(item2 => item2 !== category), `Categoria “${category}” retirada da lista.`));
+      item.append(label, remove);
+      return item;
+    }));
+  }
+
+  async function changeCategories(next, message) {
+    if (!next.length) {
+      expense.categoriesStatus.textContent = 'A lista precisa ter pelo menos uma categoria.';
+      return;
+    }
+    try {
+      await saveExpenseChange(() => { expenseCategories = next; });
+      expense.categoriesStatus.textContent = message;
+      renderCategoryList();
+    } catch (error) {
+      expense.categoriesStatus.textContent = error.message || 'Não foi possível salvar as categorias.';
+    }
+  }
+
+  // ---------- Exportar no formato do modelo (Lançamentos + Resumo) ----------
+  async function exportExpenses() {
+    if (!window.XLSX && !(await xlsxReady)) {
+      setError('Não foi possível carregar o gerador de planilhas. Tente de novo.');
+      return;
+    }
+    const entries = filteredEntries().slice().sort((a, b) => a.date - b.date);
+    if (!entries.length) {
+      setError('Não há despesas no período escolhido para exportar.');
+      return;
+    }
+    const rows = entries.map(entry => ({
+      Data: entry.date,
+      'Descrição': entry.description,
+      Categoria: entry.category,
+      'Forma de pagamento': entry.payment,
+      'Valor (R$)': Math.round(entry.amount * 100) / 100,
+      'Comprovante (link/nome)': entry.payee || (/^https?:\/\//i.test(entry.receipt || '') ? entry.receipt : ''),
+      'Observações': entry.notes || '',
+      Anexo: entry.receiptFile ? entry.receiptFile.name : '',
+      Origem: entry.source === 'nfe' ? 'Nota de entrada' : entry.source === 'bill' ? 'Aviso de conta' : 'Lançamento'
+    }));
+    const book = XLSX.utils.book_new();
+    const sheet = XLSX.utils.json_to_sheet(rows, { cellDates: true });
+    sheet['!cols'] = [{ wch: 12 }, { wch: 36 }, { wch: 18 }, { wch: 18 }, { wch: 12 }, { wch: 30 }, { wch: 30 }, { wch: 24 }, { wch: 16 }];
+    Object.keys(sheet).filter(ref => /^A\d+$/.test(ref) && ref !== 'A1').forEach(ref => { sheet[ref].z = 'dd/mm/yyyy'; });
+    const byMonth = new Map();
+    const byCategory = new Map();
+    entries.forEach(entry => {
+      const month = `${entry.date.getFullYear()}-${String(entry.date.getMonth() + 1).padStart(2, '0')}`;
+      byMonth.set(month, (byMonth.get(month) || 0) + entry.amount);
+      byCategory.set(entry.category, (byCategory.get(entry.category) || 0) + entry.amount);
+    });
+    const total = entries.reduce((sum, entry) => sum + entry.amount, 0);
+    const summary = [
+      ['CONTROLE DE GASTOS'],
+      [elements.period.textContent],
+      [],
+      ['Total no período (R$)', Math.round(total * 100) / 100, '', 'Quantidade de lançamentos', entries.length],
+      [],
+      ['Mês', 'Gastos (R$)', '', 'Categoria', 'Gastos (R$)']
+    ];
+    const months = [...byMonth].sort((a, b) => a[0].localeCompare(b[0]));
+    const categories = [...byCategory].sort((a, b) => b[1] - a[1]);
+    for (let i = 0; i < Math.max(months.length, categories.length); i++) {
+      const [month, monthValue] = months[i] || [];
+      const [category, categoryValue] = categories[i] || [];
+      summary.push([
+        month ? `${monthNames[Number(month.slice(5)) - 1]}/${month.slice(0, 4)}` : '',
+        month ? Math.round(monthValue * 100) / 100 : '',
+        '',
+        category || '',
+        category ? Math.round(categoryValue * 100) / 100 : ''
+      ]);
+    }
+    XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet(summary), 'Resumo');
+    XLSX.utils.book_append_sheet(book, sheet, 'Lançamentos');
+    const name = `Controle_Gastos ${elements.year.value || 'todos'}${elements.month.value === '' ? '' : `-${String(Number(elements.month.value) + 1).padStart(2, '0')}`}.xlsx`;
+    XLSX.writeFile(book, name);
+  }
+
+  expense.newButton.addEventListener('click', () => openExpenseForm(null));
+  expense.cancel.addEventListener('click', closeExpenseForm);
+  expense.form.addEventListener('submit', submitExpenseForm);
+  expense.remove.addEventListener('click', deleteExpense);
+  expense.formReceipt.addEventListener('change', () => {
+    const file = expense.formReceipt.files && expense.formReceipt.files[0];
+    const problem = file ? checkReceiptFile(file) : '';
+    if (problem) {
+      expense.status.textContent = problem;
+      expense.formReceipt.value = '';
+      return;
+    }
+    pendingReceipt = file || null;
+    removeReceipt = false;
+    const entry = editingExpense ? findExpense(editingExpense.id) : null;
+    syncReceiptControls(entry ? entry.receiptFile : null);
+  });
+  expense.receiptOpen.addEventListener('click', () => {
+    const entry = editingExpense ? findExpense(editingExpense.id) : null;
+    if (entry && entry.receiptFile) openReceipt(entry.receiptFile);
+  });
+  expense.receiptRemove.addEventListener('click', () => {
+    pendingReceipt = null;
+    removeReceipt = true;
+    expense.formReceipt.value = '';
+    const entry = editingExpense ? findExpense(editingExpense.id) : null;
+    syncReceiptControls(entry ? entry.receiptFile : null);
+  });
+  expense.receiptInput.addEventListener('change', attachReceiptFromTable);
+  expense.exportButton.addEventListener('click', exportExpenses);
+  expense.categoriesButton.addEventListener('click', () => {
+    closeExpenseForm();
+    expense.categoriesStatus.textContent = '';
+    renderCategoryList();
+    expense.categoriesPanel.hidden = false;
+    expense.categoryInput.focus();
+  });
+  expense.categoriesClose.addEventListener('click', () => { expense.categoriesPanel.hidden = true; });
+  expense.categoryForm.addEventListener('submit', event => {
+    event.preventDefault();
+    const value = expense.categoryInput.value.trim().replace(/\s+/g, ' ');
+    if (!value) return;
+    if (expenseCategories.some(item => normalize(item) === normalize(value))) {
+      expense.categoriesStatus.textContent = `“${value}” já está na lista.`;
+      return;
+    }
+    expense.categoryInput.value = '';
+    changeCategories([...expenseCategories, value], `Categoria “${value}” adicionada.`);
+  });
+  // Nota de entrada lançada ou desfeita em Notas fiscais > Lançadas: atualiza as parcelas e os avisos.
+  document.addEventListener('gelobb:incoming-changed', async () => {
+    if (!hasPermission('finance')) return;
+    await loadBills();
+    loadExpenseParcels();
+  });
+  expense.entriesTab.addEventListener('click', () => setExpenseTab('entries'));
+  expense.receiptsTab.addEventListener('click', () => setExpenseTab('receipts'));
 
   elements.upload.addEventListener('click', () => elements.input.click());
   elements.input.addEventListener('change', event => importWorkbook(event.target.files?.[0]));

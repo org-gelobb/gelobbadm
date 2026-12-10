@@ -11,6 +11,8 @@
 // GET  ?view=control&year=AAAA              notas do ano inteiro e recebimentos (aba Controle)
 // GET  ?view=incoming&month=AAAA-MM         notas de entrada do mês, manifestação e lançamento (aba Lançadas)
 // GET  ?view=incomingDetail&key=CHAVE       itens, duplicatas e totais lidos do XML da nota de entrada
+// GET  ?view=expenseParcels                 parcelas das notas de entrada lançadas (Financeiro > Compras;
+//                                           também para quem só tem acesso ao Financeiro)
 // POST { action: 'emit', … }                emite NF-e ou NFC-e
 // POST { action: 'createCustomer', … }      cadastra o cliente (com a IE da SEFAZ, se houver)
 // POST { action: 'syncCustomerIe', document, uf }  grava no cadastro a IE que a SEFAZ informar
@@ -51,6 +53,21 @@ const {
 // ---------- Recebimentos (dashboard_states, área "invoice") ----------
 // Guardados pelo servidor com a chave service-role; o acesso já foi conferido em requireInvoiceUser.
 const DEFERRED_METHODS = new Set(['05', '14', '15']);
+
+// Lista única de categorias de despesa (Financeiro > Compras), usada também nas notas de entrada.
+const DEFAULT_EXPENSE_CATEGORIES = ['Contas', 'Alimentação', 'Compras', 'Transporte', 'Assinaturas', 'Embalagens', 'Matéria-prima',
+  'Manutenção', 'Combustível', 'Aluguel', 'Salários/pagamentos', 'Impostos', 'Outros'];
+
+async function expenseCategories() {
+  const { data, error } = await createAdminClient()
+    .from('dashboard_states')
+    .select('payload')
+    .eq('area', 'finance')
+    .maybeSingle();
+  if (error) throw error;
+  const list = data && data.payload && Array.isArray(data.payload.expenseCategories) ? data.payload.expenseCategories : null;
+  return list && list.length ? list.filter(item => typeof item === 'string' && item.trim()).slice(0, 100) : DEFAULT_EXPENSE_CATEGORIES;
+}
 
 async function loadInvoiceState() {
   const { data, error } = await createAdminClient()
@@ -251,7 +268,7 @@ function isGoogleSession(claims) {
   return usedOAuth && providers.includes('google');
 }
 
-async function requireInvoiceUser(request) {
+async function requireInvoiceUser(request, options = {}) {
   const match = (request.headers.authorization || '').match(/^Bearer\s+([A-Za-z0-9._-]+)$/);
   if (!match) throw new PublicError(401, 'Faça login para continuar.');
   const { data: authData, error: authError } = await createAuthClient().auth.getUser(match[1]);
@@ -265,7 +282,8 @@ async function requireInvoiceUser(request) {
     .maybeSingle();
   if (error) throw error;
   const canInvoice = Boolean(profile && profile.permissions && profile.permissions.invoice === true);
-  if (!profile || !(profile.is_admin || canInvoice)) throw new PublicError(403, 'Sua conta não tem acesso a Notas Fiscais.');
+  const canFinance = Boolean(options.allowFinance && profile && profile.permissions && profile.permissions.finance === true);
+  if (!profile || !(profile.is_admin || canInvoice || canFinance)) throw new PublicError(403, 'Sua conta não tem acesso a Notas Fiscais.');
   return { id: profile.user_id, email: profile.email || '', isAdmin: profile.is_admin };
 }
 
@@ -550,7 +568,47 @@ const views = {
       notes.push({ ...incomingSummary(record), status: 1, source: 'xml', manifestation: record.manifestation || null, launch: record.launch || null });
     });
     notes.sort((a, b) => String(b.issuedAt).localeCompare(String(a.issuedAt)));
-    return { notes, warnings };
+    let categories = DEFAULT_EXPENSE_CATEGORIES;
+    try {
+      categories = await expenseCategories();
+    } catch (error) {
+      console.warn('Categorias de despesa indisponíveis:', error.message);
+    }
+    return { notes, warnings, categories };
+  },
+
+  // Cada vencimento de nota de entrada lançada vira uma despesa em Compras, na data de vencimento.
+  async expenseParcels() {
+    const { payload } = await loadInvoiceState();
+    const incoming = payload.incoming && typeof payload.incoming === 'object' ? payload.incoming : {};
+    const parcels = [];
+    const linkedBillIds = [];
+    Object.values(incoming).forEach(record => {
+      const launch = record && record.launch;
+      if (!launch || !Array.isArray(launch.dueDates)) return;
+      // Avisos criados pela nota: em Compras eles completam a parcela, não viram outra despesa.
+      if (Array.isArray(launch.billIds)) linkedBillIds.push(...launch.billIds);
+      const total = launch.dueDates.length;
+      launch.dueDates.forEach((due, index) => {
+        if (!due || !due.date) return;
+        parcels.push({
+          id: `nfe:${record.key}:${index + 1}`,
+          key: record.key,
+          number: record.number ?? null,
+          supplierName: record.supplierName || '',
+          supplierDocument: record.supplierDocument || '',
+          category: launch.category || 'Outros',
+          dueDate: due.date,
+          value: due.value,
+          installment: index + 1,
+          installments: total,
+          billId: Array.isArray(launch.billIds) && launch.billIds.length === total ? launch.billIds[index] : null,
+          paidAt: launch.paidAt || '',
+          note: launch.note || ''
+        });
+      });
+    });
+    return { parcels, linkedBillIds };
   },
 
   async incomingDetail(request) {
@@ -877,8 +935,9 @@ module.exports = async function handler(request, response) {
   }
 
   try {
-    const user = await requireInvoiceUser(request);
     request.query = request.query || {};
+    const financeView = request.method === 'GET' && request.query.view === 'expenseParcels';
+    const user = await requireInvoiceUser(request, { allowFinance: financeView });
 
     if (request.method === 'GET') {
       const view = typeof request.query.view === 'string' ? request.query.view : '';

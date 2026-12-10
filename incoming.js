@@ -37,7 +37,6 @@
     launchForm: $('incomingLaunchForm'),
     launchCurrent: $('incomingLaunchCurrent'),
     category: $('incomingCategory'),
-    categories: $('incomingCategories'),
     paidAt: $('incomingPaidAt'),
     launchNote: $('incomingLaunchNote'),
     dueList: $('incomingDueList'),
@@ -50,10 +49,9 @@
 
   const money = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
   const number = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 4 });
-  const DEFAULT_CATEGORIES = ['Embalagens', 'Matéria-prima', 'Mercadoria para revenda', 'Combustível', 'Manutenção', 'Energia e água', 'Equipamentos', 'Serviços', 'Material de limpeza', 'Outros'];
-  const CATEGORY_KEY = 'gelobb.incomingCategories';
 
   let notes = [];
+  let categories = [];
   let loading = false;
   let current = null; // nota aberta no detalhe
   let currentDetail = null;
@@ -145,30 +143,12 @@
     return badge(note.launch.paidAt ? `Lançada · paga` : `Lançada · ${note.launch.category}`, '');
   }
 
-  // ---------- Categorias (lembra as usadas neste navegador) ----------
-  function savedCategories() {
-    try {
-      const list = JSON.parse(window.localStorage.getItem(CATEGORY_KEY) || '[]');
-      return Array.isArray(list) ? list.filter(item => typeof item === 'string') : [];
-    } catch {
-      return [];
-    }
-  }
-
-  function rememberCategory(category) {
-    try {
-      const list = [category, ...savedCategories().filter(item => item !== category)].slice(0, 30);
-      window.localStorage.setItem(CATEGORY_KEY, JSON.stringify(list));
-    } catch {
-      // Sem armazenamento local: só não lembra.
-    }
-    fillCategories();
-  }
-
-  function fillCategories() {
-    const used = notes.filter(note => note.launch).map(note => note.launch.category);
-    const all = [...new Set([...savedCategories(), ...used, ...DEFAULT_CATEGORIES])];
-    el.categories.replaceChildren(...all.map(item => new Option(item, item)));
+  // ---------- Categorias: a mesma lista de Financeiro > Compras ----------
+  function fillCategories(selected) {
+    const list = [...categories];
+    if (selected && !list.includes(selected)) list.push(selected);
+    el.category.replaceChildren(new Option('Escolha a categoria', ''), ...list.map(item => new Option(item, item)));
+    el.category.value = selected || '';
   }
 
   // ---------- Lista ----------
@@ -180,6 +160,7 @@
     try {
       const result = await request('GET', `?view=incoming&month=${encodeURIComponent(el.month.value)}`);
       notes = Array.isArray(result.notes) ? result.notes : [];
+      categories = Array.isArray(result.categories) ? result.categories : [];
       loadedMonth = el.month.value;
       say(el.status, (result.warnings || []).join(' '));
       fillCategories();
@@ -372,7 +353,7 @@
     say(el.launchStatus, '');
     if (launch) {
       el.launchCurrent.textContent = `Lançada em ${formatDate(launch.at)} por ${launch.by || '—'}${launch.billIds && launch.billIds.length ? ` · ${launch.billIds.length} aviso(s) de conta criados` : ''}. Altere e salve para atualizar.`;
-      el.category.value = launch.category || '';
+      fillCategories(launch.category || '');
       el.paidAt.value = launch.paidAt || '';
       el.launchNote.value = launch.note || '';
       (launch.dueDates || []).forEach(item => addDueRow(item.date, item.value));
@@ -381,7 +362,7 @@
       el.launchSubmit.textContent = 'Salvar lançamento';
     } else {
       el.launchCurrent.textContent = note.status === 2 ? 'Esta nota foi cancelada pelo fornecedor: normalmente não se lança.' : 'Confira os vencimentos (vêm das duplicatas do XML) e lance a nota.';
-      el.category.value = '';
+      fillCategories('');
       el.paidAt.value = '';
       el.launchNote.value = '';
       const installments = currentDetail && currentDetail.installments.length ? currentDetail.installments : null;
@@ -498,7 +479,7 @@
     if (!current) return;
     const category = el.category.value.trim();
     if (!category) {
-      say(el.launchStatus, 'Informe a categoria da despesa.', 'error');
+      say(el.launchStatus, 'Escolha a categoria da despesa.', 'error');
       el.category.focus();
       return;
     }
@@ -520,9 +501,9 @@
         note: { key: note.key, number: note.number, series: note.series, supplierName: note.supplierName, supplierDocument: note.supplierDocument, value: note.value, issuedAt: note.issuedAt },
         launch: { category, dueDates, paidAt: el.paidAt.value || '', note: el.launchNote.value.trim(), createBills: el.createBills.checked }
       });
-      rememberCategory(category);
       replaceNote(note.key, { launch: result.launch });
       fillLaunchForm();
+      document.dispatchEvent(new CustomEvent('gelobb:incoming-changed'));
       const bills = result.launch.billIds.length;
       say(el.launchStatus, `Nota lançada em “${category}”.${bills ? ` ${bills} aviso(s) de conta criado(s) no sino.` : ''}`, 'ok');
     } catch (error) {
@@ -541,6 +522,7 @@
       await request('POST', '', { action: 'unlaunchIncoming', key: note.key });
       replaceNote(note.key, { launch: null });
       fillLaunchForm();
+      document.dispatchEvent(new CustomEvent('gelobb:incoming-changed'));
       say(el.launchStatus, 'Lançamento desfeito.', 'ok');
     } catch (error) {
       say(el.launchStatus, error.message, 'error');

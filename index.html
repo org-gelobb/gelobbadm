@@ -458,14 +458,78 @@
     <section class="welcome" id="welcome">
       <div>
         <h1>Compras e despesas</h1>
-        <p>Importe a planilha de controle para atualizar os números.</p>
+        <p>Lance as despesas aqui, com o comprovante. Avisos de contas pagos e notas de entrada lançadas entram sozinhos.</p>
         <div class="status" id="status" role="status" aria-live="polite"></div>
       </div>
-      <button class="button button-primary" id="uploadButton" type="button">
-        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M5 15v4h14v-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        <span id="uploadLabel">Importar despesas</span>
-      </button>
+      <div class="expense-actions">
+        <button class="button button-primary" id="expenseNewButton" type="button">Nova despesa</button>
+        <button class="button" id="uploadButton" type="button">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M5 15v4h14v-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span id="uploadLabel">Importar planilha</span>
+        </button>
+        <button class="button" id="expenseExportButton" type="button">Exportar Excel</button>
+        <button class="button" id="expenseCategoriesButton" type="button">Categorias</button>
+      </div>
       <input class="file-input" id="fileInput" type="file" accept=".xlsx,.xls,.csv">
+      <input class="file-input" id="expenseReceiptInput" type="file" accept="application/pdf,image/png,image/jpeg,image/webp,image/gif">
+    </section>
+
+    <div class="contract-tabs expense-tabs" id="expenseTabs" role="tablist" aria-label="Compras">
+      <button class="contract-tab" id="expenseEntriesTab" type="button" role="tab" aria-selected="true">Lançamentos</button>
+      <button class="contract-tab" id="expenseReceiptsTab" type="button" role="tab" aria-selected="false">Comprovantes</button>
+    </div>
+
+    <form class="card sales-edit-form expense-form" id="expenseForm" aria-labelledby="expenseFormTitle" novalidate hidden>
+      <h2 id="expenseFormTitle">Nova despesa</h2>
+      <p class="account-notice" id="expenseFormSource" hidden></p>
+      <div class="contract-form-grid">
+        <label class="contract-field" for="expenseDate">Data<input id="expenseDate" type="date" required></label>
+        <label class="contract-field" for="expenseAmount">Valor (R$)<input id="expenseAmount" type="text" inputmode="decimal" autocomplete="off" required></label>
+        <label class="contract-field full-width" for="expenseDescription">Descrição<input id="expenseDescription" type="text" maxlength="120" autocomplete="off" required></label>
+        <label class="contract-field" for="expenseCategory">Categoria<select id="expenseCategory" required></select></label>
+        <label class="contract-field" for="expensePayment">Forma de pagamento
+          <select id="expensePayment">
+            <option value="">—</option>
+            <option>Pix</option>
+            <option>Dinheiro</option>
+            <option>Cartão de crédito</option>
+            <option>Cartão de débito</option>
+            <option>Transferência</option>
+            <option>Boleto</option>
+            <option>Outro</option>
+          </select>
+        </label>
+        <label class="contract-field" for="expensePayee">Favorecido (quem recebeu)<input id="expensePayee" type="text" maxlength="120" autocomplete="off"></label>
+        <label class="contract-field full-width" for="expenseNotes">Observações<input id="expenseNotes" type="text" maxlength="200" autocomplete="off"></label>
+        <div class="contract-field full-width expense-receipt-field">
+          <span>Comprovante (foto ou PDF, até 10 MB)</span>
+          <div class="expense-receipt-row">
+            <span id="expenseReceiptName">Nenhum arquivo</span>
+            <label class="button" for="expenseFormReceipt">Escolher arquivo<input class="sr-only" id="expenseFormReceipt" type="file" accept="application/pdf,image/png,image/jpeg,image/webp,image/gif"></label>
+            <button class="button" id="expenseReceiptOpen" type="button" hidden>Abrir</button>
+            <button class="contract-end-button" id="expenseReceiptRemove" type="button" hidden>Tirar comprovante</button>
+          </div>
+        </div>
+      </div>
+      <p class="panel-subtitle" id="expenseFormAudit"></p>
+      <p class="account-status" id="expenseFormStatus" role="status" aria-live="polite"></p>
+      <div class="sales-edit-actions">
+        <button class="contract-end-button" id="expenseDelete" type="button" hidden>Excluir despesa</button>
+        <button class="button" id="expenseCancel" type="button">Cancelar</button>
+        <button class="button button-primary" id="expenseSave" type="submit">Salvar despesa</button>
+      </div>
+    </form>
+
+    <section class="card sales-edit-form expense-categories" id="expenseCategoriesPanel" aria-labelledby="expenseCategoriesTitle" hidden>
+      <h2 id="expenseCategoriesTitle">Categorias de despesa</h2>
+      <p class="panel-subtitle">A mesma lista vale para as notas de entrada (Notas fiscais &gt; Lançadas). Tirar uma categoria não muda as despesas que já a usam.</p>
+      <ul class="expense-category-list" id="expenseCategoryList"></ul>
+      <form class="expense-category-add" id="expenseCategoryForm" novalidate>
+        <label class="contract-field" for="expenseCategoryInput">Nova categoria<input id="expenseCategoryInput" type="text" maxlength="40" autocomplete="off"></label>
+        <button class="button" type="submit">Adicionar</button>
+      </form>
+      <p class="account-status" id="expenseCategoriesStatus" role="status" aria-live="polite"></p>
+      <div class="sales-edit-actions"><button class="button" id="expenseCategoriesClose" type="button">Fechar</button></div>
     </section>
 
     <main>
@@ -478,7 +542,7 @@
         </div>
       </section>
 
-      <section class="grid-kpis" aria-label="Indicadores">
+      <section class="grid-kpis" id="moduleKpis" aria-label="Indicadores">
         <article class="card kpi"><div class="kpi-top"><span>Total no período</span><span class="kpi-icon"><svg viewBox="0 0 24 24" fill="none"><path d="M4 7.5h15a1 1 0 0 1 1 1V18a1 1 0 0 1-1 1H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h13v3.5M16 12h4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><circle cx="16" cy="12" r="1" fill="currentColor"/></svg></span></div><div class="kpi-value" id="totalValue">—</div><div class="kpi-sub" id="totalSub">Importe sua planilha para começar</div></article>
         <article class="card kpi"><div class="kpi-top"><span>Média mensal</span><span class="kpi-icon green"><svg viewBox="0 0 24 24" fill="none"><path d="M4 18V6m0 12h16M7 14l4-4 3 2 5-6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span></div><div class="kpi-value" id="averageValue">—</div><div class="kpi-sub" id="averageSub">Nos meses com lançamentos</div></article>
         <article class="card kpi"><div class="kpi-top"><span id="topCategoryLabel">Categoria principal</span><span class="kpi-icon orange"><svg viewBox="0 0 24 24" fill="none"><path d="M12 3.5 14.6 9l6 .9-4.3 4.2 1 5.9-5.3-2.8-5.3 2.8 1-5.9-4.3-4.2 6-.9L12 3.5Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg></span></div><div class="kpi-value" id="topCategory">—</div><div class="kpi-sub" id="topCategorySub">Maior soma no período</div></article>
@@ -518,7 +582,7 @@
         </article>
       </section>
 
-      <section class="card table-panel">
+      <section class="card table-panel" id="moduleTablePanel">
         <div class="table-heading">
           <div><h2 class="table-title" id="tableTitle">Lançamentos de despesas</h2><p class="panel-subtitle" id="tableSubtitle">Consulte e filtre os gastos importados da planilha</p></div>
           <div class="table-controls">
@@ -550,6 +614,23 @@
             <button class="button" id="nextEntriesPage" type="button" aria-label="Próxima página">Próxima</button>
           </div>
           </div>
+        </div>
+      </section>
+          <section class="card panel expense-receipts" id="expenseReceiptsPanel" aria-labelledby="expenseReceiptsTitle" hidden>
+        <div class="panel-heading"><div><h2 id="expenseReceiptsTitle">Comprovantes</h2><p class="panel-subtitle" id="expenseReceiptsSubtitle">Despesas do período escolhido nos filtros acima.</p></div></div>
+        <h3 class="expense-receipts-heading" id="expenseMissingTitle">Sem comprovante</h3>
+        <div class="table-scroll sales-app-table">
+          <table>
+            <thead><tr><th scope="col">Data</th><th scope="col">Descrição</th><th scope="col">Favorecido</th><th scope="col" class="amount">Valor</th><th scope="col"><span class="sr-only">Ações</span></th></tr></thead>
+            <tbody id="expenseMissingBody"></tbody>
+          </table>
+        </div>
+        <h3 class="expense-receipts-heading" id="expenseAttachedTitle">Com comprovante</h3>
+        <div class="table-scroll sales-app-table">
+          <table>
+            <thead><tr><th scope="col">Data</th><th scope="col">Descrição</th><th scope="col">Arquivo</th><th scope="col" class="amount">Valor</th><th scope="col"><span class="sr-only">Ações</span></th></tr></thead>
+            <tbody id="expenseAttachedBody"></tbody>
+          </table>
         </div>
       </section>
     </main>
@@ -915,8 +996,7 @@
             <h4 id="incomingLaunchTitle">Lançamento</h4>
             <p class="account-notice" id="incomingLaunchCurrent"></p>
             <div class="contract-form-grid">
-              <label class="contract-field" for="incomingCategory">Categoria da despesa<input id="incomingCategory" type="text" maxlength="60" list="incomingCategories" autocomplete="off"></label>
-              <datalist id="incomingCategories"></datalist>
+              <label class="contract-field" for="incomingCategory">Categoria da despesa (lista de Financeiro &gt; Compras)<select id="incomingCategory"></select></label>
               <label class="contract-field" for="incomingPaidAt">Já paga em (deixe vazio se a pagar)<input id="incomingPaidAt" type="date"></label>
               <label class="contract-field full-width" for="incomingLaunchNote">Observação<input id="incomingLaunchNote" type="text" maxlength="200" autocomplete="off"></label>
             </div>
