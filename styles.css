@@ -936,3 +936,18 @@ label.button:focus-within { outline: 2px solid var(--marinho); outline-offset: 2
 .incoming-due { display: grid; gap: 10px; margin-top: 12px; }
 .incoming-due-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .incoming-due-row { display: grid; grid-template-columns: minmax(140px, 1fr) minmax(120px, 1fr) auto; gap: 10px; align-items: end; }
+
+/* Financeiro > Compras: despesas no painel */
+.expense-actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; align-items: center; }
+.expense-tabs { margin: 0 0 16px; }
+.expense-form, .expense-categories { margin: 0 0 18px; }
+.expense-form h2, .expense-categories h2 { margin: 0 0 12px; font-size: 20px; }
+.expense-receipt-field > span { font-weight: 700; font-size: 13px; }
+.expense-receipt-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 6px; }
+.expense-receipt-row > span { min-width: 0; overflow-wrap: anywhere; color: var(--muted); }
+.expense-row-meta { display: block; margin-top: 2px; color: var(--muted); font-size: 12px; }
+.expense-category-list { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; padding: 0; list-style: none; }
+.expense-category-list li { display: inline-flex; align-items: center; gap: 8px; padding: 6px 8px 6px 14px; border-radius: var(--r-pill); background: var(--gelo); font-weight: 600; }
+.expense-category-add { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
+.expense-receipts { display: grid; gap: 12px; }
+.expense-receipts-heading { margin: 6px 0 0; font-size: 16px; }
