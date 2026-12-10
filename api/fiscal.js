@@ -8,9 +8,12 @@
 // GET  ?view=customers&q=…                  clientes (cadastro da Brasil NFe e Receita, pelo CNPJ)
 // GET  ?view=cep&cep=…                      endereço e código IBGE pelo CEP
 // GET  ?view=registration&document=…&uf=…   inscrição estadual do CNPJ no cadastro da SEFAZ
+// GET  ?view=control&year=AAAA              notas do ano inteiro e recebimentos (aba Controle)
 // POST { action: 'emit', … }                emite NF-e ou NFC-e
 // POST { action: 'createCustomer', … }      cadastra o cliente (com a IE da SEFAZ, se houver)
 // POST { action: 'syncCustomerIe', document, uf }  grava no cadastro a IE que a SEFAZ informar
+// POST { action: 'saveReceivable', receivable }    cria ou altera o recebimento de uma nota
+// POST { action: 'removeReceivable', key }         apaga o recebimento de uma nota
 // POST { action: 'cancel', key, reason }    cancela uma nota autorizada
 const {
   PublicError,
@@ -38,6 +41,85 @@ const {
   text,
   digits
 } = require('./_lib/brasilnfe');
+
+// ---------- Recebimentos (dashboard_states, área "invoice") ----------
+// Guardados pelo servidor com a chave service-role; o acesso já foi conferido em requireInvoiceUser.
+const DEFERRED_METHODS = new Set(['05', '14', '15']);
+
+async function loadInvoiceState() {
+  const { data, error } = await createAdminClient()
+    .from('dashboard_states')
+    .select('payload, version')
+    .eq('area', 'invoice')
+    .maybeSingle();
+  if (error) throw error;
+  const payload = data && data.payload && typeof data.payload === 'object' ? data.payload : {};
+  const receivables = payload.receivables && typeof payload.receivables === 'object' ? payload.receivables : {};
+  return { payload: { ...payload, receivables }, version: data ? data.version : 0 };
+}
+
+// Aplica a alteração sobre o estado mais recente; se outra sessão salvou no meio, tenta de novo.
+async function updateInvoiceState(userId, change) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const { payload, version } = await loadInvoiceState();
+    change(payload);
+    const admin = createAdminClient();
+    if (!version) {
+      const { error } = await admin.from('dashboard_states')
+        .insert({ area: 'invoice', payload, version: 1, updated_by: userId, updated_at: new Date().toISOString() });
+      if (!error) return payload;
+      if (error.code !== '23505') throw error;
+      continue;
+    }
+    const { data, error } = await admin.from('dashboard_states')
+      .update({ payload, version: version + 1, updated_by: userId, updated_at: new Date().toISOString() })
+      .eq('area', 'invoice')
+      .eq('version', version)
+      .select('version');
+    if (error) throw error;
+    if (data && data.length) return payload;
+  }
+  throw new PublicError(409, 'Os recebimentos foram alterados em outra sessão. Atualize e tente de novo.');
+}
+
+function validDate(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return '';
+  const date = new Date(`${value}T12:00:00Z`);
+  return Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value ? '' : value;
+}
+
+function addDays(isoDate, days) {
+  const date = new Date(`${isoDate}T12:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+function parseReceivable(input) {
+  const body = input && typeof input === 'object' ? input : {};
+  const key = digits(body.key);
+  if (!/^\d{44}$/.test(key)) return { error: 'Chave da nota inválida.' };
+  const dueDate = validDate(body.dueDate);
+  if (!dueDate) return { error: 'Informe a data de vencimento.' };
+  const paidAt = body.paidAt ? validDate(body.paidAt) : '';
+  if (body.paidAt && !paidAt) return { error: 'Data de pagamento inválida.' };
+  const value = typeof body.value === 'number' && Number.isFinite(body.value) && body.value >= 0 && body.value < 1e10
+    ? Math.round(body.value * 100) / 100 : null;
+  if (value === null) return { error: 'Valor do recebimento inválido.' };
+  return {
+    receivable: {
+      key,
+      number: Number.isInteger(body.number) ? body.number : null,
+      customerName: text(body.customerName, 120),
+      customerDocument: digits(body.customerDocument).slice(0, 14),
+      issuedAt: validDate(String(body.issuedAt || '').slice(0, 10)),
+      value,
+      method: Object.prototype.hasOwnProperty.call(PAYMENT_METHODS, body.method) ? body.method : '',
+      dueDate,
+      paidAt,
+      note: text(body.note, 200)
+    }
+  };
+}
 
 function readTokenClaims(token) {
   try {
@@ -282,6 +364,30 @@ const views = {
     return { customers: matches.map(publicCustomer), warnings: collectWarnings(result) };
   },
 
+  async control(request) {
+    const year = Number(request.query.year);
+    if (!Number.isInteger(year) || year < 2000 || year > 2100) throw new PublicError(400, 'Ano inválido.');
+    const today = new Date();
+    const lastMonth = year < today.getFullYear() ? 12 : year === today.getFullYear() ? today.getMonth() + 1 : 0;
+    const months = Array.from({ length: lastMonth }, (_, i) => `${year}-${String(i + 1).padStart(2, '0')}`);
+    const notes = [];
+    const failedMonths = [];
+    // Quatro meses por vez, para não estourar o tempo da função nem o limite da Brasil NFe.
+    for (let i = 0; i < months.length; i += 4) {
+      await Promise.all(months.slice(i, i + 4).map(async month => {
+        try {
+          const result = await views.notes({ query: { month } });
+          result.notes.forEach(note => notes.push({ ...note, month }));
+        } catch {
+          failedMonths.push(month);
+        }
+      }));
+    }
+    notes.sort((a, b) => String(b.issuedAt).localeCompare(String(a.issuedAt)));
+    const { payload } = await loadInvoiceState();
+    return { environmentLabel: environmentLabel(), year, notes, failedMonths: failedMonths.sort(), receivables: Object.values(payload.receivables) };
+  },
+
   async registration(request) {
     const document = String(request.query.document || '').toUpperCase().replace(/[^0-9A-Z]/g, '');
     if (document.length !== 14) throw new PublicError(400, 'Informe o CNPJ completo.');
@@ -343,7 +449,32 @@ const actions = {
     if (parsed.error) throw new PublicError(400, parsed.error);
     console.info('Brasil NFe: emissão', { user: user.email, model: parsed.invoice.ModeloDocumento, total: parsed.total, ambiente, id: parsed.invoice.IdentificadorInterno });
     const result = await callBrasilNfe('EnviarNotaFiscal', parsed.invoice);
-    return { status: 200, body: { result: publicEmission(result, ambiente) } };
+    const emission = publicEmission(result, ambiente);
+    // Venda a prazo autorizada: já entra em Controle > Recebimentos.
+    if (emission.ok && emission.key && DEFERRED_METHODS.has(body.paymentMethod)) {
+      const today = new Date(Date.now() - 3 * 3600 * 1000).toISOString().slice(0, 10);
+      const customer = body.customer && typeof body.customer === 'object' ? body.customer : {};
+      try {
+        await updateInvoiceState(user.id, payload => {
+          payload.receivables[emission.key] = {
+            key: emission.key,
+            number: emission.number ?? null,
+            customerName: text(customer.name, 120),
+            customerDocument: digits(customer.document).slice(0, 14),
+            issuedAt: today,
+            value: emission.total ?? parsed.total,
+            method: body.paymentMethod,
+            dueDate: validDate(body.dueDate) || addDays(today, 30),
+            paidAt: '',
+            note: ''
+          };
+        });
+      } catch (error) {
+        console.error('Recebimento não registrado:', error);
+        emission.warnings.push('A nota foi autorizada, mas o recebimento não entrou no Controle. Lance pela aba Controle.');
+      }
+    }
+    return { status: 200, body: { result: emission } };
   },
 
   async createCustomer(body, user) {
@@ -400,6 +531,23 @@ const actions = {
       ? result.Cliente
       : { ...current, IndicadorIe: 1, Ie: registration.ie };
     return { status: 200, body: { updated: true, registration, customer: publicCustomer(saved) } };
+  },
+
+  async saveReceivable(body, user) {
+    const parsed = parseReceivable(body.receivable);
+    if (parsed.error) throw new PublicError(400, parsed.error);
+    const payload = await updateInvoiceState(user.id, state => {
+      const previous = state.receivables[parsed.receivable.key] || {};
+      state.receivables[parsed.receivable.key] = { ...previous, ...parsed.receivable };
+    });
+    return { status: 200, body: { receivable: payload.receivables[parsed.receivable.key] } };
+  },
+
+  async removeReceivable(body, user) {
+    const key = digits(body.key);
+    if (!/^\d{44}$/.test(key)) throw new PublicError(400, 'Chave da nota inválida.');
+    await updateInvoiceState(user.id, state => { delete state.receivables[key]; });
+    return { status: 200, body: { removed: true } };
   },
 
   async cancel(body, user) {

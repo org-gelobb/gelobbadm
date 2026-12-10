@@ -56,6 +56,8 @@
     taxNotice: $('fiscalTaxNotice'),
     items: $('fiscalItems'),
     payment: $('fiscalPayment'),
+    dueDateField: $('fiscalDueDateField'),
+    dueDate: $('fiscalDueDate'),
     total: $('fiscalTotal'),
     notes: $('fiscalNotes'),
     cancelForm: $('fiscalCancelForm'),
@@ -821,6 +823,11 @@
     }
   }
 
+  // Venda a prazo (crediário, duplicata, boleto): pede o vencimento, que alimenta Controle > Recebimentos.
+  function syncDueDate() {
+    el.dueDateField.hidden = !['05', '14', '15'].includes(el.payment.value);
+  }
+
   function openForm() {
     closeCancel();
     if (el.form.hidden) {
@@ -832,6 +839,10 @@
       el.items.replaceChildren();
       el.notes.value = '';
       el.freightValue.value = '';
+      const due = new Date();
+      due.setDate(due.getDate() + 30);
+      el.dueDate.value = `${due.getFullYear()}-${String(due.getMonth() + 1).padStart(2, '0')}-${String(due.getDate()).padStart(2, '0')}`;
+      syncDueDate();
       el.productResults.hidden = true;
       el.productSearch.value = '';
       say(el.formStatus, '');
@@ -887,6 +898,7 @@
         operation: el.operation.value.trim(),
         finalConsumer: el.finalConsumer.checked,
         paymentMethod: el.payment.value,
+        dueDate: el.dueDateField.hidden ? '' : el.dueDate.value,
         notes: el.notes.value.trim(),
         customer: {
           document: el.document.value,
@@ -940,6 +952,9 @@
         el.month.value = `${emittedMonth.getFullYear()}-${String(emittedMonth.getMonth() + 1).padStart(2, '0')}`;
         await loadNotes();
         if (result.key) download(result.key, 'pdf');
+        const controlWarning = (result.warnings || []).find(item => item.includes('Controle'));
+        if (controlWarning) say(el.status, `${el.status.textContent} ${controlWarning}`, 'error');
+        document.dispatchEvent(new CustomEvent('gelobb:invoice-emitted'));
       } else {
         const details = [...new Set([result.message, ...result.errors, ...result.warnings])].filter(Boolean);
         say(el.formStatus, `Nota não autorizada${result.sefazCode ? ` (${result.sefazCode})` : ''}: ${details.join(' · ')}`, 'error');
@@ -982,6 +997,7 @@
   el.newButton.addEventListener('click', openForm);
   el.formCancel.addEventListener('click', closeForm);
   el.form.addEventListener('submit', submitForm);
+  el.payment.addEventListener('change', syncDueDate);
   el.model.addEventListener('change', syncModel);
   el.uf.addEventListener('input', applyAutoTax);
   el.ieIndicator.addEventListener('change', () => {
