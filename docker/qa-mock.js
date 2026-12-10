@@ -39,47 +39,83 @@ const bills = [
   bill(8, 'Água e esgoto (Sabesp)', 312.75, -35, [33, 312.75]), bill(9, 'Parcela do caminhão', 2890, -40, [40, 2890]), bill(10, 'Licença da vigilância sanitária', 420, 45),
   bill(11, 'Energia (mês anterior)', 1712.3, -32, [30, 1745.1])
 ];
+// Séries de exemplo: aluguel mensal (b2 é a 1ª), parcelas do caminhão (b9 é a 5ª de 12, paga há tempo:
+// ao abrir o painel, as parcelas 6 e 7 são criadas) e uma série parada.
+const monthDay = off => Number(day(off).slice(8));
+const series = [
+  { id: 'sr1', title: 'Aluguel do galpão', amount: 5200, rule: { unit: 'month', interval: 1, mode: 'day', day: monthDay(0) }, starts_on: day(0), ends_on: null, max_count: null, occurrence_offset: 0, last_occurrence: 1, last_due_on: day(0), active: true },
+  { id: 'sr2', title: 'Parcela do caminhão', amount: 2890, rule: { unit: 'month', interval: 1, mode: 'day', day: monthDay(-40) }, starts_on: day(-40), ends_on: null, max_count: 12, occurrence_offset: 4, last_occurrence: 5, last_due_on: day(-40), active: true },
+  { id: 'sr3', title: 'Software de gestão', amount: 99.9, rule: { unit: 'month', interval: 1, mode: 'business', business: 5 }, starts_on: day(-90), ends_on: null, max_count: null, occurrence_offset: 0, last_occurrence: 0, last_due_on: null, active: false }
+];
+Object.assign(bills.find(b => b.id === 'b2'), { series_id: 'sr1', occurrence: 1 });
+Object.assign(bills.find(b => b.id === 'b9'), { series_id: 'sr2', occurrence: 5 });
+bills.forEach(b => { if (!('series_id' in b)) Object.assign(b, { series_id: null, occurrence: null }); });
 const profile = { user_id: 'u-admin', email: 'admin@example.invalid', username: 'Amanda', is_admin: true, permissions: {}, full_name: 'Amanda Dias de Souza', birth_date: '1992-12-10', profile_photo_path: null };
 const users = [{ ...profile }, { user_id: 'u2', email: 'financeiro@example.invalid', username: 'Financeiro', is_admin: false, permissions: { finance: true, invoice: true } }, { user_id: 'u3', email: 'rh@example.invalid', username: 'Gestão RH', is_admin: false, permissions: { people: true } }];
 const employees = [{ id: 'e1', name: 'Pedro', active: true, locked_until: null }, { id: 'e2', name: 'Ana Clara', active: true, locked: true }, { id: 'e3', name: 'Lucas', active: false }];
 const sales = rows.slice(0, 24).map((r, i) => ({ id: `v${i}`, saleDate: iso(2026, today.getMonth() + 1, (i % 27) + 1), sellerName: pick(['Pedro', 'Ana Clara', 'Lucas'], i), address: r[1], iceQty: 2 + i % 6, iceUnit: 10, waterQty: i % 3 ? 0 : 2, waterUnit: 15, total: r[2], payment: r[4], sheetStatus: i % 9 === 4 ? 'error' : i % 7 === 3 ? 'pending' : 'synced', sheetTab: 'SAÍDA - DEZ26' }));
 
 const stub = `(() => {
-  const state = ${JSON.stringify(states)}, bills = ${JSON.stringify(bills)}, profile = ${JSON.stringify(profile)};
+  const state = ${JSON.stringify(states)}, bills = ${JSON.stringify(bills)}, series = ${JSON.stringify(series)}, profile = ${JSON.stringify(profile)};
   const session = { access_token: ${JSON.stringify(token)}, user: { id: 'u-admin', email: profile.email } };
   const ok = data => Promise.resolve({ data, error: null });
-  const builder = table => {
-    const q = { _single: false };
+  const err = () => Promise.resolve({ data: null, error: { message: 'Falha simulada' } });
+  // ?qa-fail=bills-load, bills-write ou series-missing (como se a migração das séries não tivesse rodado).
+  const fail = () => (location.search.match(/qa-fail=([\\w-]+)/) || [])[1];
+  const newId = prefix => prefix + Date.now() + Math.random().toString(36).slice(2, 6);
+  const matches = (row, filters) => filters.every(([col, op, val]) => op === 'eq' ? row[col] === val : row[col] >= val);
+  const table = (rows, q, defaults, prefix) => {
+    if (q.op === 'insert') { const row = { id: newId(prefix), ...defaults, ...q.payload }; rows.push(row); return ok({ ...row }); }
+    const hit = rows.filter(row => matches(row, q.filters));
+    if (q.op === 'update') { if (!hit.length) return err(); hit.forEach(row => Object.assign(row, q.payload)); return ok({ ...hit[0] }); }
+    if (q.op === 'delete') { hit.forEach(row => rows.splice(rows.indexOf(row), 1)); return ok(null); }
+    return ok(rows.map(row => ({ ...row })));
+  };
+  const builder = name => {
+    const q = { filters: [] };
     const done = () => {
-      if (table === 'user_profiles') return ok(profile);
-      if (table === 'dashboard_states') return ok(q.area && state[q.area] ? { payload: state[q.area], version: 1 } : null);
-      if (table === 'bill_reminders') {
-        // ?qa-fail=bills-load ou ?qa-fail=bills-write simulam erro do Supabase.
-        const fail = (location.search.match(/qa-fail=([\\w-]+)/) || [])[1];
-        const err = () => Promise.resolve({ data: null, error: { message: 'Falha simulada' } });
-        if (fail === 'bills-load' && !q.op) return err();
-        if (fail === 'bills-write' && q.op) return err();
-        if (q.op === 'insert') { const row = { id: 'b' + Date.now() + Math.random().toString(36).slice(2, 6), amount: null, paid_at: null, paid_on: null, paid_amount: null, ...q.payload }; bills.push(row); return ok({ ...row }); }
-        const index = bills.findIndex(row => row.id === q.id);
-        if (q.op === 'update') { if (index < 0) return err(); Object.assign(bills[index], q.payload); return ok({ ...bills[index] }); }
-        if (q.op === 'delete') { if (index >= 0) bills.splice(index, 1); return ok(null); }
-        return ok(bills.map(row => ({ ...row })));
+      if (name === 'user_profiles') return ok(profile);
+      if (name === 'dashboard_states') return ok(q.area && state[q.area] ? { payload: state[q.area], version: 1 } : null);
+      if (name === 'bill_reminders') {
+        if (fail() === 'bills-load' && !q.op) return err();
+        if (fail() === 'bills-write' && q.op) return err();
+        if (fail() === 'series-missing' && /series_id/.test(q.columns || '')) return err();
+        return table(bills, q, { amount: null, paid_at: null, paid_on: null, paid_amount: null, series_id: null, occurrence: null }, 'b');
+      }
+      if (name === 'bill_series') {
+        if (fail() === 'series-missing') return err();
+        if (fail() === 'bills-write' && q.op) return err();
+        return table(series, q, { amount: null, ends_on: null, max_count: null, occurrence_offset: 0, last_occurrence: 0, last_due_on: null, active: true }, 's');
       }
       return ok(null);
     };
     const chain = new Proxy(q, { get(_, key) {
       if (key === 'then') return (res, rej) => done().then(res, rej);
-      if (key === 'eq') return (col, val) => { if (col === 'area') q.area = val; if (col === 'id') q.id = val; return chain; };
+      if (key === 'eq') return (col, val) => { if (col === 'area') q.area = val; q.filters.push([col, 'eq', val]); return chain; };
+      if (key === 'gte') return (col, val) => { q.filters.push([col, 'gte', val]); return chain; };
+      if (key === 'select') return cols => { q.columns = cols; return chain; };
       if (key === 'insert' || key === 'update') return payload => { q.op = key; q.payload = payload; return chain; };
       if (key === 'delete') return () => { q.op = 'delete'; return chain; };
       return () => chain;
     } });
     return chain;
   };
+  // Mesma regra de public.create_bill_occurrence (supabase/migrations/20261210130000_bill_series.sql).
+  const createOccurrence = ({ p_series_id, p_occurrence, p_due_date }) => {
+    if (fail() === 'bills-write') return err();
+    const s = series.find(row => row.id === p_series_id);
+    if (!s) return err();
+    if (!s.active || p_occurrence !== s.last_occurrence + 1 || (s.max_count && p_occurrence > s.max_count) || (s.ends_on && p_due_date > s.ends_on)) return ok(null);
+    const previous = bills.filter(row => row.series_id === s.id && row.occurrence < p_occurrence).sort((a, b) => b.occurrence - a.occurrence)[0];
+    const row = { id: newId('b'), title: s.title, amount: previous ? previous.amount : s.amount, due_date: p_due_date, paid_at: null, paid_on: null, paid_amount: null, series_id: s.id, occurrence: p_occurrence };
+    bills.push(row);
+    Object.assign(s, { last_occurrence: p_occurrence, last_due_on: p_due_date });
+    return ok({ ...row });
+  };
   window.supabase = { createClient: () => ({
     auth: { getSession: () => ok({ session }), onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }), signOut: () => ok({}), signInWithOAuth: () => ok({}) },
     from: builder,
-    rpc: () => ok(2),
+    rpc: (fn, args) => fn === 'create_bill_occurrence' ? createOccurrence(args) : ok(2),
     storage: { from: () => ({ createSignedUrl: () => ok({ signedUrl: '#' }), upload: () => ok({}), remove: () => ok({}) }) }
   }) };
 })();`;

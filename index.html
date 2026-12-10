@@ -596,7 +596,56 @@
         <div class="contract-form-grid">
           <label class="contract-field full-width" for="billEditTitle"><span>Descrição <small class="field-hint">(obrigatório)</small></span><input id="billEditTitle" type="text" maxlength="120" autocomplete="off" required placeholder="Ex.: Conta de energia"></label>
           <label class="contract-field" for="billEditAmount"><span>Valor (R$) <small class="field-hint">(opcional)</small></span><input id="billEditAmount" type="text" inputmode="decimal" autocomplete="off" placeholder="Ex.: 1.840,50"></label>
-          <label class="contract-field" for="billEditDueDate"><span>Vencimento <small class="field-hint">(obrigatório)</small></span><input id="billEditDueDate" type="date" required></label>
+          <label class="contract-field" for="billEditDueDate"><span><span id="billEditDueLabel">Vencimento</span> <small class="field-hint">(obrigatório)</small></span><input id="billEditDueDate" type="date" required></label>
+          <label class="contract-field" for="billRepeat" data-repeat-field><span>Repetir</span>
+            <select id="billRepeat">
+              <option value="none">Não repete</option>
+              <option value="week">Toda semana</option>
+              <option value="month">Todo mês</option>
+              <option value="year">Todo ano</option>
+              <option value="custom">Personalizar…</option>
+            </select>
+          </label>
+          <fieldset class="bills-repeat full-width" id="billRepeatCustom" hidden>
+            <legend>Repetição personalizada</legend>
+            <div class="bills-repeat-line">
+              <span>A cada</span>
+              <input id="billRepeatInterval" type="number" min="1" max="999" step="1" inputmode="numeric" value="1" aria-label="Intervalo da repetição">
+              <select id="billRepeatUnit" aria-label="Unidade da repetição">
+                <option value="day">dia(s)</option>
+                <option value="week">semana(s)</option>
+                <option value="month">mês(es)</option>
+                <option value="year">ano(s)</option>
+              </select>
+            </div>
+            <div class="bills-repeat-line" id="billRepeatWeekdaysRow">
+              <span id="billRepeatWeekdaysLabel">Nos dias</span>
+              <div class="bills-weekdays" id="billRepeatWeekdays" role="group" aria-labelledby="billRepeatWeekdaysLabel"><label class="bills-weekday" title="Domingo"><input type="checkbox" value="0" aria-label="Domingo"><span aria-hidden="true">D</span></label><label class="bills-weekday" title="Segunda-feira"><input type="checkbox" value="1" aria-label="Segunda-feira"><span aria-hidden="true">S</span></label><label class="bills-weekday" title="Terça-feira"><input type="checkbox" value="2" aria-label="Terça-feira"><span aria-hidden="true">T</span></label><label class="bills-weekday" title="Quarta-feira"><input type="checkbox" value="3" aria-label="Quarta-feira"><span aria-hidden="true">Q</span></label><label class="bills-weekday" title="Quinta-feira"><input type="checkbox" value="4" aria-label="Quinta-feira"><span aria-hidden="true">Q</span></label><label class="bills-weekday" title="Sexta-feira"><input type="checkbox" value="5" aria-label="Sexta-feira"><span aria-hidden="true">S</span></label><label class="bills-weekday" title="Sábado"><input type="checkbox" value="6" aria-label="Sábado"><span aria-hidden="true">S</span></label></div>
+            </div>
+            <div class="bills-repeat-line" id="billRepeatMonthRow">
+              <label for="billRepeatMonth">Em</label>
+              <select id="billRepeatMonth"><option value="1">Janeiro</option><option value="2">Fevereiro</option><option value="3">Março</option><option value="4">Abril</option><option value="5">Maio</option><option value="6">Junho</option><option value="7">Julho</option><option value="8">Agosto</option><option value="9">Setembro</option><option value="10">Outubro</option><option value="11">Novembro</option><option value="12">Dezembro</option></select>
+            </div>
+            <div class="bills-repeat-modes" id="billRepeatModes" role="radiogroup" aria-label="Dia do vencimento">
+              <label class="bills-repeat-option"><input type="radio" name="billRepeatMode" value="day"> No dia <input id="billRepeatDay" type="number" min="1" max="31" step="1" inputmode="numeric" aria-label="Dia do mês"></label>
+              <label class="bills-repeat-option"><input type="radio" name="billRepeatMode" value="last"> No último dia do mês</label>
+              <label class="bills-repeat-option"><input type="radio" name="billRepeatMode" value="weekday"> Na
+                <select id="billRepeatNth" aria-label="Qual semana do mês"><option value="1">1ª</option><option value="2">2ª</option><option value="3">3ª</option><option value="4">4ª</option><option value="5">última</option></select>
+                <select id="billRepeatWeekday" aria-label="Dia da semana"><option value="0">domingo</option><option value="1">segunda-feira</option><option value="2">terça-feira</option><option value="3">quarta-feira</option><option value="4">quinta-feira</option><option value="5">sexta-feira</option><option value="6">sábado</option></select>
+              </label>
+              <label class="bills-repeat-option"><input type="radio" name="billRepeatMode" value="business"> No <input id="billRepeatBusiness" type="number" min="1" max="23" step="1" inputmode="numeric" aria-label="Número do dia útil">º dia útil</label>
+            </div>
+            <p class="bills-repeat-note">Dia útil: segunda a sexta, sem feriados nacionais e de São Paulo. Dia que não existe no mês (ex.: 31) vai para o último dia.</p>
+          </fieldset>
+          <fieldset class="bills-repeat full-width" id="billRepeatEnd" hidden>
+            <legend>Termina</legend>
+            <div class="bills-repeat-modes" role="radiogroup" aria-label="Quando a repetição termina">
+              <label class="bills-repeat-option"><input type="radio" name="billRepeatEnd" value="never" checked> Nunca</label>
+              <label class="bills-repeat-option"><input type="radio" name="billRepeatEnd" value="date"> Em <input id="billRepeatEndDate" type="date" aria-label="Data do último vencimento"></label>
+              <label class="bills-repeat-option"><input type="radio" name="billRepeatEnd" value="count"> Depois de <input id="billRepeatCount" type="number" min="1" max="1000" step="1" inputmode="numeric" aria-label="Número de vezes"> vezes</label>
+            </div>
+          </fieldset>
+          <p class="bills-repeat-preview full-width" id="billRepeatPreview" aria-live="polite" hidden></p>
           <label class="contract-field" for="billEditPaidOn" data-paid-field hidden><span>Data do pagamento <small class="field-hint">(obrigatório)</small></span><input id="billEditPaidOn" type="date"></label>
           <label class="contract-field" for="billEditPaidAmount" data-paid-field hidden><span>Valor pago (R$) <small class="field-hint">(opcional)</small></span><input id="billEditPaidAmount" type="text" inputmode="decimal" autocomplete="off" placeholder="Ex.: 1.840,50"></label>
         </div>
@@ -623,7 +672,12 @@
         </div>
       </form>
 
-      <section class="card contract-panel" aria-labelledby="billsListHeading">
+      <div class="contract-tabs bills-tabs" role="tablist" aria-label="Contas a pagar">
+        <button class="contract-tab" id="billsListTab" type="button" role="tab" aria-selected="true" aria-controls="billsListPanel">Contas</button>
+        <button class="contract-tab" id="billsSeriesTab" type="button" role="tab" aria-selected="false" aria-controls="billsSeriesPanel" tabindex="-1">Recorrentes</button>
+      </div>
+
+      <section class="card contract-panel" id="billsListPanel" role="tabpanel" aria-labelledby="billsListTab">
         <div class="contract-panel-heading">
           <div><h2 id="billsListHeading">Contas</h2><p id="billsListSummary">—</p></div>
         </div>
@@ -635,6 +689,31 @@
           </table>
         </div>
       </section>
+
+      <section class="card contract-panel" id="billsSeriesPanel" role="tabpanel" aria-labelledby="billsSeriesTab" hidden>
+        <div class="contract-panel-heading">
+          <div><h2 id="billsSeriesHeading">Contas recorrentes</h2><p id="billsSeriesSummary">—</p></div>
+        </div>
+        <p class="account-status" id="billsSeriesStatus" role="status" aria-live="polite"></p>
+        <div class="table-scroll bills-table bills-series-table">
+          <table>
+            <thead><tr><th scope="col">Descrição</th><th scope="col">Repetição</th><th scope="col">Próximo vencimento</th><th scope="col">Término</th><th scope="col">Situação</th><th scope="col"><span class="sr-only">Ações</span></th></tr></thead>
+            <tbody id="billsSeriesBody"><tr><td class="empty-row" colspan="6">Carregando…</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+
+      <dialog class="bills-dialog" id="billDeleteDialog" aria-labelledby="billDeleteHeading">
+        <form method="dialog" class="bills-dialog-form">
+          <h2 id="billDeleteHeading">Excluir conta recorrente</h2>
+          <p id="billDeleteText"></p>
+          <div class="bills-dialog-actions">
+            <button class="button" type="submit" value="cancel">Cancelar</button>
+            <button class="button" type="submit" value="one" id="billDeleteOne">Só esta</button>
+            <button class="button bills-danger-button" type="submit" value="following">Esta e as próximas</button>
+          </div>
+        </form>
+      </dialog>
     </section>
 
     <section class="card module-placeholder" id="invoicePage" aria-labelledby="invoiceHeading" hidden>
