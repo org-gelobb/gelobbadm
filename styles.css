@@ -477,12 +477,14 @@ input[type="checkbox"], input[type="radio"] { width: 20px; height: 20px; flex: 0
 .welcome .button { flex: 0 0 auto; }
 .status { min-height: 0; margin-top: 8px; color: var(--red); font-size: 13px; font-weight: 600; }
 .status:empty { display: none; }
+.status.info { color: var(--ink); font-weight: 600; }
 main { display: grid; gap: 20px; margin-top: 20px; }
 .toolbar { display: flex; align-items: flex-end; justify-content: space-between; flex-wrap: wrap; gap: 14px 20px; padding: 16px 20px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
 .period-label { flex: 1 1 100%; color: var(--ink); font-size: 14px; font-weight: 800; }
 .filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
 .filter-field select { min-width: 150px; }
-#categoryFilter { min-width: 220px; }
+#categoryFilter { min-width: 200px; }
+#paymentFilter { min-width: 140px; }
 .grid-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 16px; }
 .kpi { display: flex; flex-direction: column; gap: 8px; padding: 20px 22px; min-width: 0; container-type: inline-size; }
 .kpi-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--muted); font-size: 13px; font-weight: 700; }
@@ -938,8 +940,20 @@ label.button:focus-within { outline: 2px solid var(--marinho); outline-offset: 2
 .incoming-due-row { display: grid; grid-template-columns: minmax(140px, 1fr) minmax(120px, 1fr) auto; gap: 10px; align-items: end; }
 
 /* Financeiro > Compras: despesas no painel */
-.expense-actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; align-items: center; }
-.expense-tabs { margin: 0 0 16px; }
+/* Compras: "Nova despesa" ao lado do título (como em Vendas); as outras ações, discretas, na linha das abas. */
+#welcome.welcome { flex-wrap: nowrap; align-items: flex-start; }
+#welcome > div:first-child { flex: 1 1 auto; min-width: 0; }
+.expense-actions { display: flex; flex: 0 0 auto; }
+.button.expense-new { min-height: 40px; padding: 0 18px; }
+.expense-subbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; margin: 20px 0 16px; }
+.expense-subbar .contract-tabs { margin: 0; }
+.expense-tools { display: flex; flex-wrap: wrap; gap: 6px; }
+.button.button-quiet { min-height: 32px; padding: 0 12px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font-size: 13px; font-weight: 600; }
+.button.button-quiet:hover { background: var(--gelo); }
+@media (max-width: 700px) {
+  #welcome.welcome { flex-wrap: wrap; }
+  .expense-actions, .button.expense-new { width: 100%; }
+}
 .expense-form, .expense-categories { margin: 0 0 18px; }
 .expense-form h2, .expense-categories h2 { margin: 0 0 12px; font-size: 20px; }
 .expense-receipt-field > span { font-weight: 700; font-size: 13px; }

@@ -5922,7 +5922,7 @@
     elements.pageSize.disabled = !hasData;
     elements.uploadLabel.textContent = 'Importar planilha';
     document.getElementById('welcome').hidden = isSales;
-    expense.tabs.hidden = isSales;
+    expense.subbar.hidden = isSales;
     elements.paymentFilterField.hidden = !isSales;
     if (!isSales) elements.paymentFilter.value = '';
     if (isSales) {
@@ -5960,6 +5960,7 @@
   // As duas últimas são calculadas na hora; o que o usuário ajusta nelas fica em expenseOverrides.
   const expense = {
     tabs: document.getElementById('expenseTabs'),
+    subbar: document.getElementById('expenseSubbar'),
     entriesTab: document.getElementById('expenseEntriesTab'),
     receiptsTab: document.getElementById('expenseReceiptsTab'),
     newButton: document.getElementById('expenseNewButton'),
