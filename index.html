@@ -3,16 +3,17 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#ffffff">
+  <meta name="theme-color" content="#0a1c59">
   <meta name="robots" content="noindex, nofollow">
   <title>Painel Administrativo</title>
   <link rel="icon" href="/logo-gelo-bb.png">
+  <link rel="preload" href="/assets/fonts/montserrat-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body class="auth-checking">
   <section class="login-page" id="loginPage">
     <div class="login-card">
-      <img class="login-logo" src="logo-gelo-bb.png" alt="Gelo BB">
+      <img class="login-logo" src="/assets/logo.webp" alt="Gelo B&amp;B">
       <p class="login-loading" role="status">Carregando o painel…</p>
       <h1 class="login-heading">Painel administrativo</h1>
       <p class="login-subheading">Entre com a conta Google cadastrada pelo administrador.</p>
@@ -117,7 +118,7 @@
         <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
       </button>
       <button class="brand-home" id="brandHomeButton" type="button" aria-label="Ir para a página inicial">
-        <img class="brand-logo" src="logo-gelo-bb.png" alt="">
+        <img class="brand-logo" src="/assets/logo.webp" alt="Gelo B&amp;B">
       </button>
       <nav class="topbar-trail" id="topbarTrail" aria-label="Você está em">Início</nav>
       <span class="topbar-spacer"></span>
@@ -515,7 +516,7 @@
             <small id="quietestWeekdayCount">—</small>
           </article>
         </div>
-        <div class="weekday-chart" id="weekdayChart" role="list" aria-label="Frequência de vendas por dia da semana"></div>
+        <div class="weekday-chart" id="weekdayChart" role="img" aria-label="Frequência de vendas por dia da semana"></div>
       </section>
 
       <section class="chart-grid" aria-label="Gráficos de gastos">
@@ -533,15 +534,6 @@
         <div class="table-heading">
           <div><h2 class="table-title" id="tableTitle">Lançamentos de despesas</h2><p class="panel-subtitle" id="tableSubtitle">Consulte e filtre os gastos importados da planilha</p></div>
           <div class="table-controls">
-            <label class="page-size-control" id="pageSizeControl">
-              <span>Exibir</span>
-              <select id="pageSize" aria-label="Lançamentos por página" aria-controls="entriesBody">
-                <option value="25" selected>25</option>
-                <option value="50">50</option>
-                <option value="100">100</option>
-              </select>
-              <span>por página</span>
-            </label>
             <input class="search" id="searchInput" type="search" placeholder="Buscar descrição ou comprovante" aria-label="Buscar lançamentos" disabled>
           </div>
         </div>
@@ -554,10 +546,21 @@
         <div class="table-footer">
           <span id="entriesCount">Nenhum lançamento carregado</span>
           <span>Valores exibidos em reais (R$)</span>
+          <div class="table-footer-actions">
+            <label class="page-size-control" id="pageSizeControl">
+              <span>Exibir</span>
+              <select id="pageSize" aria-label="Lançamentos por página" aria-controls="entriesBody">
+                <option value="25" selected>25</option>
+                <option value="50">50</option>
+                <option value="100">100</option>
+              </select>
+              <span>por página</span>
+            </label>
           <div class="pagination-controls" id="entriesPagination" hidden>
             <button class="button" id="previousEntriesPage" type="button" aria-label="Página anterior">Anterior</button>
             <span class="page-status" id="entriesPageStatus" aria-live="polite">Página 1 de 1</span>
             <button class="button" id="nextEntriesPage" type="button" aria-label="Próxima página">Próxima</button>
+          </div>
           </div>
         </div>
       </section>
@@ -896,6 +899,8 @@
   <script src="/api/config"></script>
   <script src="/vendor/supabase-2.120.0.js"></script>
   <script async id="xlsxLibrary" src="/vendor/xlsx-0.20.3.full.min.js"></script>
+  <script src="/vendor/echarts-5.6.0.min.js"></script>
   <script src="/app.js"></script>
+  <script src="/ui-enhance.js"></script>
 </body>
 </html>

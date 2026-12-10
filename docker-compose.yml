@@ -1,0 +1,22 @@
+# Uso local: docker compose up --build
+# Painel em http://localhost:3000 e app de vendas em http://localhost:3001
+services:
+  painel:
+    build: { context: ., dockerfile: docker/Dockerfile }
+    env_file: [{ path: .env, required: false }]
+    environment: { PORT: 3000, APP_ROOT: /site, NODE_PATH: /app/node_modules }
+    volumes: ["./:/site:ro", "./docker:/app/docker:ro"]
+    ports: ["127.0.0.1:3000:3000"]
+  vendas:
+    build: { context: ., dockerfile: docker/Dockerfile }
+    env_file: [{ path: .env, required: false }]
+    environment: { PORT: 3000, APP_ROOT: /site, NODE_PATH: /app/node_modules }
+    volumes: ["./vendas-app:/site:ro", "./docker:/app/docker:ro"]
+    ports: ["127.0.0.1:3001:3000"]
+  # Só para testes visuais: dados fictícios, sem Supabase. http://localhost:3100
+  qa:
+    build: { context: ., dockerfile: docker/Dockerfile }
+    environment: { PORT: 3000, APP_ROOT: /site, NODE_PATH: /app/node_modules, QA_MOCK: "1" }
+    volumes: ["./:/site:ro", "./docker:/app/docker:ro"]
+    ports: ["127.0.0.1:3100:3000"]
+    profiles: ["qa"]

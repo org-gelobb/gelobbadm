@@ -90,6 +90,13 @@ function configurarSenha() {
   Logger.log('Confira em Implantar > Gerenciar implantações se o URL termina igual ao do Vercel.');
 }
 
+// Texto vindo do app nunca vira fórmula: um apóstrofo no início faz o Sheets gravar como texto
+// (o apóstrofo não aparece na célula). Números e o "-" de campo vazio ficam como estão.
+function asText(value) {
+  if (typeof value !== 'string' || value === '-') return value;
+  return /^[=+\-@\t\r\n]/.test(value) ? "'" + value : value;
+}
+
 function sameText(a, b) {
   if (a.length !== b.length) return false;
   var diff = 0;
@@ -160,16 +167,16 @@ function upsertInTable(ss, table, sale) {
   var water = Number(f.waterQty) > 0;
   table.getRange(row, 1, 1, 11).setValues([[
     date,
-    f.address,
+    asText(f.address),
     ice ? Number(f.iceQty) : '',
     ice ? Number(f.iceUnit) : '',
     ice ? Math.round(Number(f.iceQty) * Number(f.iceUnit) * 100) / 100 : '',
     water ? Number(f.waterQty) : '',
     water ? Number(f.waterUnit) : '',
     water ? Math.round(Number(f.waterQty) * Number(f.waterUnit) * 100) / 100 : '',
-    f.seller,
-    f.payment,
-    f.notes || ''
+    asText(f.seller),
+    asText(f.payment),
+    asText(f.notes || '')
   ]]);
   var header = table.getRange(1, ID_COLUMN);
   if (header.getValue() !== TABLE_ID_HEADER) {
@@ -210,7 +217,7 @@ function nextTableRow(table) {
 function writeSale(sheet, row, sale) {
   var timeZone = sheet.getParent().getSpreadsheetTimeZone() || 'America/Sao_Paulo';
   var date = Utilities.parseDate(sale.date, timeZone, 'yyyy-MM-dd');
-  sheet.getRange(row, 1, 1, 11).setValues([[date].concat(sale.row)]);
+  sheet.getRange(row, 1, 1, 11).setValues([[date].concat(sale.row.map(asText))]);
   // Linha sem formatação de data (ex.: linha nova): aplica dd/MM/yyyy.
   if (!/[dy]/i.test(String(sheet.getRange(row, 1).getNumberFormat()))) {
     sheet.getRange(row, 1).setNumberFormat('dd/MM/yyyy');
