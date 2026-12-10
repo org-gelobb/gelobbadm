@@ -11,6 +11,8 @@
 // GET  ?view=control&year=AAAA              notas do ano inteiro e recebimentos (aba Controle)
 // GET  ?view=incoming&month=AAAA-MM         notas de entrada do mês, manifestação e lançamento (aba Lançadas)
 // GET  ?view=incomingDetail&key=CHAVE       itens, duplicatas e totais lidos do XML da nota de entrada
+// GET  ?view=corrections&key=CHAVE          cartas de correção (CC-e) já enviadas para a nota
+// GET  ?view=correctionFile&key=…&protocol=…&type=pdf|xml   PDF ou XML de uma CC-e
 // POST { action: 'emit', … }                emite NF-e ou NFC-e
 // POST { action: 'createCustomer', … }      cadastra o cliente (com a IE da SEFAZ, se houver)
 // POST { action: 'syncCustomerIe', document, uf }  grava no cadastro a IE que a SEFAZ informar
@@ -20,6 +22,7 @@
 // POST { action: 'launchIncoming', key, launch }   lança a nota de entrada (categoria, vencimentos, avisos de contas)
 // POST { action: 'unlaunchIncoming', key }         desfaz o lançamento (apaga os avisos ainda não pagos)
 // POST { action: 'importIncomingXml', xml }        registra uma nota de entrada pelo arquivo XML
+// POST { action: 'correct', key, text }            envia a carta de correção (CC-e) da nota à SEFAZ
 // POST { action: 'cancel', key, reason }    cancela uma nota autorizada
 const {
   PublicError,
@@ -573,6 +576,32 @@ const views = {
     return { detail, launch: record ? record.launch || null : null, manifestation: record ? record.manifestation || null : null };
   },
 
+  async corrections(request) {
+    const key = digits(request.query.key);
+    if (!/^\d{44}$/.test(key)) throw new PublicError(400, 'Chave de acesso inválida.');
+    const result = await callBrasilNfe('BuscarEventos', { Chave: key, TipoAmbiente: environment(), TipoEvento: 110110 });
+    const events = result && Array.isArray(result.Eventos) ? result.Eventos : [];
+    const corrections = events
+      .filter(event => Number(event.TipoEvento) === 110110)
+      .map(event => {
+        let correction = '';
+        if (typeof event.Base64Xml === 'string' && event.Base64Xml) {
+          const xml = Buffer.from(event.Base64Xml, 'base64').toString('utf8');
+          const match = /<(?:\w+:)?xCorrecao>([^<]*)</.exec(xml);
+          if (match) correction = match[1].replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'");
+        }
+        return {
+          sequence: Number(event.NumeroSequencial) || null,
+          protocol: String(event.NuProtocolo || ''),
+          at: String(event.DtEvento || ''),
+          status: event.DsMotivo || '',
+          text: correction
+        };
+      })
+      .sort((a, b) => (b.sequence || 0) - (a.sequence || 0));
+    return { corrections };
+  },
+
   async registration(request) {
     const document = String(request.query.document || '').toUpperCase().replace(/[^0-9A-Z]/g, '');
     if (document.length !== 14) throw new PublicError(400, 'Informe o CNPJ completo.');
@@ -606,6 +635,29 @@ const views = {
     };
   }
 };
+
+// ---------- Carta de correção (CC-e) ----------
+// A SEFAZ aceita 15 a 1000 caracteres, sem quebras de linha nem caracteres de controle.
+function correctionText(value) {
+  return String(value || '').normalize('NFC')
+    .replace(/[\u2012-\u2015]/g, '-').replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"').replace(/\u2026/g, '...')
+    .replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+async function sendCorrectionFile(request, response) {
+  const key = digits(request.query.key);
+  const protocol = digits(request.query.protocol);
+  if (!/^\d{44}$/.test(key) || !/^\d{6,20}$/.test(protocol)) throw new PublicError(400, 'Carta de correção inválida.');
+  const xml = request.query.type === 'xml';
+  const base64 = await callBrasilNfe('ObterArquivoEvento', { ChaveNF: key, NuProtocolo: protocol, TipoArquivo: xml ? 1 : 2 });
+  if (typeof base64 !== 'string' || !base64) {
+    const detail = collectErrors(base64)[0];
+    throw new PublicError(404, detail ? `Brasil NFe: ${detail}` : 'Arquivo da carta de correção não encontrado.');
+  }
+  response.setHeader('Content-Type', xml ? 'application/xml; charset=utf-8' : 'application/pdf');
+  response.setHeader('Content-Disposition', `attachment; filename="CCe-${key}-${protocol}${xml ? '.xml' : '.pdf'}"`);
+  response.status(200).send(Buffer.from(base64, 'base64'));
+}
 
 async function sendFile(request, response) {
   const key = digits(request.query.key);
@@ -850,6 +902,34 @@ const actions = {
     return { status: 200, body: { note: { ...summary, source: 'xml', status: 1 }, detail } };
   },
 
+  async correct(body, user) {
+    const key = digits(body.key);
+    if (!/^\d{44}$/.test(key)) throw new PublicError(400, 'Chave de acesso inválida.');
+    const correction = correctionText(body.text);
+    if (correction.length < 15) throw new PublicError(400, 'Escreva a correção com pelo menos 15 caracteres.');
+    if (correction.length > 1000) throw new PublicError(400, 'A correção pode ter até 1000 caracteres.');
+    console.info('Brasil NFe: carta de correção', { user: user.email, key });
+    const result = await callBrasilNfe('EnviarCartaCorrecao', { ChaveNF: key, Correcao: correction, TipoAmbiente: environment() });
+    // A documentação mostra Error preenchido mesmo com sucesso: vale o Status (1 = evento registrado).
+    if (!result || Number(result.Status) !== 1) {
+      const detail = (result && (result.DsMotivo || result.Error)) || collectErrors(result)[0] || 'a SEFAZ não registrou a carta de correção.';
+      throw new PublicError(400, `Carta de correção não registrada: ${detail}`);
+    }
+    return {
+      status: 200,
+      body: {
+        correction: {
+          sequence: Number(result.NumeroSequencial) || null,
+          protocol: String(result.NuProtocolo || ''),
+          at: new Date().toISOString(),
+          status: result.DsMotivo || 'Evento registrado',
+          text: correction
+        },
+        warnings: collectWarnings(result)
+      }
+    };
+  },
+
   async cancel(body, user) {
     const parsed = parseCancel(body);
     if (parsed.error) throw new PublicError(400, parsed.error);
@@ -882,6 +962,10 @@ module.exports = async function handler(request, response) {
 
     if (request.method === 'GET') {
       const view = typeof request.query.view === 'string' ? request.query.view : '';
+      if (view === 'correctionFile') {
+        await sendCorrectionFile(request, response);
+        return;
+      }
       if (view === 'file') {
         await sendFile(request, response);
         return;

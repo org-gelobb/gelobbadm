@@ -849,6 +849,30 @@
           </div>
         </form>
 
+        <form class="card sales-edit-form" id="fiscalCorrectionForm" aria-labelledby="fiscalCorrectionHeading" novalidate hidden>
+          <h3 id="fiscalCorrectionHeading">Carta de correção</h3>
+          <p class="account-notice" id="fiscalCorrectionInfo"></p>
+          <details class="fiscal-correction-rules">
+            <summary>O que a carta de correção não pode corrigir</summary>
+            <ul>
+              <li>Valores e impostos: base de cálculo, alíquota, preço, diferença de preço e quantidade.</li>
+              <li>Quem emite e quem recebe: CNPJ/CPF, razão social e inscrição estadual que troquem o cliente.</li>
+              <li>Data de emissão ou de saída, série e número da nota.</li>
+            </ul>
+            <p>Para esses casos, cancele a nota (até 24 horas) ou emita uma nota de devolução e uma nova nota.</p>
+          </details>
+          <div id="fiscalCorrectionHistory"></div>
+          <p class="account-notice"><strong>Atenção:</strong> cada carta nova substitui a anterior. Escreva todas as correções desta nota, inclusive as que já estavam nas cartas anteriores.</p>
+          <label class="contract-field" for="fiscalCorrectionText">O que corrigir (15 a 1000 caracteres)<textarea id="fiscalCorrectionText" maxlength="1000" rows="4" required></textarea></label>
+          <p class="fiscal-correction-count" id="fiscalCorrectionCount" aria-live="polite">0 / 1000</p>
+          <p class="account-status" id="fiscalCorrectionStatus" role="status" aria-live="polite"></p>
+          <div class="sales-edit-actions">
+            <button class="button" id="fiscalCorrectionClose" type="button">Voltar</button>
+            <button class="button" id="fiscalCorrectionCopy" type="button" hidden>Começar pela última carta</button>
+            <button class="button button-primary" id="fiscalCorrectionSubmit" type="submit">Enviar à SEFAZ</button>
+          </div>
+        </form>
+
         <div class="table-scroll sales-app-table">
           <table>
             <thead><tr><th scope="col">Emissão</th><th scope="col">Nota</th><th scope="col">Destinatário</th><th scope="col">Valor</th><th scope="col">Situação</th><th scope="col"><span class="sr-only">Ações</span></th></tr></thead>
