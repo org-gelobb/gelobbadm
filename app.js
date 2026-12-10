@@ -2543,11 +2543,16 @@
         paymentCell.textContent = '—';
         paymentCell.classList.add('is-empty');
       }
-      const actionsCell = row.insertCell();
-      actionsCell.className = 'sales-actions bills-row-actions';
+      // Os botões ficam num grupo dentro da célula: a célula continua sendo célula de tabela
+      // (estica na altura da linha, centraliza e recebe o fundo do hover).
+      const actionsTd = row.insertCell();
+      actionsTd.className = 'bills-row-actions';
+      const actionsCell = document.createElement('div');
+      actionsCell.className = 'bills-actions-group';
+      actionsTd.append(actionsCell);
       if (bill.forecast) {
         row.classList.add('is-forecast');
-        actionsCell.classList.add('is-empty');
+        actionsTd.classList.add('is-empty');
         return;
       }
       actionsCell.append(bill.paid_at
@@ -2639,8 +2644,11 @@
         const stateCell = row.insertCell();
         stateCell.className = 'bills-status-cell';
         stateCell.append(badge());
-        const actions = row.insertCell();
-        actions.className = 'sales-actions bills-row-actions';
+        const actionsTd = row.insertCell();
+        actionsTd.className = 'bills-row-actions';
+        const actions = document.createElement('div');
+        actions.className = 'bills-actions-group';
+        actionsTd.append(actions);
         const latest = latestSeriesBill(series);
         if (latest) {
           const edit = billActionButton('Editar', 'edit', latest, 'contract-edit-button');
@@ -2658,7 +2666,7 @@
           stop.setAttribute('aria-label', `Parar repetição: ${series.title}`);
           actions.append(stop);
         }
-        if (!actions.childElementCount) actions.classList.add('is-empty');
+        if (!actions.childElementCount) actionsTd.classList.add('is-empty');
       });
   }
 
