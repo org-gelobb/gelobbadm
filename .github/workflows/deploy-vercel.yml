@@ -1,0 +1,51 @@
+name: Deploy na Vercel
+
+# Publica em produção tudo que entra na main (push direto ou merge de PR).
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: # permite rodar manualmente pela aba Actions
+
+# Se dois pushes chegarem juntos, o mais novo cancela o deploy anterior.
+concurrency:
+  group: vercel-production-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Deploy ${{ matrix.nome }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - nome: painel (gelobbadm)
+            project_secret: VERCEL_PROJECT_ID_PAINEL
+          - nome: app de vendas (gelobb-vendas)
+            project_secret: VERCEL_PROJECT_ID_VENDAS
+    env:
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets[matrix.project_secret] }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Instalar Vercel CLI
+        run: npm install --global vercel@latest
+
+      # Baixa as configurações e variáveis de ambiente de produção do projeto.
+      # O "Root Directory" (ex.: vendas-app) vem das configurações do projeto na Vercel.
+      - name: Baixar configuração do projeto
+        run: vercel pull --yes --environment=production --token=${{ secrets.VERCEL_TOKEN }}
+
+      - name: Build
+        run: vercel build --prod --token=${{ secrets.VERCEL_TOKEN }}
+
+      - name: Deploy em produção
+        run: vercel deploy --prebuilt --prod --token=${{ secrets.VERCEL_TOKEN }}
