@@ -574,9 +574,135 @@
         <button class="module-tab" id="invoiceLaunchedTab" type="button" role="tab" aria-selected="false" aria-controls="invoiceLaunchedPage">Lançadas</button>
         <button class="module-tab" id="invoiceControlTab" type="button" role="tab" aria-selected="false" aria-controls="invoiceControlPage">Controle</button>
       </nav>
-      <section id="invoiceIssuedPage" role="tabpanel" aria-labelledby="invoiceIssuedTab">
-        <h2>Emitidas</h2>
-        <p>As ferramentas para consultar notas fiscais emitidas ainda não foram implementadas.</p>
+      <section class="fiscal-page" id="invoiceIssuedPage" role="tabpanel" aria-labelledby="invoiceIssuedTab">
+        <p class="fiscal-env" id="fiscalEnvironment" role="status">Carregando a integração com a Brasil NFe…</p>
+        <div class="fiscal-sefaz" id="fiscalSefaz" aria-live="polite" hidden></div>
+        <div class="contract-panel-heading">
+          <div><h2>Notas emitidas no mês</h2><p id="fiscalSummary">—</p></div>
+          <div class="contract-panel-actions">
+            <label class="filter-field"><span>Mês</span><input id="fiscalMonth" type="month"></label>
+            <button class="button" id="fiscalRefresh" type="button">Atualizar</button>
+            <button class="button" id="fiscalSefazButton" type="button">Status da SEFAZ</button>
+            <button class="button button-primary" id="fiscalNewButton" type="button">Emitir nota</button>
+          </div>
+        </div>
+        <p class="account-status" id="fiscalStatus" role="status" aria-live="polite"></p>
+
+        <form class="card sales-edit-form fiscal-form" id="fiscalForm" aria-labelledby="fiscalFormHeading" novalidate hidden>
+          <h3 id="fiscalFormHeading">Emitir nota avulsa</h3>
+          <div class="contract-form-grid">
+            <label class="contract-field" for="fiscalModel">Documento
+              <select id="fiscalModel">
+                <option value="65">NFC-e (consumidor final)</option>
+                <option value="55">NF-e (empresas e vendas com CPF/CNPJ)</option>
+              </select>
+            </label>
+            <label class="contract-field" for="fiscalPresence">Atendimento
+              <select id="fiscalPresence">
+                <option value="1">Presencial, no estabelecimento</option>
+                <option value="4">Entrega em domicílio (só NFC-e)</option>
+                <option value="5">Presencial, fora do estabelecimento</option>
+                <option value="9">Não presencial (outros)</option>
+                <option value="3">Por telefone</option>
+                <option value="2">Pela internet</option>
+              </select>
+            </label>
+            <label class="contract-field" for="fiscalOperation">Natureza da operação<input id="fiscalOperation" type="text" maxlength="60" value="VENDA DE MERCADORIA"></label>
+            <label class="contract-field" for="fiscalFreight">Frete
+              <select id="fiscalFreight">
+                <option value="9">Sem frete</option>
+                <option value="3">Entrega com veículo próprio (por conta da empresa)</option>
+                <option value="0">Por conta da empresa (CIF)</option>
+                <option value="1">Por conta do cliente (FOB)</option>
+              </select>
+            </label>
+          </div>
+
+          <fieldset class="fiscal-fieldset">
+            <legend>Cliente <small id="fiscalCustomerHint">opcional na NFC-e</small></legend>
+            <div class="fiscal-search">
+              <label class="contract-field" for="fiscalCustomerSelect">Cliente da base
+                <select id="fiscalCustomerSelect">
+                  <option value="">Carregando clientes…</option>
+                </select>
+              </label>
+              <button class="button" id="fiscalCustomerNewButton" type="button">Cadastrar novo cliente</button>
+            </div>
+            <p class="account-notice" id="fiscalCustomerNotice" hidden></p>
+            <div class="contract-form-grid fiscal-grid-4">
+              <label class="contract-field" for="fiscalCustomerDocument">CPF ou CNPJ<input id="fiscalCustomerDocument" type="text" maxlength="18" autocomplete="off"></label>
+              <label class="contract-field fiscal-span-2" for="fiscalCustomerName">Nome ou razão social<input id="fiscalCustomerName" type="text" maxlength="60" autocomplete="off"></label>
+              <label class="contract-field" for="fiscalCustomerIeIndicator">Inscrição estadual
+                <select id="fiscalCustomerIeIndicator">
+                  <option value="9">Não contribuinte</option>
+                  <option value="1">Contribuinte (com IE)</option>
+                  <option value="2">Contribuinte isento</option>
+                </select>
+              </label>
+              <label class="contract-field" for="fiscalCustomerIe">Número da IE<input id="fiscalCustomerIe" type="text" maxlength="20" autocomplete="off"></label>
+              <label class="contract-field" for="fiscalCustomerEmail">E-mail (recebe a nota)<input id="fiscalCustomerEmail" type="email" maxlength="60" autocomplete="off"></label>
+              <label class="contract-field" for="fiscalCustomerPhone">Telefone<input id="fiscalCustomerPhone" type="tel" maxlength="20" autocomplete="off"></label>
+              <label class="contract-field fiscal-checkbox" for="fiscalFinalConsumer"><input id="fiscalFinalConsumer" type="checkbox" checked> Consumidor final</label>
+              <div class="fiscal-search fiscal-cep">
+                <label class="contract-field" for="fiscalCep">CEP<input id="fiscalCep" type="text" inputmode="numeric" maxlength="9" autocomplete="off"></label>
+                <button class="button" id="fiscalCepButton" type="button">Buscar CEP</button>
+              </div>
+              <label class="contract-field fiscal-span-2" for="fiscalStreet">Rua<input id="fiscalStreet" type="text" maxlength="60"></label>
+              <label class="contract-field" for="fiscalNumber">Número<input id="fiscalNumber" type="text" maxlength="60"></label>
+              <label class="contract-field" for="fiscalComplement">Complemento<input id="fiscalComplement" type="text" maxlength="60"></label>
+              <label class="contract-field" for="fiscalDistrict">Bairro<input id="fiscalDistrict" type="text" maxlength="60"></label>
+              <label class="contract-field" for="fiscalCity">Município<input id="fiscalCity" type="text" maxlength="60"></label>
+              <label class="contract-field" for="fiscalCityCode">Código IBGE<input id="fiscalCityCode" type="text" inputmode="numeric" maxlength="7"></label>
+              <label class="contract-field" for="fiscalUf">UF<input id="fiscalUf" type="text" maxlength="2" autocomplete="off"></label>
+            </div>
+            <div class="fiscal-customer-actions" id="fiscalCustomerSaveRow" hidden>
+              <button class="button button-primary" id="fiscalCustomerSaveButton" type="button">Salvar cliente na base</button>
+              <button class="button" id="fiscalCustomerCancelNew" type="button">Cancelar cadastro</button>
+            </div>
+          </fieldset>
+
+          <fieldset class="fiscal-fieldset">
+            <legend>Produtos</legend>
+            <div class="fiscal-search">
+              <label class="contract-field" for="fiscalProductSearch">Buscar produto cadastrado na Brasil NFe<input id="fiscalProductSearch" type="search" maxlength="80" autocomplete="off" placeholder="Código, descrição ou NCM"></label>
+              <button class="button" id="fiscalProductSearchButton" type="button">Buscar</button>
+              <button class="button" id="fiscalAddItemButton" type="button">Item em branco</button>
+            </div>
+            <div class="fiscal-results" id="fiscalProductResults" hidden></div>
+            <p class="account-notice" id="fiscalTaxNotice"></p>
+            <div class="fiscal-items" id="fiscalItems"></div>
+          </fieldset>
+
+          <div class="contract-form-grid">
+            <label class="contract-field" for="fiscalPayment">Forma de pagamento<select id="fiscalPayment"></select></label>
+            <label class="contract-field" for="fiscalFreightValue">Valor do frete (R$)<input id="fiscalFreightValue" type="text" inputmode="decimal" autocomplete="off" placeholder="0,00 (sem frete)"></label>
+            <div class="fiscal-total"><span>Total da nota</span><strong id="fiscalTotal">R$ 0,00</strong></div>
+            <label class="contract-field full-width" for="fiscalNotes">Informações complementares<textarea id="fiscalNotes" maxlength="2000" rows="2"></textarea></label>
+          </div>
+          <p class="account-status" id="fiscalFormStatus" role="status" aria-live="polite"></p>
+          <div class="sales-edit-actions">
+            <button class="button" id="fiscalFormCancel" type="button">Fechar</button>
+            <button class="button button-primary" id="fiscalSubmit" type="submit">Emitir nota</button>
+          </div>
+        </form>
+
+        <form class="card sales-edit-form" id="fiscalCancelForm" aria-labelledby="fiscalCancelHeading" hidden>
+          <h3 id="fiscalCancelHeading">Cancelar nota</h3>
+          <p class="account-notice" id="fiscalCancelInfo"></p>
+          <label class="contract-field" for="fiscalCancelReason">Motivo do cancelamento (mínimo 15 caracteres)<textarea id="fiscalCancelReason" maxlength="255" rows="2" required></textarea></label>
+          <p class="account-status" id="fiscalCancelStatus" role="status" aria-live="polite"></p>
+          <div class="sales-edit-actions">
+            <button class="button" id="fiscalCancelClose" type="button">Voltar</button>
+            <button class="button button-primary" id="fiscalCancelSubmit" type="submit">Cancelar a nota na SEFAZ</button>
+          </div>
+        </form>
+
+        <div class="table-scroll sales-app-table">
+          <table>
+            <thead><tr><th scope="col">Emissão</th><th scope="col">Nota</th><th scope="col">Destinatário</th><th scope="col">Valor</th><th scope="col">Situação</th><th scope="col"><span class="sr-only">Ações</span></th></tr></thead>
+            <tbody id="fiscalBody"><tr><td class="empty-row" colspan="6">Escolha o mês para ver as notas.</td></tr></tbody>
+          </table>
+        </div>
       </section>
       <section id="invoiceLaunchedPage" role="tabpanel" aria-labelledby="invoiceLaunchedTab" hidden>
         <h2>Lançadas</h2>
@@ -901,6 +1027,7 @@
   <script async id="xlsxLibrary" src="/vendor/xlsx-0.20.3.full.min.js"></script>
   <script src="/vendor/echarts-5.6.0.min.js"></script>
   <script src="/app.js"></script>
+  <script src="/fiscal.js"></script>
   <script src="/ui-enhance.js"></script>
 </body>
 </html>

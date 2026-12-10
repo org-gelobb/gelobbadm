@@ -715,3 +715,53 @@ footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8p
   .timesheet-summary { margin: 8px 0; }
   .timesheet-signature { margin-top: 20px; }
 }
+
+/* ---------- Notas fiscais (Brasil NFe) ---------- */
+.fiscal-page { display: grid; gap: 16px; }
+.fiscal-page h2 { margin-top: 0; }
+.fiscal-env { margin: 0 !important; padding: 10px 16px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); color: var(--muted) !important; font-size: 13px !important; font-weight: 600; }
+.fiscal-env.ok { border-color: #a8d6bf; background: var(--green-soft); color: var(--green) !important; }
+.fiscal-env.warning { border-color: #e4cf9d; background: var(--amber-soft); color: var(--amber) !important; }
+.fiscal-env.production { border-color: var(--marinho); background: var(--marinho); color: var(--neve) !important; }
+.fiscal-sefaz { display: flex; flex-wrap: wrap; gap: 8px; color: var(--muted); font-size: 13px; }
+.fiscal-sefaz .contract-status { white-space: normal; }
+.fiscal-page .contract-panel-actions { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; }
+.fiscal-page .contract-panel-heading { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 16px; }
+.fiscal-page .account-status:empty { display: none; }
+.fiscal-form { gap: 18px; }
+.fiscal-fieldset { display: grid; gap: 14px; min-width: 0; margin: 0; padding: 16px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
+.fiscal-fieldset legend { padding: 0 6px; color: var(--ink); font-size: 15px; font-weight: 800; }
+.fiscal-fieldset legend small { margin-left: 6px; color: var(--muted); font-size: 12px; font-weight: 600; }
+.fiscal-grid-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.fiscal-span-2 { grid-column: span 2; }
+.fiscal-search { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; }
+.fiscal-search .contract-field { flex: 1 1 240px; }
+.fiscal-cep { grid-column: span 2; flex-wrap: nowrap; }
+.fiscal-cep .contract-field { flex: 1 1 auto; min-width: 120px; }
+.fiscal-checkbox { display: flex; align-items: center; gap: 10px; align-self: end; min-height: 44px; }
+.fiscal-results { display: grid; gap: 6px; max-height: 280px; overflow-y: auto; }
+.fiscal-result { display: grid; gap: 2px; width: 100%; padding: 10px 14px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--sunken); color: var(--text); text-align: left; cursor: pointer; }
+.fiscal-result:hover, .fiscal-result:focus-visible, .fiscal-result.active { border-color: var(--marinho); background: var(--gelo); }
+.fiscal-result strong { color: var(--ink); font-size: 14px; }
+.fiscal-result small { color: var(--muted); font-size: 12px; }
+.fiscal-customer-actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; margin-top: 12px; }
+#fiscalCustomerSelect { width: 100%; }
+.fiscal-items { display: grid; gap: 12px; }
+.fiscal-items:empty { display: none; }
+.fiscal-item { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--line-soft); border-radius: var(--r-sm); background: var(--sunken); }
+.fiscal-item-heading { display: flex; align-items: center; gap: 12px; color: var(--ink); }
+.fiscal-item-total { margin-left: auto; }
+.fiscal-total { display: grid; align-content: end; justify-items: end; gap: 2px; color: var(--muted); font-size: 13px; font-weight: 700; }
+.fiscal-total strong { color: var(--ink); font-size: 24px; font-variant-numeric: tabular-nums; }
+@media (max-width: 900px) {
+  .fiscal-grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 640px) {
+  .fiscal-grid-4 { grid-template-columns: 1fr; }
+  .fiscal-span-2, .fiscal-cep { grid-column: auto; }
+  .fiscal-total { justify-items: start; }
+}
+.fiscal-page .sales-app-table th, .fiscal-page .sales-app-table td { padding: 12px; }
+.fiscal-page .sales-address { max-width: 200px; }
+.fiscal-page .sales-actions button { min-height: 34px; padding: 5px 10px; font-size: 13px; }
+.fiscal-search .button { white-space: nowrap; }

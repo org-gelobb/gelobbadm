@@ -74,6 +74,52 @@ function handle(req, res, url) {
     if (view === 'employees') return json({ employees });
     return json({});
   }
+  if (url.pathname === '/api/fiscal' && req.method === 'POST') {
+    let raw = '';
+    req.on('data', chunk => { raw += chunk; });
+    req.on('end', () => {
+      let body = {};
+      try { body = JSON.parse(raw || '{}'); } catch {}
+      if (body.action === 'createCustomer') {
+        const c = body.customer || {};
+        return json({ customer: { id: Date.now(), document: String(c.document || '').replace(/\D/g, ''), name: c.name || '', tradeName: '', ie: c.ie || '', ieIndicator: c.ieIndicator || 9, email: c.email || '', phone: c.phone || '', status: '', source: 'local', address: c.address || {} } });
+      }
+      json({ result: { ok: false, message: 'Modo de teste: emissão fictícia.' } });
+    });
+    return true;
+  }
+  if (url.pathname === '/api/fiscal') return fiscal(url, json);
   return false;
+}
+
+// Notas fictícias da Brasil NFe (homologação).
+const fiscalNotes = Array.from({ length: 9 }, (_, i) => ({
+  key: `3526121370339500013065001000000${String(100 + i).padStart(3, '0')}1000000${i}`.slice(0, 44).padEnd(44, '0'),
+  number: 100 + i, series: 1, model: i % 3 ? 65 : 55, value: Math.round((40 + i * 37.5) * 100) / 100, icms: 0,
+  customerName: i % 3 ? '' : pick(['Bar do Zé Ltda', 'Mercadinho Bom Preço', 'Buffet Alegria'], i), customerDocument: i % 3 ? '' : '11222333000181',
+  protocol: `13526000000${i}`, status: i === 4 ? 2 : 1, issuedAt: iso(2026, today.getMonth() + 1, 9 - i < 1 ? 1 : 9 - i) + 'T10:3' + i + ':00'
+}));
+function fiscal(url, json) {
+  const view = url.searchParams.get('view');
+  if (view === 'config') return json({ configured: true, environment: 2, environmentLabel: 'Homologação', paymentMethods: [['01', 'Dinheiro'], ['03', 'Cartão de crédito'], ['04', 'Cartão de débito'], ['15', 'Boleto'], ['17', 'PIX dinâmico'], ['20', 'PIX estático'], ['90', 'Sem pagamento'], ['99', 'Outros']].map(([code, label]) => ({ code, label })) });
+  if (view === 'sefaz') return json({ environmentLabel: 'Homologação', services: [{ model: 55, ok: true, code: 107, message: 'Serviço em Operação', state: 'SP' }, { model: 65, ok: true, code: 107, message: 'Serviço em Operação', state: 'SP' }] });
+  if (view === 'notes') return json({ environmentLabel: 'Homologação', notes: fiscalNotes, total: fiscalNotes.filter(n => n.status === 1).reduce((s, n) => s + n.value, 0), warnings: [] });
+  if (view === 'taxes') return json({ taxes: [{ code: 'trib-venda', cfop: 5102, description: 'Venda de mercadoria - Simples Nacional', cstIcms: '102' }, { code: 'trib-st', cfop: 5405, description: 'Venda com ST', cstIcms: '500' }] });
+  if (view === 'products') return json({ products: [{ code: 'GELO5', description: 'GELO EM CUBOS 5KG', ncm: '22019000', unit: 'PCT', price: 10 }, { code: 'AGUA20', description: 'ÁGUA MINERAL 20L', ncm: '22011000', unit: 'UN', price: 15 }] });
+  if (view === 'customers') {
+    const addr = city => ({ cep: '01001000', street: 'Rua das Flores', number: '123', complement: '', district: 'Centro', cityCode: '3550308', city, uf: 'SP' });
+    const all = [
+      { document: '11222333000181', name: 'Comercial Exemplo Ltda', tradeName: 'Exemplo', ie: '110042490114', ieIndicator: 1, email: 'email@exemplo.com.br', phone: '11999990000', status: 'ATIVA', source: 'local', address: addr('São Paulo') },
+      { document: '44555666000199', name: 'Bar Demonstração Ltda', tradeName: 'Bar Demo', ie: '', ieIndicator: 9, email: '', phone: '', status: 'ATIVA', source: 'local', address: addr('Campinas') },
+      { document: '12345678909', name: 'Cliente Pessoa Física Teste', tradeName: '', ie: '', ieIndicator: 9, email: 'pf@exemplo.com.br', phone: '', status: '', source: 'local', address: addr('São Paulo') }
+    ];
+    if (url.searchParams.get('all') === '1') return json({ customers: all });
+    const q = String(url.searchParams.get('q') || '').toLowerCase();
+    const qd = q.replace(/\D/g, '');
+    if (qd.length === 14 && !all.some(c => c.document === qd)) return json({ customers: [{ document: qd, name: 'EMPRESA DA RECEITA LTDA', tradeName: '', ie: '', ieIndicator: null, email: '', phone: '1133334444', status: 'ATIVA', source: 'brasilapi', address: { cep: '04538133', street: 'Av. Brigadeiro Faria Lima', number: '3477', complement: '', district: 'Itaim Bibi', cityCode: '3550308', city: 'São Paulo', uf: 'SP' } }] });
+    return json({ customers: all.filter(c => (qd.length >= 3 && c.document.includes(qd)) || c.name.toLowerCase().includes(q) || c.tradeName.toLowerCase().includes(q)) });
+  }
+  if (view === 'cep') return json({ address: { cep: '01001000', street: 'Praça da Sé', complement: 'lado ímpar', district: 'Sé', cityCode: '3550308', city: 'São Paulo', uf: 'SP' } });
+  return json({ result: { ok: false, message: 'Modo de teste: nada foi enviado à SEFAZ.', errors: [], warnings: [] } });
 }
 module.exports = { handle };
