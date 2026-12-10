@@ -458,25 +458,26 @@
     <section class="welcome" id="welcome">
       <div>
         <h1>Compras e despesas</h1>
-        <p>Lance as despesas aqui, com o comprovante. Avisos de contas pagos e notas de entrada lançadas entram sozinhos.</p>
+        <p>Despesas e comprovantes. Avisos pagos e notas de entrada entram sozinhos.</p>
         <div class="status" id="status" role="status" aria-live="polite"></div>
       </div>
       <div class="expense-actions">
-        <button class="button button-primary" id="expenseNewButton" type="button">Nova despesa</button>
-        <button class="button" id="uploadButton" type="button">
-          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M5 15v4h14v-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
-          <span id="uploadLabel">Importar planilha</span>
-        </button>
-        <button class="button" id="expenseExportButton" type="button">Exportar Excel</button>
-        <button class="button" id="expenseCategoriesButton" type="button">Categorias</button>
+        <button class="button button-primary expense-new" id="expenseNewButton" type="button">Nova despesa</button>
       </div>
       <input class="file-input" id="fileInput" type="file" accept=".xlsx,.xls,.csv">
       <input class="file-input" id="expenseReceiptInput" type="file" accept="application/pdf,image/png,image/jpeg,image/webp,image/gif">
     </section>
 
-    <div class="contract-tabs expense-tabs" id="expenseTabs" role="tablist" aria-label="Compras">
-      <button class="contract-tab" id="expenseEntriesTab" type="button" role="tab" aria-selected="true">Lançamentos</button>
-      <button class="contract-tab" id="expenseReceiptsTab" type="button" role="tab" aria-selected="false">Comprovantes</button>
+    <div class="expense-subbar" id="expenseSubbar">
+      <div class="contract-tabs expense-tabs" id="expenseTabs" role="tablist" aria-label="Compras">
+        <button class="contract-tab" id="expenseEntriesTab" type="button" role="tab" aria-selected="true">Lançamentos</button>
+        <button class="contract-tab" id="expenseReceiptsTab" type="button" role="tab" aria-selected="false">Comprovantes</button>
+      </div>
+      <div class="expense-tools">
+        <button class="button button-quiet" id="uploadButton" type="button" title="Importar a aba “Lançamentos” do modelo de planilha de gastos"><span id="uploadLabel">Importar planilha</span></button>
+        <button class="button button-quiet" id="expenseExportButton" type="button">Exportar Excel</button>
+        <button class="button button-quiet" id="expenseCategoriesButton" type="button">Categorias</button>
+      </div>
     </div>
 
     <form class="card sales-edit-form expense-form" id="expenseForm" aria-labelledby="expenseFormTitle" novalidate hidden>
