@@ -951,3 +951,7 @@ label.button:focus-within { outline: 2px solid var(--marinho); outline-offset: 2
 .expense-category-add { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
 .expense-receipts { display: grid; gap: 12px; }
 .expense-receipts-heading { margin: 6px 0 0; font-size: 16px; }
+
+/* Vendas: inadimplentes (Á RECEBER) */
+.sales-debtors { display: grid; gap: 12px; }
+.sales-debtor-late { color: #b42318; font-weight: 700; }

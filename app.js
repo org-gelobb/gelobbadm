@@ -13,6 +13,25 @@
     const code = SALE_PAYMENT_KEYS[key];
     return code ? SALE_PAYMENTS[code] : String(value || '').trim().toLocaleUpperCase('pt-BR');
   }
+  // Grupo para filtros e totais (a planilha não muda): as cinco formas, OUTROS ou '' (sem forma).
+  // Débito e crédito são CARTÃO; "BOLETO - PARIS 6" é BOLETO; erros de digitação vão para a forma certa;
+  // combinações ("DINHEIRO/PIX") e casos como "PAGO" ficam em OUTROS, com o texto original na tabela.
+  const SALE_PAYMENT_ALIASES = {
+    DEBITO: 'CARTÃO', CREDITO: 'CARTÃO', CARTAODEDEBITO: 'CARTÃO', CARTAODECREDITO: 'CARTÃO', CARTAOCREDITO: 'CARTÃO', CARTAODEBITO: 'CARTÃO',
+    PIZ: 'PIX', PIS: 'PIX', PIXX: 'PIX',
+    DINHIERO: 'DINHEIRO', DINHERO: 'DINHEIRO', DIHEIRO: 'DINHEIRO', DINEHIRO: 'DINHEIRO'
+  };
+  function salePaymentGroup(value) {
+    const text = salePaymentText(value);
+    if (!text) return '';
+    if (Object.values(SALE_PAYMENTS).includes(text)) return text;
+    const plain = text.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    if (/[\/\\]/.test(plain)) return 'OUTROS';
+    const key = plain.replace(/[^A-Z]/g, '');
+    if (SALE_PAYMENT_ALIASES[key]) return SALE_PAYMENT_ALIASES[key];
+    if (key.startsWith('BOLETO')) return 'BOLETO';
+    return 'OUTROS';
+  }
   const paymentScheduleOptions = [
     { value: 'monthly', label: 'Pagamento mensal' },
     { value: 'advance-20-5', label: 'Adiantamento quinzenal' }
@@ -215,6 +234,11 @@
     year: document.getElementById('yearFilter'),
     month: document.getElementById('monthFilter'),
     category: document.getElementById('categoryFilter'),
+    paymentFilter: document.getElementById('paymentFilter'),
+    paymentFilterField: document.getElementById('paymentFilterField'),
+    debtorsPanel: document.getElementById('salesDebtorsPanel'),
+    debtorsBody: document.getElementById('salesDebtorsBody'),
+    debtorsSubtitle: document.getElementById('salesDebtorsSubtitle'),
     search: document.getElementById('searchInput'),
     rows: document.getElementById('entriesBody'),
     count: document.getElementById('entriesCount'),
@@ -5189,6 +5213,7 @@
           ...entry,
           description: entry.address,
           category: entry.region,
+          paymentGroup: salePaymentGroup(entry.payment),
           notes: '',
           source: source.name
         });
@@ -5439,6 +5464,7 @@
       (!year || entry.date.getFullYear() === Number(year)) &&
       (month === '' || entry.date.getMonth() === Number(month)) &&
       (!category || entry.category === category) &&
+      (activeModule !== 'sales' || !elements.paymentFilter.value || entry.paymentGroup === elements.paymentFilter.value) &&
       (!query || normalize(`${entry.description} ${entry.category} ${entry.payment} ${entry.receipt} ${entry.payee || ''} ${entry.notes}`).includes(query))
     );
   }
@@ -5665,7 +5691,14 @@
         badge.className = 'badge';
         badge.textContent = entry.category;
         category.append(badge);
-        row.insertCell().textContent = entry.payment || '—';
+        const paymentCell = row.insertCell();
+        paymentCell.textContent = entry.paymentGroup || entry.payment || '—';
+        if (entry.paymentGroup && entry.payment && entry.payment !== entry.paymentGroup) {
+          const original = document.createElement('small');
+          original.className = 'expense-row-meta';
+          original.textContent = entry.payment;
+          paymentCell.append(original);
+        }
         const amount = row.insertCell();
         amount.className = 'amount';
         amount.textContent = money.format(entry.amount);
@@ -5695,6 +5728,53 @@
     elements.count.textContent = entries.length
       ? `Exibindo ${number.format(startIndex + 1)}–${number.format(startIndex + visible.length)} de ${number.format(entries.length)} ${itemLabel}`
       : allEntries.length ? emptyFilterMessage : emptyDataMessage;
+  }
+
+  // Inadimplentes: vendas Á RECEBER agrupadas por endereço, com total e há quantos dias a mais antiga está em aberto.
+  function renderSalesDebtors(entries) {
+    const show = activeModule === 'sales' && elements.paymentFilter.value === 'Á RECEBER';
+    elements.debtorsPanel.hidden = !show;
+    if (!show) return;
+    const groups = new Map();
+    entries.forEach(entry => {
+      const key = normalize(entry.address) || 'sem endereço';
+      const group = groups.get(key) || { label: entry.address || 'Endereço não informado', count: 0, amount: 0, oldest: entry.date };
+      group.count += 1;
+      group.amount += entry.amount;
+      if (entry.date < group.oldest) group.oldest = entry.date;
+      groups.set(key, group);
+    });
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const list = [...groups.values()].sort((a, b) => b.amount - a.amount || a.oldest - b.oldest);
+    const total = list.reduce((sum, group) => sum + group.amount, 0);
+    elements.debtorsSubtitle.textContent = list.length
+      ? `${number.format(list.length)} endereço(s) devendo ${money.format(total)} no período. Quando o cliente pagar, troque a forma de pagamento na planilha e a venda sai desta lista.`
+      : 'Nenhuma venda Á RECEBER no período escolhido.';
+    elements.debtorsBody.replaceChildren();
+    if (!list.length) {
+      const row = elements.debtorsBody.insertRow();
+      const cell = row.insertCell();
+      cell.colSpan = 5;
+      cell.className = 'empty-row';
+      cell.textContent = 'Ninguém devendo nos filtros escolhidos.';
+      return;
+    }
+    list.forEach(group => {
+      const row = elements.debtorsBody.insertRow();
+      row.insertCell().textContent = group.label;
+      row.insertCell().textContent = number.format(group.count);
+      const amount = row.insertCell();
+      amount.className = 'amount';
+      amount.textContent = money.format(group.amount);
+      row.insertCell().textContent = group.oldest.toLocaleDateString('pt-BR');
+      const start = new Date(group.oldest);
+      start.setHours(0, 0, 0, 0);
+      const days = Math.max(0, Math.round((today - start) / 86400000));
+      const daysCell = row.insertCell();
+      daysCell.textContent = `${number.format(days)} ${days === 1 ? 'dia' : 'dias'}`;
+      if (days > 30) daysCell.className = 'sales-debtor-late';
+    });
   }
 
   function joinWeekdayNames(days) {
@@ -5826,6 +5906,7 @@
         ? `Despesas lançadas, avisos pagos e notas de entrada. ${expenseParcelsError}`
         : 'Despesas lançadas aqui, avisos de contas pagos e parcelas das notas de entrada.';
     if (activeModule === 'expenses') renderExpenseReceipts(entries);
+    renderSalesDebtors(entries);
     renderSalesWeekdayAnalysis(entries);
     drawMonthly(entries);
     drawCategories(entries);
@@ -5842,6 +5923,8 @@
     elements.uploadLabel.textContent = 'Importar planilha';
     document.getElementById('welcome').hidden = isSales;
     expense.tabs.hidden = isSales;
+    elements.paymentFilterField.hidden = !isSales;
+    if (!isSales) elements.paymentFilter.value = '';
     if (isSales) {
       expense.form.hidden = true;
       expense.categoriesPanel.hidden = true;
@@ -6605,6 +6688,7 @@
   elements.year.addEventListener('change', renderFromFirstPage);
   elements.month.addEventListener('change', renderFromFirstPage);
   elements.category.addEventListener('change', renderFromFirstPage);
+  elements.paymentFilter.addEventListener('change', renderFromFirstPage);
   elements.search.addEventListener('input', renderFromFirstPage);
   elements.pageSize.addEventListener('change', renderFromFirstPage);
   elements.previousPage.addEventListener('click', () => {
