@@ -104,7 +104,7 @@ table, .kpi-value, .sales-number, .contract-count, .amount { font-variant-numeri
 .button svg { width: 18px; height: 18px; flex: 0 0 18px; }
 .icon-button { width: 44px; min-width: 44px; padding: 0; }
 
-.contract-field, .account-field, .timesheet-field, .bills-field, .filter-field {
+.contract-field, .account-field, .timesheet-field, .filter-field {
   display: grid; gap: 6px; align-content: start; color: var(--ink); font-size: 13px; font-weight: 700;
 }
 .filter-field { display: flex; flex-direction: column; }
@@ -269,10 +269,6 @@ input[type="checkbox"], input[type="radio"] { width: 20px; height: 20px; flex: 0
 .bills-calendar-link:hover, .bills-paid-button:hover { background: var(--marinho); color: var(--neve); }
 .bills-delete:hover { border-color: var(--red); background: var(--red-soft); color: var(--red); }
 .bills-empty { padding: 28px 20px; color: var(--muted); font-size: 14px; text-align: center; }
-.bills-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 16px 20px; border-top: 1px solid var(--line-soft); background: var(--sunken); }
-.bills-field-wide, .bills-form-status, .bills-form-actions { grid-column: 1 / -1; }
-.bills-form-status { min-height: 18px; margin: 0; color: var(--red); font-size: 13px; }
-.bills-form-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .bills-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 14px 20px 18px; border-top: 1px solid var(--line-soft); color: var(--muted); font-size: 13px; }
 
 /* ---------- Início e menus de área ---------- */
@@ -626,7 +622,7 @@ footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8p
 
 @media (max-width: 700px) {
   body { font-size: 15px; }
-  .contract-form-grid, .account-form-grid, .account-info-grid, .account-permissions, .bills-form { grid-template-columns: 1fr; }
+  .contract-form-grid, .account-form-grid, .account-info-grid, .account-permissions { grid-template-columns: 1fr; }
   .contract-field.full-width { grid-column: auto; }
   .contract-panel-heading, .contract-record-heading, .timesheet-sheet-heading { flex-direction: column; align-items: stretch; }
   .contract-panel-actions { width: 100%; }
@@ -684,6 +680,45 @@ footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8p
   .home-choice { min-height: 0; padding: 20px; }
   .area-card { min-height: 0; }
   .contract-count { white-space: normal; }
+}
+/* ---------- Contas a pagar (tela) ---------- */
+.bills-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; animation: rise .22s var(--ease) both; }
+.bills-page h1:focus { outline: none; }
+.bills-page h1:focus-visible { outline: 3px solid var(--focus); outline-offset: 4px; border-radius: 4px; }
+.bills-page-error { margin: 0; padding: 12px 16px; border: 1px solid var(--red); border-radius: var(--r-md); background: var(--red-soft); color: var(--red); font-size: 14px; font-weight: 600; }
+.bills-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.bills-kpi-late.has-late { border-color: var(--red); background: var(--red-soft); }
+.bills-kpi-late.has-late .kpi-value, .bills-kpi-late.has-late .kpi-top { color: var(--red); }
+.bills-page-form h2 { font-size: 18px; }
+.bills-pay-info { margin: 4px 0 0; color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
+.bills-form-error { margin: 0; color: var(--red); font-size: 13px; font-weight: 600; }
+.bills-form-error:empty { display: none; }
+.account-status.is-error { color: var(--red); }
+.bills-filters { justify-content: flex-end; }
+.bills-filters .filter-field select { min-width: 170px; }
+.bills-search input { min-width: 220px; }
+.bills-table td.bills-row-title { min-width: 180px; max-width: 320px; color: var(--ink); font-weight: 700; white-space: normal; overflow-wrap: anywhere; }
+.bills-row.tone-paid td.bills-row-title { color: var(--muted); }
+.bills-payment { color: var(--muted); }
+.bills-status { display: inline-block; padding: 3px 12px; border-radius: var(--r-pill); background: var(--gelo); color: var(--marinho); font-size: 12px; font-weight: 700; white-space: nowrap; }
+.bills-status.tone-late { background: var(--red-soft); color: var(--red); }
+.bills-status.tone-today, .bills-status.tone-soon { background: var(--amber-soft); color: var(--amber); }
+.bills-status.tone-paid { background: var(--green-soft); color: var(--green); }
+.bills-row-actions { flex-wrap: nowrap; }
+.bills-row-actions .contract-edit-button, .bills-row-actions .contract-end-button { min-height: 36px; padding: 5px 12px; font-size: 13px; text-decoration: none; display: inline-flex; align-items: center; }
+.bills-row-actions .bills-pay-button { border-color: var(--marinho); background: var(--marinho); color: var(--neve); }
+.bills-row-actions .bills-pay-button:hover { background: var(--banda); }
+@media (max-width: 1120px) {
+  .bills-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 900px) {
+  .bills-filters { justify-content: stretch; }
+  .bills-search input, .bills-filters .filter-field select { min-width: 0; }
+}
+@media (max-width: 700px) {
+  .bills-kpis { grid-template-columns: 1fr; }
+  table.stack td.bills-row-title { max-width: none; }
+  table.stack td.bills-row-actions { flex-wrap: wrap; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }

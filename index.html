@@ -50,7 +50,7 @@
               <button class="sidebar-sublink" id="sidebarCompras" type="button" aria-controls="moduleView">Compras</button>
               <button class="sidebar-sublink" id="sidebarVendas" type="button" aria-controls="moduleView">Vendas</button>
               <button class="sidebar-sublink" id="sidebarNotasFiscais" type="button" aria-controls="invoicePage">Notas fiscais</button>
-              <button class="sidebar-sublink" id="sidebarAvisos" type="button" aria-controls="billsPopover">Avisos de contas <span class="sidebar-badge" id="sidebarBillsBadge" hidden></span></button>
+              <button class="sidebar-sublink" id="sidebarAvisos" type="button" aria-controls="billsPage">Contas a pagar <span class="sidebar-badge" id="sidebarBillsBadge" hidden></span></button>
             </div>
           </div>
           <div class="sidebar-people-group" id="sidebarPeopleGroup">
@@ -134,35 +134,16 @@
         <div class="bills-head">
           <div>
             <h2 id="billsHeading">Avisos de contas</h2>
-            <p class="bills-sub">Vencimentos cadastrados no painel. Use “Agenda” para receber o lembrete do Google.</p>
+            <p class="bills-sub">Contas vencidas e as que vencem nos próximos 7 dias. Use “Agenda” para receber o lembrete do Google.</p>
           </div>
           <button class="bills-icon-button" id="billsCloseButton" type="button" aria-label="Fechar avisos">
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
           </button>
         </div>
         <ul class="bills-list" id="billsList" aria-live="polite"></ul>
-        <form class="bills-form" id="billsForm" novalidate hidden>
-          <label class="bills-field bills-field-wide" for="billTitle">Descrição
-            <input id="billTitle" type="text" maxlength="120" autocomplete="off" required placeholder="Ex.: Conta de energia">
-          </label>
-          <label class="bills-field" for="billAmount">Valor (R$)
-            <input id="billAmount" type="number" min="0" step="0.01" inputmode="decimal" placeholder="Opcional">
-          </label>
-          <label class="bills-field" for="billDueDate">Vencimento
-            <input id="billDueDate" type="date" required>
-          </label>
-          <p class="bills-form-status" id="billsFormStatus" role="status" aria-live="polite"></p>
-          <div class="bills-form-actions">
-            <button class="button" id="billsCancelButton" type="button">Cancelar</button>
-            <button class="button button-primary" type="submit">Salvar conta</button>
-          </div>
-        </form>
         <div class="bills-foot">
           <span id="billsSummary"></span>
-          <button class="button button-primary" id="billsNewButton" type="button">
-            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-            Nova conta
-          </button>
+          <button class="button button-primary" id="billsViewAllButton" type="button" aria-controls="billsPage">Ver todas as contas</button>
         </div>
       </section>
     </header>
@@ -228,7 +209,7 @@
 
     <section class="home-page" id="financePage" aria-labelledby="financeHeading" hidden>
       <h1 class="home-heading" id="financeHeading">Financeiro</h1>
-      <p class="home-description">Selecione compras, vendas ou notas fiscais.</p>
+      <p class="home-description" id="financeDescription">Selecione compras, vendas, contas a pagar ou notas fiscais.</p>
       <div class="home-grid">
         <button class="home-choice" id="homeSalesButton" type="button">
           <span class="home-choice-icon green" aria-hidden="true">
@@ -243,6 +224,13 @@
           </span>
           <span class="home-choice-title">Compras</span>
           <span class="home-choice-description">Despesas, categorias e comprovantes.</span>
+        </button>
+        <button class="home-choice" id="homeBillsButton" type="button" aria-controls="billsPage">
+          <span class="home-choice-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none"><rect x="3.5" y="5" width="17" height="15.5" rx="2" stroke="currentColor" stroke-width="1.7"/><path d="M3.5 9.5h17M8 3v4m8-4v4M8 14h3m-3 3h6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+          </span>
+          <span class="home-choice-title">Contas a pagar</span>
+          <span class="home-choice-description">Vencimentos, pagamentos e histórico.</span>
         </button>
         <button class="home-choice" id="homeInvoiceButton" type="button" aria-controls="invoicePage">
           <span class="home-choice-icon" aria-hidden="true">
@@ -567,6 +555,85 @@
     </main>
     <footer><span>Gelo BB · Painel administrativo</span><span id="footerHint">Importe a aba “Lançamentos” do arquivo Controle_Gastos_WhatsApp.xlsx</span></footer>
     </div>
+    <section class="bills-page" id="billsPage" aria-labelledby="billsPageHeading" hidden>
+      <div class="sales-app-heading">
+        <div class="contracts-heading">
+          <h1 id="billsPageHeading" tabindex="-1">Contas a pagar</h1>
+          <p>Vencimentos, pagamentos e histórico das contas da empresa.</p>
+        </div>
+        <div class="sales-area-actions">
+          <button class="button button-primary" id="billsPageNewButton" type="button">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+            Nova conta
+          </button>
+        </div>
+      </div>
+      <p class="bills-page-error" id="billsPageError" role="alert" hidden></p>
+
+      <section class="grid-kpis bills-kpis" aria-label="Resumo das contas">
+        <article class="card kpi"><div class="kpi-top"><span id="billsKpiDueLabel">A pagar no mês</span></div><div class="kpi-value" id="billsKpiDue">—</div><div class="kpi-sub" id="billsKpiDueSub">—</div></article>
+        <article class="card kpi bills-kpi-late"><div class="kpi-top"><span>Vencidas</span></div><div class="kpi-value" id="billsKpiLate">—</div><div class="kpi-sub" id="billsKpiLateSub">—</div></article>
+        <article class="card kpi"><div class="kpi-top"><span id="billsKpiPaidLabel">Pagas no mês</span></div><div class="kpi-value" id="billsKpiPaid">—</div><div class="kpi-sub" id="billsKpiPaidSub">—</div></article>
+      </section>
+
+      <form class="card sales-edit-form bills-page-form" id="billEditForm" aria-labelledby="billEditHeading" novalidate hidden>
+        <h2 id="billEditHeading">Nova conta</h2>
+        <div class="contract-form-grid">
+          <label class="contract-field full-width" for="billEditTitle">Descrição<input id="billEditTitle" type="text" maxlength="120" autocomplete="off" required placeholder="Ex.: Conta de energia"></label>
+          <label class="contract-field" for="billEditAmount">Valor (R$)<input id="billEditAmount" type="text" inputmode="decimal" autocomplete="off" placeholder="Opcional"></label>
+          <label class="contract-field" for="billEditDueDate">Vencimento<input id="billEditDueDate" type="date" required></label>
+          <label class="contract-field" for="billEditPaidOn" data-paid-field hidden>Data do pagamento<input id="billEditPaidOn" type="date"></label>
+          <label class="contract-field" for="billEditPaidAmount" data-paid-field hidden>Valor pago (R$)<input id="billEditPaidAmount" type="text" inputmode="decimal" autocomplete="off" placeholder="Opcional"></label>
+        </div>
+        <p class="bills-form-error" id="billEditStatus" role="status" aria-live="polite"></p>
+        <div class="sales-edit-actions">
+          <button class="button" id="billEditCancel" type="button">Cancelar</button>
+          <button class="button button-primary" id="billEditSubmit" type="submit">Salvar conta</button>
+        </div>
+      </form>
+
+      <form class="card sales-edit-form bills-page-form" id="billPayForm" aria-labelledby="billPayHeading" novalidate hidden>
+        <div>
+          <h2 id="billPayHeading">Registrar pagamento</h2>
+          <p class="bills-pay-info" id="billPayInfo"></p>
+        </div>
+        <div class="contract-form-grid">
+          <label class="contract-field" for="billPayDate">Data do pagamento<input id="billPayDate" type="date" required></label>
+          <label class="contract-field" for="billPayAmount">Valor pago (R$)<input id="billPayAmount" type="text" inputmode="decimal" autocomplete="off" placeholder="Opcional"><small>Ajuste se houve juros ou desconto.</small></label>
+        </div>
+        <p class="bills-form-error" id="billPayStatus" role="status" aria-live="polite"></p>
+        <div class="sales-edit-actions">
+          <button class="button" id="billPayCancel" type="button">Cancelar</button>
+          <button class="button button-primary" id="billPaySubmit" type="submit">Marcar como paga</button>
+        </div>
+      </form>
+
+      <section class="card contract-panel" aria-labelledby="billsListHeading">
+        <div class="contract-panel-heading">
+          <div><h2 id="billsListHeading">Contas</h2><p id="billsListSummary">—</p></div>
+          <div class="filters bills-filters">
+            <label class="filter-field"><span>Situação</span>
+              <select id="billsStatusFilter">
+                <option value="pending">Pendentes</option>
+                <option value="late">Vencidas</option>
+                <option value="paid">Pagas</option>
+                <option value="all">Todas</option>
+              </select>
+            </label>
+            <label class="filter-field"><span>Mês do vencimento</span><select id="billsMonthFilter"><option value="">Todos os meses</option></select></label>
+            <label class="filter-field bills-search"><span>Buscar</span><input id="billsSearch" type="search" maxlength="80" autocomplete="off" placeholder="Descrição da conta"></label>
+          </div>
+        </div>
+        <p class="account-status" id="billsActionStatus" role="status" aria-live="polite"></p>
+        <div class="table-scroll bills-table">
+          <table>
+            <thead><tr><th scope="col">Descrição</th><th scope="col">Vencimento</th><th scope="col" class="amount">Valor</th><th scope="col">Situação</th><th scope="col">Pagamento</th><th scope="col"><span class="sr-only">Ações</span></th></tr></thead>
+            <tbody id="billsTableBody"><tr><td class="empty-row" colspan="6">Carregando…</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+    </section>
+
     <section class="card module-placeholder" id="invoicePage" aria-labelledby="invoiceHeading" hidden>
       <h1 id="invoiceHeading">Notas Fiscais</h1>
       <nav class="module-tabs invoice-tabs" aria-label="Seções de notas fiscais" role="tablist">

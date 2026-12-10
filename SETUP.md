@@ -13,6 +13,7 @@ No SQL Editor, execute **nesta ordem**:
 5. `supabase/migrations/20261203130000_service_role_grants.sql` (permite que o servidor do Vercel gerencie usuários)
 6. `supabase/migrations/20261203140000_sales_app.sql` (funcionários e vendas do app de vendas; veja a seção 9)
 7. `supabase/migrations/20261209120000_sales_login_lock.sql` (bloqueio do PIN que resiste a tentativas simultâneas; o app de vendas precisa dela para o login funcionar)
+8. `supabase/migrations/20261210120000_bill_payment_details.sql` (data e valor pagos das contas; a tela Contas a pagar precisa dela)
 
 A segunda migração faz o banco recusar qualquer sessão que não tenha sido criada pelo login com Google, mesmo que alguém consiga entrar por outro método. Ela também limita os arquivos enviados a 20 MB e a PDF, Word e imagens.
 

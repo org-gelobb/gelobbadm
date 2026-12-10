@@ -27,8 +27,18 @@ const people = {
 const suppliers = { contracts: [1, 2].map(i => ({ id: `s${i}`, status: 'active', natureLabel: 'Fornecimento', startDate: '2026-02-01', endDate: '', amount: 4800 * i, compensationType: 'monthly', paymentSchedule: 'monthly', workload: '', paymentFrequencyLabel: 'Mensal', notes: '', party: { name: i === 1 ? 'Água Pura Distribuidora Ltda' : 'Embalagens Paulista S.A.', document: '00.000.000/0001-00', contact: 'Carla', phone: '(11) 3000-0000', email: 'contato@example.invalid', service: i === 1 ? 'Água filtrada' : 'Sacos plásticos' }, files: [] })) };
 const states = { finance: { datasets: { expenses, sales: [] }, salesSources: sources }, people, suppliers };
 const today = new Date();
-const bill = (id, title, amount, off, paid) => { const d = new Date(today.getTime() + off * 864e5); return { id, title, amount, due_date: iso(d.getFullYear(), d.getMonth() + 1, d.getDate()), paid_at: paid ? today.toISOString() : null }; };
-const bills = [bill(1, 'Conta de energia', 1840.5, -2), bill(2, 'Aluguel do galpão', 5200, 0), bill(3, 'Internet', 189.9, 4), bill(4, 'Seguro do caminhão', 960, 12), bill(5, 'IPTU', 740, -10, true)];
+const day = off => { const d = new Date(today.getTime() + off * 864e5); return iso(d.getFullYear(), d.getMonth() + 1, d.getDate()); };
+// paid = [dias desde o pagamento, valor pago] (ou true para pago hoje pelo valor da conta).
+const bill = (id, title, amount, off, paid) => {
+  const [paidOff, paidAmount] = paid === true ? [0, amount] : paid || [];
+  return { id: `b${id}`, title, amount, due_date: day(off), paid_at: paid ? new Date(today.getTime() - paidOff * 864e5).toISOString() : null, paid_on: paid ? day(-paidOff) : null, paid_amount: paid ? paidAmount : null };
+};
+const bills = [
+  bill(1, 'Conta de energia', 1840.5, -2), bill(2, 'Aluguel do galpão', 5200, 0), bill(3, 'Internet', 189.9, 4), bill(4, 'Seguro do caminhão', 960, 12),
+  bill(5, 'IPTU', 740, -10, [8, 752.4]), bill(6, 'Manutenção da câmara fria e troca do compressor da máquina de gelo 2', 3450, -18), bill(7, 'Contador', null, 20),
+  bill(8, 'Água e esgoto (Sabesp)', 312.75, -35, [33, 312.75]), bill(9, 'Parcela do caminhão', 2890, -40, [40, 2890]), bill(10, 'Licença da vigilância sanitária', 420, 45),
+  bill(11, 'Energia (mês anterior)', 1712.3, -32, [30, 1745.1])
+];
 const profile = { user_id: 'u-admin', email: 'admin@example.invalid', username: 'Amanda', is_admin: true, permissions: {}, full_name: 'Amanda Dias de Souza', birth_date: '1992-12-10', profile_photo_path: null };
 const users = [{ ...profile }, { user_id: 'u2', email: 'financeiro@example.invalid', username: 'Financeiro', is_admin: false, permissions: { finance: true, invoice: true } }, { user_id: 'u3', email: 'rh@example.invalid', username: 'Gestão RH', is_admin: false, permissions: { people: true } }];
 const employees = [{ id: 'e1', name: 'Pedro', active: true, locked_until: null }, { id: 'e2', name: 'Ana Clara', active: true, locked: true }, { id: 'e3', name: 'Lucas', active: false }];
@@ -43,12 +53,25 @@ const stub = `(() => {
     const done = () => {
       if (table === 'user_profiles') return ok(profile);
       if (table === 'dashboard_states') return ok(q.area && state[q.area] ? { payload: state[q.area], version: 1 } : null);
-      if (table === 'bill_reminders') return ok(bills);
+      if (table === 'bill_reminders') {
+        // ?qa-fail=bills-load ou ?qa-fail=bills-write simulam erro do Supabase.
+        const fail = (location.search.match(/qa-fail=([\\w-]+)/) || [])[1];
+        const err = () => Promise.resolve({ data: null, error: { message: 'Falha simulada' } });
+        if (fail === 'bills-load' && !q.op) return err();
+        if (fail === 'bills-write' && q.op) return err();
+        if (q.op === 'insert') { const row = { id: 'b' + Date.now() + Math.random().toString(36).slice(2, 6), amount: null, paid_at: null, paid_on: null, paid_amount: null, ...q.payload }; bills.push(row); return ok({ ...row }); }
+        const index = bills.findIndex(row => row.id === q.id);
+        if (q.op === 'update') { if (index < 0) return err(); Object.assign(bills[index], q.payload); return ok({ ...bills[index] }); }
+        if (q.op === 'delete') { if (index >= 0) bills.splice(index, 1); return ok(null); }
+        return ok(bills.map(row => ({ ...row })));
+      }
       return ok(null);
     };
     const chain = new Proxy(q, { get(_, key) {
       if (key === 'then') return (res, rej) => done().then(res, rej);
-      if (key === 'eq') return (col, val) => { if (col === 'area') q.area = val; return chain; };
+      if (key === 'eq') return (col, val) => { if (col === 'area') q.area = val; if (col === 'id') q.id = val; return chain; };
+      if (key === 'insert' || key === 'update') return payload => { q.op = key; q.payload = payload; return chain; };
+      if (key === 'delete') return () => { q.op = 'delete'; return chain; };
       return () => chain;
     } });
     return chain;
