@@ -1,0 +1,1816 @@
+From c0071386cceb84fddcf74729963032b3760f2f1c Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 10 Dec 2026 13:04:38 -0300
+Subject: [PATCH] Integra a Brasil NFe na aba Notas Fiscais > Emitidas
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- api/fiscal.js: lista notas do mês, status da SEFAZ, DANFE/XML,
+  emissão de NF-e/NFC-e avulsa e cancelamento (token só no servidor)
+- api/_lib/brasilnfe.js: cliente da API e validação do payload
+- fiscal.js + index.html + styles.css: tela da aba Emitidas
+- Homologação por padrão (BRASILNFE_AMBIENTE=producao para valer)
+- SETUP.md seção 10, .env.example e mock do modo QA
+---
+ .env.example          |   4 +
+ SETUP.md              |  28 ++
+ api/_lib/brasilnfe.js | 391 ++++++++++++++++++++++
+ api/fiscal.js         | 312 ++++++++++++++++++
+ app.js                |  14 +
+ docker/qa-mock.js     |  20 ++
+ fiscal.js             | 744 ++++++++++++++++++++++++++++++++++++++++++
+ index.html            | 124 ++++++-
+ styles.css            |  48 +++
+ vercel.json           |   3 +
+ 10 files changed, 1685 insertions(+), 3 deletions(-)
+ create mode 100644 api/_lib/brasilnfe.js
+ create mode 100644 api/fiscal.js
+ create mode 100644 fiscal.js
+
+diff --git a/.env.example b/.env.example
+index 1de2d19..75e3961 100644
+--- a/.env.example
++++ b/.env.example
+@@ -5,3 +5,7 @@ SHEETS_WEBHOOK_URL=https://script.google.com/macros/s/YOUR_DEPLOYMENT_ID/exec
+ SHEETS_WEBHOOK_SECRET=SAME_VALUE_AS_GELOBB_SECRET_IN_APPS_SCRIPT
+ # Só no projeto do painel (opcional): endereço do site dos funcionários
+ SALES_APP_URL=https://gelobb-vendas.vercel.app
++# Brasil NFe (só no projeto do painel): token da empresa, no painel da Brasil NFe
++BRASILNFE_TOKEN=SEU_TOKEN_DA_EMPRESA_NA_BRASIL_NFE
++# homologacao (padrão, notas de teste) ou producao (notas com valor fiscal)
++BRASILNFE_AMBIENTE=homologacao
+diff --git a/SETUP.md b/SETUP.md
+index 12528bc..381be42 100644
+--- a/SETUP.md
++++ b/SETUP.md
+@@ -129,3 +129,31 @@ Cada push na `main` de cada repositório publica o respectivo projeto. O painel
+ - Funcionários podem registrar vendas de hoje e dos últimos 7 dias. O administrador corrige qualquer data.
+ - Depois de 5 PINs errados seguidos, o funcionário fica bloqueado por 10 minutos.
+ - No celular, abra o endereço do site dos funcionários e use **Adicionar à tela de início** para ter um ícone de app.
++
++## 10. Notas fiscais pela Brasil NFe
++
++A aba **Notas Fiscais > Emitidas** do painel fala com a API da [Brasil NFe](https://www.brasilnfe.com.br/docs) pelo servidor do Vercel (`api/fiscal.js`). Ela mostra as notas emitidas no mês, o status da SEFAZ, baixa o DANFE (PDF) e o XML, cancela notas e emite **NF-e** e **NFC-e** avulsas. Quem tem acesso a **Notas Fiscais** (ou é administrador) usa tudo isso. O token da Brasil NFe fica só no Vercel: o navegador nunca o recebe.
++
++### 10.1 Na Brasil NFe (uma vez)
++
++1. **Certificado digital A1:** envie o certificado em **Configurações > Certificado** (ou pareie o Brasil NFe Agente). Sem ele a SEFAZ não autoriza nenhuma nota.
++2. **Serviços:** ative NF-e/NFC-e em **Configurações > Serviços**. Para NFC-e, cadastre também o CSC (token da NFC-e) da SEFAZ.
++3. **Tributação:** em **Cadastros > Tributação**, crie os grupos de tributação de NF-e e de NFC-e (CFOP, CST de ICMS, PIS, COFINS e IBS/CBS). O painel não calcula imposto: cada item da nota usa um desses grupos. Confirme os grupos com o contador.
++4. **Produtos (opcional):** cadastre gelo, água etc. em **Cadastros > Produtos** com NCM e preço; o formulário do painel busca esses produtos.
++5. **Numeração:** confira a série e o próximo número em **Configurações > Numeração**.
++6. Recomendado: ative **Verificar identificador interno antes de emitir** (Configurações > Geral). O painel manda um identificador único por nota, e essa opção impede nota em dobro se alguém clicar duas vezes ou a internet cair no meio da emissão.
++7. Copie o **token da empresa** no painel da Brasil NFe. Se a conta limitar os IPs que podem chamar a API (erro BR0009), libere o acesso do Vercel ou desative essa restrição.
++
++### 10.2 Variáveis no projeto do painel (gelobbadm)
++
++- `BRASILNFE_TOKEN`: o token da empresa. **Só no Vercel; nunca no GitHub ou no navegador.**
++- `BRASILNFE_AMBIENTE`: `homologacao` (padrão) ou `producao`. Em homologação as notas são de teste e não têm valor fiscal. Teste tudo em homologação e só depois troque para `producao` e faça um novo deploy.
++
++O painel mostra no topo da aba em qual ambiente está. Em produção, ele pede confirmação antes de cada emissão.
++
++### 10.3 Uso
++
++- **Emitir nota:** escolha NF-e ou NFC-e, busque o cliente (nome, CPF ou CNPJ; o CNPJ também é buscado na Receita) e o produto, informe quantidade, valor e tributação, e a forma de pagamento. Na NF-e o CPF/CNPJ e o endereço completo do cliente são obrigatórios; o botão **Buscar CEP** preenche o endereço e o código IBGE do município. Quando a nota é autorizada, o DANFE é baixado na hora e, se houver e-mail do cliente, a Brasil NFe envia a nota para ele.
++- **Rejeição:** a mensagem da SEFAZ aparece no formulário; corrija e emita de novo.
++- **Cancelar:** a SEFAZ aceita até 24 horas depois da autorização na NF-e e 30 minutos na NFC-e. O motivo precisa ter pelo menos 15 caracteres.
++- Teste visual sem a Brasil NFe: `docker compose --profile qa up --build` mostra a aba com notas fictícias em `http://localhost:3100`.
+diff --git a/api/_lib/brasilnfe.js b/api/_lib/brasilnfe.js
+new file mode 100644
+index 0000000..27c9023
+--- /dev/null
++++ b/api/_lib/brasilnfe.js
+@@ -0,0 +1,391 @@
++// Integração com a API da Brasil NFe (https://www.brasilnfe.com.br/docs).
++// Só roda no servidor do Vercel: o token da empresa (BRASILNFE_TOKEN) nunca vai para o navegador.
++// Arquivos em api/_lib não viram rotas no Vercel.
++const { PublicError } = require('./sales');
++
++const BASE_URL = 'https://api.brasilnfe.com.br/services/';
++const REQUEST_TIMEOUT_MS = 55000;
++
++const PAYMENT_METHODS = {
++  '01': 'Dinheiro',
++  '03': 'Cartão de crédito',
++  '04': 'Cartão de débito',
++  '05': 'Crediário',
++  '14': 'Duplicata mercantil',
++  '15': 'Boleto',
++  '16': 'Depósito bancário',
++  '17': 'PIX dinâmico',
++  '18': 'Transferência / carteira digital',
++  '20': 'PIX estático',
++  '90': 'Sem pagamento',
++  '99': 'Outros'
++};
++// Formas que costumam ser pagas depois da emissão (indPag = 1, a prazo).
++const DEFERRED_PAYMENTS = new Set(['05', '14', '15']);
++const PRESENCE = new Set([0, 1, 2, 3, 4, 5, 9]);
++const FREIGHT = new Set([0, 1, 2, 3, 4, 9]);
++const IE_INDICATOR = new Set([1, 2, 9]);
++const UFS = new Set(['AC', 'AL', 'AM', 'AP', 'BA', 'CE', 'DF', 'ES', 'GO', 'MA', 'MG', 'MS', 'MT', 'PA', 'PB', 'PE', 'PI', 'PR', 'RJ', 'RN', 'RO', 'RR', 'RS', 'SC', 'SE', 'SP', 'TO']);
++const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
++
++// ---------- Configuração ----------
++function fiscalConfigured() {
++  return Boolean(String(process.env.BRASILNFE_TOKEN || '').trim());
++}
++
++// Homologação por padrão; produção só com BRASILNFE_AMBIENTE=producao.
++function environment() {
++  const value = String(process.env.BRASILNFE_AMBIENTE || '').trim().toLowerCase();
++  return value === 'producao' || value === 'produção' || value === '1' ? 1 : 2;
++}
++
++function environmentLabel(code = environment()) {
++  return code === 1 ? 'Produção' : 'Homologação';
++}
++
++// ---------- Chamada à API ----------
++function collectErrors(result) {
++  if (!result || typeof result !== 'object') return [];
++  const messages = [];
++  if (typeof result.Error === 'string' && result.Error.trim()) messages.push(result.Error.trim());
++  if (Array.isArray(result.erros)) {
++    result.erros.forEach(item => {
++      if (!item) return;
++      const text = [item.codigo, item.descricao].filter(Boolean).join(' - ');
++      messages.push(item.correcao ? `${text} (${item.correcao})` : text);
++    });
++  }
++  return messages.filter(Boolean);
++}
++
++function collectWarnings(result) {
++  if (!result || typeof result !== 'object') return [];
++  const list = Array.isArray(result.Avisos) ? result.Avisos : Array.isArray(result.avisos) ? result.avisos : [];
++  return list.filter(item => typeof item === 'string' && item.trim()).map(item => item.trim());
++}
++
++async function callBrasilNfe(method, payload) {
++  const token = String(process.env.BRASILNFE_TOKEN || '').trim();
++  if (!token) throw new PublicError(503, 'A integração com a Brasil NFe não está configurada: falta BRASILNFE_TOKEN no Vercel.');
++  let response;
++  try {
++    response = await fetch(BASE_URL + method, {
++      method: 'POST',
++      headers: { Token: token, 'Content-Type': 'application/json', Accept: 'application/json' },
++      body: JSON.stringify(payload === undefined ? {} : payload),
++      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
++    });
++  } catch (error) {
++    const timedOut = error && (error.name === 'TimeoutError' || error.name === 'AbortError');
++    throw new PublicError(504, timedOut
++      ? 'A Brasil NFe demorou para responder. Confira a lista de notas antes de tentar de novo.'
++      : 'Não consegui falar com a Brasil NFe. Tente novamente em instantes.');
++  }
++  const text = await response.text();
++  let data = null;
++  try {
++    data = text ? JSON.parse(text) : null;
++  } catch {
++    data = null;
++  }
++  if (!response.ok) {
++    const detail = collectErrors(data)[0] || (data && (data.Message || data.message)) || text.slice(0, 200) || `HTTP ${response.status}`;
++    throw new PublicError(502, `Brasil NFe recusou a requisição: ${detail}`);
++  }
++  return data;
++}
++
++// ---------- Validação ----------
++function text(value, max) {
++  if (typeof value !== 'string') return '';
++  // Sem caracteres de controle; espaços repetidos viram um só.
++  return value.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
++}
++
++function digits(value) {
++  return typeof value === 'string' || typeof value === 'number' ? String(value).replace(/\D/g, '') : '';
++}
++
++function validCpf(cpf) {
++  if (!/^\d{11}$/.test(cpf) || /^(\d)\1{10}$/.test(cpf)) return false;
++  const check = length => {
++    let sum = 0;
++    for (let i = 0; i < length; i++) sum += Number(cpf[i]) * (length + 1 - i);
++    const rest = (sum * 10) % 11;
++    return rest === 10 ? 0 : rest;
++  };
++  return check(9) === Number(cpf[9]) && check(10) === Number(cpf[10]);
++}
++
++// Aceita o CNPJ numérico e o alfanumérico (a partir de julho de 2026): cada caractere vale código ASCII - 48.
++function validCnpj(cnpj) {
++  if (!/^[0-9A-Z]{12}\d{2}$/.test(cnpj) || /^(\d)\1{13}$/.test(cnpj)) return false;
++  const values = cnpj.split('').map(char => char.charCodeAt(0) - 48);
++  const check = length => {
++    const weights = length === 12 ? [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2] : [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
++    const sum = weights.reduce((total, weight, i) => total + values[i] * weight, 0);
++    const rest = sum % 11;
++    return rest < 2 ? 0 : 11 - rest;
++  };
++  return check(12) === values[12] && check(13) === values[13];
++}
++
++function cleanDocument(value) {
++  const raw = typeof value === 'string' ? value.toUpperCase().replace(/[^0-9A-Z]/g, '') : '';
++  if (!raw) return { value: '' };
++  if (raw.length === 11 && validCpf(raw)) return { value: raw };
++  if (raw.length === 14 && validCnpj(raw)) return { value: raw };
++  return { error: 'CPF ou CNPJ do cliente inválido.' };
++}
++
++function money(value) {
++  return Math.round(value * 100) / 100;
++}
++
++function positiveNumber(value, maxDecimals, max) {
++  const number = typeof value === 'number' ? value : typeof value === 'string' ? Number(value.replace(',', '.')) : NaN;
++  if (!Number.isFinite(number) || number <= 0 || number > max) return null;
++  const factor = 10 ** maxDecimals;
++  return Math.round(number * factor) / factor;
++}
++
++function parseAddress(raw) {
++  const address = raw && typeof raw === 'object' ? raw : {};
++  return {
++    cep: digits(address.cep),
++    street: text(address.street, 60),
++    number: text(address.number, 60) || 'S/N',
++    complement: text(address.complement, 60),
++    district: text(address.district, 60),
++    cityCode: digits(address.cityCode),
++    city: text(address.city, 60),
++    uf: text(address.uf, 2).toUpperCase()
++  };
++}
++
++function addressError(address) {
++  if (!address.street) return 'Informe a rua do cliente.';
++  if (!address.district) return 'Informe o bairro do cliente.';
++  if (!/^\d{7}$/.test(address.cityCode)) return 'Informe o código IBGE do município (7 números). Use a busca pelo CEP.';
++  if (!address.city) return 'Informe o município do cliente.';
++  if (!UFS.has(address.uf)) return 'UF do cliente inválida.';
++  if (address.cep && !/^\d{8}$/.test(address.cep)) return 'CEP do cliente inválido.';
++  return '';
++}
++
++function hasAnyAddress(address) {
++  return Boolean(address.street || address.district || address.cityCode || address.city || address.cep);
++}
++
++// Recebe o formulário do painel e monta o NotaFiscalEnvio da Brasil NFe.
++// Os impostos (CFOP, CST, alíquotas) vêm do grupo de tributação cadastrado no painel da Brasil NFe (CodTributacao).
++function buildInvoice(input, ambiente = environment()) {
++  const body = input && typeof input === 'object' ? input : {};
++  const model = Number(body.model);
++  if (model !== 55 && model !== 65) return { error: 'Escolha NF-e ou NFC-e.' };
++  const isNfce = model === 65;
++
++  if (typeof body.internalId !== 'string' || !uuidPattern.test(body.internalId)) return { error: 'Identificador da nota inválido. Recarregue a página.' };
++
++  const presence = body.presence === undefined ? 1 : Number(body.presence);
++  if (!PRESENCE.has(presence)) return { error: 'Tipo de atendimento inválido.' };
++  if (presence === 4 && !isNfce) return { error: 'Entrega em domicílio (indicador 4) só vale para NFC-e. Na NF-e use “não presencial, outros”.' };
++  if (presence === 0) return { error: 'Escolha como foi o atendimento.' };
++
++  const freight = body.freight === undefined ? 9 : Number(body.freight);
++  if (!FREIGHT.has(freight)) return { error: 'Modalidade de frete inválida.' };
++
++  const operation = text(body.operation, 60) || 'VENDA DE MERCADORIA';
++
++  // Cliente
++  const customerInput = body.customer && typeof body.customer === 'object' ? body.customer : {};
++  const document = cleanDocument(customerInput.document);
++  if (document.error) return { error: document.error };
++  const name = text(customerInput.name, 60);
++  const ieIndicator = customerInput.ieIndicator === undefined || customerInput.ieIndicator === '' ? 9 : Number(customerInput.ieIndicator);
++  if (!IE_INDICATOR.has(ieIndicator)) return { error: 'Indicador de IE inválido.' };
++  const ie = (typeof customerInput.ie === 'string' ? customerInput.ie : '').toUpperCase().replace(/[^0-9A-Z]/g, '').slice(0, 14);
++  const email = text(customerInput.email, 60);
++  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { error: 'E-mail do cliente inválido.' };
++  const phone = digits(customerInput.phone).slice(0, 14);
++  const address = parseAddress(customerInput.address);
++
++  let customer = null;
++  if (!isNfce) {
++    if (!document.value) return { error: 'Na NF-e o CPF ou CNPJ do cliente é obrigatório.' };
++    if (!name) return { error: 'Informe o nome ou a razão social do cliente.' };
++    const problem = addressError(address);
++    if (problem) return { error: problem };
++  } else if (hasAnyAddress(address)) {
++    const problem = addressError(address);
++    if (problem) return { error: problem };
++  }
++  if (ieIndicator === 1 && !ie) return { error: 'Cliente contribuinte do ICMS: informe a inscrição estadual.' };
++  if (ieIndicator === 1 && document.value.length !== 14) return { error: 'Só CNPJ pode ser contribuinte do ICMS com IE.' };
++
++  if (document.value || name || hasAnyAddress(address)) {
++    customer = { CpfCnpj: document.value || undefined, NmCliente: name || undefined };
++    if (!isNfce || document.value.length === 14) {
++      customer.IndicadorIe = ieIndicator;
++      if (ieIndicator === 1) customer.Ie = ie;
++    }
++    if (email || phone) customer.Contato = { Email: email || undefined, Telefone: phone || undefined };
++    if (hasAnyAddress(address)) {
++      customer.Endereco = {
++        Logradouro: address.street,
++        Numero: address.number,
++        Complemento: address.complement || undefined,
++        Bairro: address.district,
++        CodMunicipio: address.cityCode,
++        Municipio: address.city,
++        Uf: address.uf,
++        Cep: address.cep || undefined,
++        CodPais: 1058,
++        Pais: 'BRASIL'
++      };
++    }
++  }
++
++  // Itens
++  const items = Array.isArray(body.items) ? body.items : [];
++  if (!items.length) return { error: 'Inclua pelo menos um produto.' };
++  if (items.length > 50) return { error: 'No máximo 50 produtos por nota.' };
++  const products = [];
++  for (let index = 0; index < items.length; index++) {
++    const item = items[index] && typeof items[index] === 'object' ? items[index] : {};
++    const label = `Produto ${index + 1}`;
++    const description = text(item.description, 120);
++    const code = text(item.code, 60) || String(index + 1);
++    const ncm = digits(item.ncm);
++    const unit = text(item.unit, 6).toUpperCase() || 'UN';
++    const quantity = positiveNumber(item.quantity, 4, 9999999);
++    const unitPrice = positiveNumber(item.unitPrice, 4, 99999999);
++    const taxCode = text(item.taxCode, 64);
++    if (!description) return { error: `${label}: informe a descrição.` };
++    if (!/^\d{8}$/.test(ncm)) return { error: `${label}: o NCM deve ter 8 números.` };
++    if (quantity === null) return { error: `${label}: quantidade inválida.` };
++    if (unitPrice === null) return { error: `${label}: valor unitário inválido.` };
++    if (!/^[\w.-]{1,64}$/.test(taxCode)) return { error: `${label}: escolha a tributação.` };
++    const total = money(quantity * unitPrice);
++    if (total <= 0) return { error: `${label}: o total do item ficou zerado.` };
++    products.push({
++      CodProdutoServico: code,
++      NmProduto: description,
++      NCM: ncm,
++      UnidadeComercial: unit,
++      Quantidade: quantity,
++      ValorUnitario: unitPrice,
++      ValorTotal: total,
++      OrigemProduto: 0,
++      CodTributacao: taxCode
++    });
++  }
++  const total = money(products.reduce((sum, product) => sum + product.ValorTotal, 0));
++
++  // Pagamento
++  const paymentMethod = typeof body.paymentMethod === 'string' ? body.paymentMethod : '';
++  if (!Object.prototype.hasOwnProperty.call(PAYMENT_METHODS, paymentMethod)) return { error: 'Escolha a forma de pagamento.' };
++  const payment = paymentMethod === '90'
++    ? { FormaPagamento: '90', VlPago: 0 }
++    : { IndicadorPagamento: DEFERRED_PAYMENTS.has(paymentMethod) ? 1 : 0, FormaPagamento: paymentMethod, VlPago: total };
++  if (paymentMethod === '99') payment.Descricao = 'Outros';
++
++  const notes = text(body.notes, 2000);
++
++  const invoice = {
++    TipoAmbiente: ambiente,
++    ModeloDocumento: model,
++    Finalidade: 1,
++    NaturezaOperacao: operation,
++    IndicadorPresenca: presence,
++    ConsumidorFinal: isNfce ? true : body.finalConsumer !== false,
++    IdentificadorInterno: body.internalId.toLowerCase(),
++    EnviarEmail: Boolean(email),
++    Produtos: products,
++    Pagamentos: [payment],
++    Transporte: { ModalidadeFrete: freight }
++  };
++  if (customer) invoice.Cliente = customer;
++  if (notes) invoice.Observacao = notes;
++  return { invoice, total };
++}
++
++function parseCancel(body) {
++  const key = digits(body && body.key);
++  if (!/^\d{44}$/.test(key)) return { error: 'Chave de acesso inválida.' };
++  const reason = text(body && body.reason, 255);
++  if (reason.length < 15) return { error: 'Escreva o motivo do cancelamento com pelo menos 15 caracteres.' };
++  return { key, reason };
++}
++
++// ---------- Respostas para o painel ----------
++function publicNote(note) {
++  return {
++    key: note.Chave || '',
++    number: note.Numero ?? null,
++    series: note.Serie ?? '',
++    model: note.ModeloDocumento ?? null,
++    value: typeof note.Valor === 'number' ? money(note.Valor) : 0,
++    icms: typeof note.ValorIcms === 'number' ? money(note.ValorIcms) : 0,
++    customerName: note.NomeDestinatario || '',
++    customerDocument: note.CnpjDestinatario || '',
++    issuerName: note.NomeEmissor || '',
++    issuerDocument: note.CnpjEmissor || '',
++    protocol: note.NumeroProtocolo || '',
++    cfops: note.Cfops || '',
++    status: note.Status ?? null,
++    issuedAt: note.DtEmissao || note.DtRecebimento || '',
++    internalId: note.IdentificadorInterno || ''
++  };
++}
++
++function publicEmission(result, ambiente) {
++  const info = (result && result.ReturnNF) || {};
++  const errors = collectErrors(result);
++  return {
++    ok: info.Ok === true,
++    key: info.ChaveNF || '',
++    number: info.Numero ?? null,
++    series: info.Serie ?? null,
++    protocol: info.NumeroProtocolo || '',
++    sefazCode: info.CodStatusRespostaSefaz ?? null,
++    message: info.DsStatusRespostaSefaz || errors[0] || (info.Ok ? 'Autorizada' : 'A nota não foi autorizada.'),
++    environment: info.DsTipoAmbiente || environmentLabel(ambiente),
++    total: info.Detalhes && typeof info.Detalhes.valorNf === 'number' ? money(info.Detalhes.valorNf) : null,
++    errors,
++    warnings: collectWarnings(result)
++  };
++}
++
++function publicCancel(result) {
++  const errors = collectErrors(result);
++  const processed = result && result.Status === 1 && !errors.length;
++  return {
++    ok: Boolean(processed),
++    pending: Boolean(result && result.Status === 2),
++    protocol: (result && result.NuProtocolo) || '',
++    sefazCode: result ? result.CodStatusRespostaSefaz ?? null : null,
++    message: (result && result.DsMotivo) || errors[0] || (processed ? 'Cancelamento registrado.' : 'O cancelamento não foi aceito.'),
++    errors,
++    warnings: collectWarnings(result)
++  };
++}
++
++module.exports = {
++  PAYMENT_METHODS,
++  fiscalConfigured,
++  environment,
++  environmentLabel,
++  callBrasilNfe,
++  collectErrors,
++  collectWarnings,
++  buildInvoice,
++  parseCancel,
++  publicNote,
++  publicEmission,
++  publicCancel,
++  validCpf,
++  validCnpj,
++  text,
++  digits
++};
+diff --git a/api/fiscal.js b/api/fiscal.js
+new file mode 100644
+index 0000000..52187d5
+--- /dev/null
++++ b/api/fiscal.js
+@@ -0,0 +1,312 @@
++// Notas fiscais pela Brasil NFe (login Google com acesso a Notas Fiscais, ou administrador).
++// GET  ?view=config                         ambiente e se o token está configurado
++// GET  ?view=sefaz                          status da SEFAZ para NF-e e NFC-e
++// GET  ?view=notes&month=AAAA-MM[&kind=in]  notas emitidas (ou recebidas) no mês
++// GET  ?view=file&key=CHAVE&type=pdf|xml    DANFE em PDF ou XML (binário)
++// GET  ?view=products&q=…                   produtos cadastrados na Brasil NFe
++// GET  ?view=taxes&model=55|65              grupos de tributação cadastrados na Brasil NFe
++// GET  ?view=customers&q=…                  clientes (cadastro da Brasil NFe e Receita, pelo CNPJ)
++// GET  ?view=cep&cep=…                      endereço e código IBGE pelo CEP
++// POST { action: 'emit', … }                emite NF-e ou NFC-e
++// POST { action: 'cancel', key, reason }    cancela uma nota autorizada
++const {
++  PublicError,
++  sendError,
++  baseHeaders,
++  createAdminClient,
++  createAuthClient,
++  handleFailure
++} = require('./_lib/sales');
++const {
++  PAYMENT_METHODS,
++  fiscalConfigured,
++  environment,
++  environmentLabel,
++  callBrasilNfe,
++  collectErrors,
++  collectWarnings,
++  buildInvoice,
++  parseCancel,
++  publicNote,
++  publicEmission,
++  publicCancel,
++  text,
++  digits
++} = require('./_lib/brasilnfe');
++
++function readTokenClaims(token) {
++  try {
++    return JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8'));
++  } catch {
++    return null;
++  }
++}
++
++function isGoogleSession(claims) {
++  if (!claims || !Array.isArray(claims.amr)) return false;
++  const usedOAuth = claims.amr.some(entry => entry && entry.method === 'oauth');
++  const providers = claims.app_metadata && Array.isArray(claims.app_metadata.providers) ? claims.app_metadata.providers : [];
++  return usedOAuth && providers.includes('google');
++}
++
++async function requireInvoiceUser(request) {
++  const match = (request.headers.authorization || '').match(/^Bearer\s+([A-Za-z0-9._-]+)$/);
++  if (!match) throw new PublicError(401, 'Faça login para continuar.');
++  const { data: authData, error: authError } = await createAuthClient().auth.getUser(match[1]);
++  if (authError && authError.status !== 401 && authError.status !== 403) throw authError;
++  if (authError || !authData.user) throw new PublicError(401, 'Sua sessão expirou. Entre novamente.');
++  if (!isGoogleSession(readTokenClaims(match[1]))) throw new PublicError(401, 'Entre com a sua conta Google.');
++  const { data: profile, error } = await createAdminClient()
++    .from('user_profiles')
++    .select('user_id, email, is_admin, permissions')
++    .eq('user_id', authData.user.id)
++    .maybeSingle();
++  if (error) throw error;
++  const canInvoice = Boolean(profile && profile.permissions && profile.permissions.invoice === true);
++  if (!profile || !(profile.is_admin || canInvoice)) throw new PublicError(403, 'Sua conta não tem acesso a Notas Fiscais.');
++  return { id: profile.user_id, email: profile.email || '', isAdmin: profile.is_admin };
++}
++
++function monthRange(month) {
++  if (!/^\d{4}-\d{2}$/.test(month || '')) throw new PublicError(400, 'Mês inválido.');
++  const [year, monthNumber] = month.split('-').map(Number);
++  if (monthNumber < 1 || monthNumber > 12 || year < 2000 || year > 2100) throw new PublicError(400, 'Mês inválido.');
++  const lastDay = new Date(Date.UTC(year, monthNumber, 0)).getUTCDate();
++  return { start: `${month}-01T00:00:00`, end: `${month}-${String(lastDay).padStart(2, '0')}T23:59:59` };
++}
++
++function searchTerm(value) {
++  return text(typeof value === 'string' ? value : '', 80);
++}
++
++const views = {
++  async config() {
++    return {
++      configured: fiscalConfigured(),
++      environment: environment(),
++      environmentLabel: environmentLabel(),
++      paymentMethods: Object.entries(PAYMENT_METHODS).map(([code, label]) => ({ code, label }))
++    };
++  },
++
++  async sefaz() {
++    const ambiente = environment();
++    const check = async model => {
++      try {
++        const result = await callBrasilNfe('ConsultarStatusSefaz', { ModeloDocumento: model });
++        const errors = collectErrors(result);
++        return {
++          model,
++          ok: !errors.length && Number(result && result.CodStatusRespostaSefaz) === 107,
++          code: result ? result.CodStatusRespostaSefaz ?? null : null,
++          message: (result && result.DsStatusRespostaSefaz) || errors[0] || 'Sem resposta',
++          state: (result && result.DsEstadoEmitente) || ''
++        };
++      } catch (error) {
++        return { model, ok: false, code: null, message: error.publicMessage || 'Não foi possível consultar.', state: '' };
++      }
++    };
++    return { environmentLabel: environmentLabel(ambiente), services: await Promise.all([check(55), check(65)]) };
++  },
++
++  async notes(request) {
++    const { start, end } = monthRange(request.query.month);
++    const incoming = request.query.kind === 'in';
++    const result = await callBrasilNfe('ObterNotasFiscais', {
++      TipoAmbiente: environment(),
++      TipoDocumentoFiscal: incoming ? 0 : 1,
++      DtInicio: start,
++      DtFim: end
++    });
++    const errors = collectErrors(result);
++    if (errors.length) throw new PublicError(502, `Brasil NFe: ${errors[0]}`);
++    const notes = (result && Array.isArray(result.Notas) ? result.Notas : []).map(publicNote);
++    notes.sort((a, b) => String(b.issuedAt).localeCompare(String(a.issuedAt)) || (b.number || 0) - (a.number || 0));
++    const authorized = notes.filter(note => note.status === 1);
++    return {
++      environmentLabel: environmentLabel(),
++      notes,
++      total: Math.round(authorized.reduce((sum, note) => sum + note.value, 0) * 100) / 100,
++      warnings: collectWarnings(result)
++    };
++  },
++
++  async products(request) {
++    const term = searchTerm(request.query.q);
++    const result = await callBrasilNfe('Cadastro/ConsultarProduto', { Termo: term, TipoBusca: 'auto', Limite: 20, Offset: 0 });
++    const matches = result && Array.isArray(result.Matches) ? result.Matches : [];
++    return {
++      products: matches.map(item => ({
++        code: item.Codigo || '',
++        description: item.Descricao || '',
++        ncm: item.Ncm || '',
++        unit: item.UnidadeMedidaVendaSigla || 'UN',
++        price: typeof item.ValorUnitarioVenda === 'number' ? item.ValorUnitarioVenda : null
++      })),
++      warnings: collectWarnings(result)
++    };
++  },
++
++  async taxes(request) {
++    const model = Number(request.query.model) === 65 ? 65 : 55;
++    const result = await callBrasilNfe('Cadastro/ConsultarTributacao', { Tipo: model === 65 ? 2 : 1, Limite: 50, Offset: 0 });
++    const matches = result && Array.isArray(result.Matches) ? result.Matches : [];
++    return {
++      taxes: matches.filter(item => item && item.ApiCode).map(item => ({
++        code: item.ApiCode,
++        cfop: item.Cfop ?? null,
++        description: item.Descricao || '',
++        cstIcms: item.CstIcms || ''
++      })),
++      warnings: collectWarnings(result)
++    };
++  },
++
++  async customers(request) {
++    const term = searchTerm(request.query.q);
++    if (term.length < 3) throw new PublicError(400, 'Digite pelo menos 3 letras ou o CPF/CNPJ.');
++    const result = await callBrasilNfe('Cadastro/ConsultarCliente', {
++      Termo: term,
++      TipoBusca: 'auto',
++      Fontes: ['local', 'brasilapi'],
++      IncluirInativas: false,
++      Limite: 10,
++      Offset: 0
++    });
++    const matches = result && Array.isArray(result.Matches) ? result.Matches : [];
++    return {
++      customers: matches.map(item => {
++        const address = item.Endereco || {};
++        return {
++          document: item.CpfCnpj || '',
++          name: item.Nome || '',
++          tradeName: item.NomeFantasia || '',
++          ie: item.Ie || '',
++          ieIndicator: [1, 2, 9].includes(item.IndicadorIe) ? item.IndicadorIe : null,
++          email: item.Email || '',
++          phone: item.Telefone || '',
++          status: item.Situacao || '',
++          source: item.Fonte || '',
++          address: {
++            cep: address.Cep || '',
++            street: address.Logradouro || '',
++            number: address.Numero || '',
++            complement: address.Complemento || '',
++            district: address.Bairro || '',
++            cityCode: address.CodMunicipio ? String(address.CodMunicipio) : '',
++            city: address.Municipio || '',
++            uf: address.Uf || ''
++          }
++        };
++      }),
++      warnings: collectWarnings(result)
++    };
++  },
++
++  async cep(request) {
++    const cep = digits(request.query.cep);
++    if (!/^\d{8}$/.test(cep)) throw new PublicError(400, 'CEP inválido.');
++    let data;
++    try {
++      const response = await fetch(`https://viacep.com.br/ws/${cep}/json/`, { signal: AbortSignal.timeout(8000) });
++      data = response.ok ? await response.json() : null;
++    } catch {
++      data = null;
++    }
++    if (!data) throw new PublicError(502, 'Não consegui consultar o CEP agora. Preencha o endereço à mão.');
++    if (data.erro) throw new PublicError(404, 'CEP não encontrado.');
++    return {
++      address: {
++        cep,
++        street: data.logradouro || '',
++        complement: data.complemento || '',
++        district: data.bairro || '',
++        cityCode: data.ibge || '',
++        city: data.localidade || '',
++        uf: data.uf || ''
++      }
++    };
++  }
++};
++
++async function sendFile(request, response) {
++  const key = digits(request.query.key);
++  if (!/^\d{44}$/.test(key)) throw new PublicError(400, 'Chave de acesso inválida.');
++  const xml = request.query.type === 'xml';
++  const incoming = request.query.kind === 'in';
++  const base64 = await callBrasilNfe('ObterArquivoNotaFiscal', {
++    ChaveNF: key,
++    FileType: xml ? 1 : 2,
++    TipoDocumentoFiscal: incoming ? 0 : 1
++  });
++  if (typeof base64 !== 'string' || !base64) {
++    const detail = collectErrors(base64)[0];
++    throw new PublicError(404, detail ? `Brasil NFe: ${detail}` : 'Arquivo não encontrado na Brasil NFe.');
++  }
++  const buffer = Buffer.from(base64, 'base64');
++  response.setHeader('Content-Type', xml ? 'application/xml; charset=utf-8' : 'application/pdf');
++  response.setHeader('Content-Disposition', `attachment; filename="${key}${xml ? '.xml' : '.pdf'}"`);
++  response.status(200).send(buffer);
++}
++
++const actions = {
++  async emit(body, user) {
++    const ambiente = environment();
++    const parsed = buildInvoice(body, ambiente);
++    if (parsed.error) throw new PublicError(400, parsed.error);
++    console.info('Brasil NFe: emissão', { user: user.email, model: parsed.invoice.ModeloDocumento, total: parsed.total, ambiente, id: parsed.invoice.IdentificadorInterno });
++    const result = await callBrasilNfe('EnviarNotaFiscal', parsed.invoice);
++    return { status: 200, body: { result: publicEmission(result, ambiente) } };
++  },
++
++  async cancel(body, user) {
++    const parsed = parseCancel(body);
++    if (parsed.error) throw new PublicError(400, parsed.error);
++    console.info('Brasil NFe: cancelamento', { user: user.email, key: parsed.key });
++    const result = await callBrasilNfe('CancelarNotaFiscal', {
++      ChaveNF: parsed.key,
++      Justificativa: parsed.reason,
++      TipoAmbiente: environment(),
++      TipoDocumento: 0
++    });
++    return { status: 200, body: { result: publicCancel(result) } };
++  }
++};
++
++module.exports = async function handler(request, response) {
++  baseHeaders(response);
++  if (!['GET', 'POST'].includes(request.method)) {
++    response.setHeader('Allow', 'GET, POST');
++    sendError(response, 405, 'Método não permitido.');
++    return;
++  }
++  if (request.method === 'POST' && !/^application\/json\b/i.test(request.headers['content-type'] || '')) {
++    sendError(response, 415, 'Formato de requisição inválido.');
++    return;
++  }
++
++  try {
++    const user = await requireInvoiceUser(request);
++    request.query = request.query || {};
++
++    if (request.method === 'GET') {
++      const view = typeof request.query.view === 'string' ? request.query.view : '';
++      if (view === 'file') {
++        await sendFile(request, response);
++        return;
++      }
++      const handler = Object.prototype.hasOwnProperty.call(views, view) ? views[view] : null;
++      if (!handler) throw new PublicError(400, 'Consulta inválida.');
++      response.status(200).json(await handler(request));
++      return;
++    }
++
++    const body = request.body && typeof request.body === 'object' && !Array.isArray(request.body) ? request.body : {};
++    const action = Object.prototype.hasOwnProperty.call(actions, body.action) ? actions[body.action] : null;
++    if (!action) throw new PublicError(400, 'Ação inválida.');
++    const result = await action(body, user);
++    response.status(result.status).json(result.body);
++  } catch (error) {
++    handleFailure(response, error, 'Fiscal request failed:');
++  }
++};
+diff --git a/app.js b/app.js
+index c8f363f..a298e48 100644
+--- a/app.js
++++ b/app.js
+@@ -735,8 +735,22 @@
+       tab.setAttribute('aria-selected', String(selected));
+       panel.hidden = !selected;
+     });
++    // fiscal.js (integração Brasil NFe) carrega as notas quando a aba Emitidas abre.
++    document.dispatchEvent(new CustomEvent('gelobb:invoice-tab', { detail: { view } }));
+   }
+ 
++  // Ponte mínima para fiscal.js: só entrega o token da sessão atual e encerra a sessão expirada.
++  window.gelobbPanel = Object.freeze({
++    async accessToken() {
++      if (!supabaseClient) throw new Error('O Supabase ainda não foi configurado.');
++      const { data, error } = await supabaseClient.auth.getSession();
++      if (error) throw error;
++      if (!data.session) throw new Error('Sua sessão expirou. Entre novamente.');
++      return data.session.access_token;
++    },
++    endSession: message => endSession(message)
++  });
++
+   async function renderAccountUsers() {
+     elements.accountUsersList.replaceChildren();
+     let response;
+diff --git a/docker/qa-mock.js b/docker/qa-mock.js
+index 45f1702..4abdb50 100644
+--- a/docker/qa-mock.js
++++ b/docker/qa-mock.js
+@@ -74,6 +74,26 @@ function handle(req, res, url) {
+     if (view === 'employees') return json({ employees });
+     return json({});
+   }
++  if (url.pathname === '/api/fiscal') return fiscal(url, json);
+   return false;
+ }
++
++// Notas fictícias da Brasil NFe (homologação).
++const fiscalNotes = Array.from({ length: 9 }, (_, i) => ({
++  key: `3526121370339500013065001000000${String(100 + i).padStart(3, '0')}1000000${i}`.slice(0, 44).padEnd(44, '0'),
++  number: 100 + i, series: 1, model: i % 3 ? 65 : 55, value: Math.round((40 + i * 37.5) * 100) / 100, icms: 0,
++  customerName: i % 3 ? '' : pick(['Bar do Zé Ltda', 'Mercadinho Bom Preço', 'Buffet Alegria'], i), customerDocument: i % 3 ? '' : '11222333000181',
++  protocol: `13526000000${i}`, status: i === 4 ? 2 : 1, issuedAt: iso(2026, today.getMonth() + 1, 9 - i < 1 ? 1 : 9 - i) + 'T10:3' + i + ':00'
++}));
++function fiscal(url, json) {
++  const view = url.searchParams.get('view');
++  if (view === 'config') return json({ configured: true, environment: 2, environmentLabel: 'Homologação', paymentMethods: [['01', 'Dinheiro'], ['03', 'Cartão de crédito'], ['04', 'Cartão de débito'], ['15', 'Boleto'], ['17', 'PIX dinâmico'], ['20', 'PIX estático'], ['90', 'Sem pagamento'], ['99', 'Outros']].map(([code, label]) => ({ code, label })) });
++  if (view === 'sefaz') return json({ environmentLabel: 'Homologação', services: [{ model: 55, ok: true, code: 107, message: 'Serviço em Operação', state: 'SP' }, { model: 65, ok: true, code: 107, message: 'Serviço em Operação', state: 'SP' }] });
++  if (view === 'notes') return json({ environmentLabel: 'Homologação', notes: fiscalNotes, total: fiscalNotes.filter(n => n.status === 1).reduce((s, n) => s + n.value, 0), warnings: [] });
++  if (view === 'taxes') return json({ taxes: [{ code: 'trib-venda', cfop: 5102, description: 'Venda de mercadoria - Simples Nacional', cstIcms: '102' }, { code: 'trib-st', cfop: 5405, description: 'Venda com ST', cstIcms: '500' }] });
++  if (view === 'products') return json({ products: [{ code: 'GELO5', description: 'GELO EM CUBOS 5KG', ncm: '22019000', unit: 'PCT', price: 10 }, { code: 'AGUA20', description: 'ÁGUA MINERAL 20L', ncm: '22011000', unit: 'UN', price: 15 }] });
++  if (view === 'customers') return json({ customers: [{ document: '11222333000181', name: 'Comercial Exemplo Ltda', tradeName: '', ie: '110042490114', ieIndicator: 1, email: 'email@exemplo.com.br', phone: '11999990000', status: 'ATIVA', source: 'local', address: { cep: '01001000', street: 'Rua das Flores', number: '123', complement: '', district: 'Centro', cityCode: '3550308', city: 'São Paulo', uf: 'SP' } }] });
++  if (view === 'cep') return json({ address: { cep: '01001000', street: 'Praça da Sé', complement: 'lado ímpar', district: 'Sé', cityCode: '3550308', city: 'São Paulo', uf: 'SP' } });
++  return json({ result: { ok: false, message: 'Modo de teste: nada foi enviado à SEFAZ.', errors: [], warnings: [] } });
++}
+ module.exports = { handle };
+diff --git a/fiscal.js b/fiscal.js
+new file mode 100644
+index 0000000..033ed3c
+--- /dev/null
++++ b/fiscal.js
+@@ -0,0 +1,744 @@
++// Notas Fiscais > Emitidas: integração com a Brasil NFe pelo servidor (api/fiscal.js).
++// O token da Brasil NFe fica só no Vercel; o navegador só envia a sessão Google do painel.
++(() => {
++  const $ = id => document.getElementById(id);
++  const money = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
++  const page = $('invoiceIssuedPage');
++  if (!page || !window.gelobbPanel) return;
++
++  const el = {
++    env: $('fiscalEnvironment'),
++    sefaz: $('fiscalSefaz'),
++    summary: $('fiscalSummary'),
++    month: $('fiscalMonth'),
++    refresh: $('fiscalRefresh'),
++    sefazButton: $('fiscalSefazButton'),
++    newButton: $('fiscalNewButton'),
++    status: $('fiscalStatus'),
++    body: $('fiscalBody'),
++    form: $('fiscalForm'),
++    formStatus: $('fiscalFormStatus'),
++    formCancel: $('fiscalFormCancel'),
++    submit: $('fiscalSubmit'),
++    model: $('fiscalModel'),
++    presence: $('fiscalPresence'),
++    operation: $('fiscalOperation'),
++    freight: $('fiscalFreight'),
++    customerHint: $('fiscalCustomerHint'),
++    customerSearch: $('fiscalCustomerSearch'),
++    customerSearchButton: $('fiscalCustomerSearchButton'),
++    customerResults: $('fiscalCustomerResults'),
++    document: $('fiscalCustomerDocument'),
++    name: $('fiscalCustomerName'),
++    ieIndicator: $('fiscalCustomerIeIndicator'),
++    ie: $('fiscalCustomerIe'),
++    email: $('fiscalCustomerEmail'),
++    phone: $('fiscalCustomerPhone'),
++    finalConsumer: $('fiscalFinalConsumer'),
++    cep: $('fiscalCep'),
++    cepButton: $('fiscalCepButton'),
++    street: $('fiscalStreet'),
++    number: $('fiscalNumber'),
++    complement: $('fiscalComplement'),
++    district: $('fiscalDistrict'),
++    city: $('fiscalCity'),
++    cityCode: $('fiscalCityCode'),
++    uf: $('fiscalUf'),
++    productSearch: $('fiscalProductSearch'),
++    productSearchButton: $('fiscalProductSearchButton'),
++    addItem: $('fiscalAddItemButton'),
++    productResults: $('fiscalProductResults'),
++    taxNotice: $('fiscalTaxNotice'),
++    items: $('fiscalItems'),
++    payment: $('fiscalPayment'),
++    total: $('fiscalTotal'),
++    notes: $('fiscalNotes'),
++    cancelForm: $('fiscalCancelForm'),
++    cancelInfo: $('fiscalCancelInfo'),
++    cancelReason: $('fiscalCancelReason'),
++    cancelStatus: $('fiscalCancelStatus'),
++    cancelClose: $('fiscalCancelClose'),
++    cancelSubmit: $('fiscalCancelSubmit')
++  };
++
++  const modelNames = { 55: 'NF-e', 65: 'NFC-e', 57: 'CT-e', 58: 'MDF-e', 10: 'NFS-e' };
++  const statusInfo = { 1: ['Autorizada', ''], 2: ['Cancelada', 'ended'], 3: ['Denegada', 'ended'] };
++  let config = null;
++  let notes = [];
++  let taxes = [];
++  let taxesModel = null;
++  let internalId = null;
++  let cancelling = null;
++  let loadedOnce = false;
++
++  // ---------- Comunicação ----------
++  async function request(method, query, payload, binary) {
++    const token = await window.gelobbPanel.accessToken();
++    const response = await fetch(`/api/fiscal${query || ''}`, {
++      method,
++      headers: { Authorization: `Bearer ${token}`, ...(payload ? { 'Content-Type': 'application/json' } : {}) },
++      body: payload ? JSON.stringify(payload) : undefined,
++      credentials: 'same-origin',
++      cache: 'no-store'
++    });
++    if (response.status === 401) {
++      await window.gelobbPanel.endSession('Sua sessão expirou. Entre novamente.');
++      throw new Error('Sua sessão expirou. Entre novamente.');
++    }
++    if (binary && response.ok) return response.blob();
++    let result = {};
++    try {
++      result = await response.json();
++    } catch {
++      result = {};
++    }
++    if (!response.ok) throw new Error(result.error || 'Não foi possível concluir a operação.');
++    return result;
++  }
++
++  function say(element, message, tone) {
++    element.textContent = message || '';
++    element.style.color = tone === 'ok' ? '#1f7a4f' : tone === 'error' ? '#b42318' : '';
++  }
++
++  function newId() {
++    if (window.crypto && typeof window.crypto.randomUUID === 'function') return window.crypto.randomUUID();
++    const bytes = window.crypto.getRandomValues(new Uint8Array(16));
++    bytes[6] = (bytes[6] & 0x0f) | 0x40;
++    bytes[8] = (bytes[8] & 0x3f) | 0x80;
++    const hex = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
++    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
++  }
++
++  function formatDocument(value) {
++    const d = String(value || '').toUpperCase().replace(/[^0-9A-Z]/g, '');
++    if (d.length === 11) return d.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, '$1.$2.$3-$4');
++    if (d.length === 14) return d.replace(/^(\w{2})(\w{3})(\w{3})(\w{4})(\d{2})$/, '$1.$2.$3/$4-$5');
++    return d;
++  }
++
++  function formatDateTime(value) {
++    const match = String(value || '').match(/^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?/);
++    if (!match) return '—';
++    return `${match[3]}/${match[2]}/${match[1]}${match[4] ? ` ${match[4]}:${match[5]}` : ''}`;
++  }
++
++  function parseDecimal(value) {
++    const raw = String(value || '').trim();
++    if (!raw) return NaN;
++    // Aceita 1.234,56 e 1234.56
++    const normalized = raw.includes(',') ? raw.replace(/\./g, '').replace(',', '.') : raw;
++    return Number(normalized);
++  }
++
++  // ---------- Configuração e status ----------
++  async function loadConfig() {
++    if (config) return config;
++    config = await request('GET', '?view=config');
++    if (!config.configured) {
++      el.env.className = 'fiscal-env warning';
++      el.env.textContent = 'A integração com a Brasil NFe ainda não foi configurada: cadastre BRASILNFE_TOKEN nas variáveis do Vercel e faça um novo deploy.';
++    } else if (config.environment === 1) {
++      el.env.className = 'fiscal-env production';
++      el.env.textContent = 'Brasil NFe conectada · Produção: as notas emitidas aqui têm valor fiscal.';
++    } else {
++      el.env.className = 'fiscal-env ok';
++      el.env.textContent = 'Brasil NFe conectada · Homologação: notas de teste, sem valor fiscal.';
++    }
++    el.newButton.disabled = !config.configured;
++    el.sefazButton.disabled = !config.configured;
++    el.refresh.disabled = !config.configured;
++    el.payment.replaceChildren(...config.paymentMethods.map(item => new Option(item.label, item.code)));
++    el.payment.value = '01';
++    el.submit.textContent = config.environment === 1 ? 'Emitir nota (produção)' : 'Emitir nota de teste (homologação)';
++    return config;
++  }
++
++  async function loadSefaz() {
++    el.sefaz.hidden = false;
++    el.sefaz.textContent = 'Consultando a SEFAZ…';
++    el.sefazButton.disabled = true;
++    try {
++      const result = await request('GET', '?view=sefaz');
++      el.sefaz.replaceChildren(...result.services.map(service => {
++        const item = document.createElement('span');
++        item.className = `contract-status ${service.ok ? '' : 'ended'}`.trim();
++        item.textContent = `${modelNames[service.model]}: ${service.message}${service.state ? ` (${service.state})` : ''}`;
++        return item;
++      }));
++    } catch (error) {
++      el.sefaz.textContent = error.message;
++    } finally {
++      el.sefazButton.disabled = false;
++    }
++  }
++
++  // ---------- Lista de notas ----------
++  async function loadNotes() {
++    const month = el.month.value;
++    if (!/^\d{4}-\d{2}$/.test(month) || !config || !config.configured) return;
++    say(el.status, '');
++    el.summary.textContent = 'Carregando…';
++    el.refresh.disabled = true;
++    try {
++      const result = await request('GET', `?view=notes&month=${encodeURIComponent(month)}`);
++      notes = result.notes;
++      const authorized = notes.filter(note => note.status === 1).length;
++      el.summary.textContent = notes.length
++        ? `${notes.length} ${notes.length === 1 ? 'nota' : 'notas'} · ${authorized} ${authorized === 1 ? 'autorizada' : 'autorizadas'} · ${money.format(result.total)} · ${result.environmentLabel}`
++        : `Nenhuma nota emitida neste mês (${result.environmentLabel}).`;
++      renderNotes();
++    } catch (error) {
++      notes = [];
++      el.summary.textContent = '—';
++      renderNotes(error.message);
++    } finally {
++      el.refresh.disabled = false;
++    }
++  }
++
++  function cell(row, value, className) {
++    const td = document.createElement('td');
++    td.textContent = value;
++    if (className) td.className = className;
++    row.append(td);
++    return td;
++  }
++
++  function actionButton(label, action, key, danger) {
++    const button = document.createElement('button');
++    button.type = 'button';
++    button.className = danger ? 'contract-end-button' : 'contract-edit-button';
++    button.dataset.fiscalAction = action;
++    button.dataset.key = key;
++    button.textContent = label;
++    return button;
++  }
++
++  function renderNotes(errorMessage) {
++    el.body.replaceChildren();
++    if (errorMessage || !notes.length) {
++      const row = document.createElement('tr');
++      cell(row, errorMessage || 'Nenhuma nota emitida neste mês.', 'empty-row').colSpan = 6;
++      el.body.append(row);
++      return;
++    }
++    notes.forEach(note => {
++      const row = document.createElement('tr');
++      const dateCell = cell(row, formatDateTime(note.issuedAt).slice(0, 10));
++      dateCell.title = formatDateTime(note.issuedAt);
++      const numberCell = cell(row, `${modelNames[note.model] || 'Doc.'} ${note.number ?? '—'}`);
++      numberCell.title = `${note.series !== '' ? `Série ${note.series} · ` : ''}Chave ${note.key}`;
++      cell(row, note.customerName ? `${note.customerName}${note.customerDocument ? ` · ${formatDocument(note.customerDocument)}` : ''}` : 'Consumidor não identificado', 'sales-address');
++      cell(row, money.format(note.value), 'sales-number');
++      const statusCell = document.createElement('td');
++      const badge = document.createElement('span');
++      const [label, tone] = statusInfo[note.status] || ['Em processamento', 'suspended'];
++      badge.className = `contract-status ${tone}`.trim();
++      badge.textContent = label;
++      statusCell.append(badge);
++      row.append(statusCell);
++      const actions = document.createElement('td');
++      actions.className = 'sales-actions';
++      if (note.key) {
++        actions.append(actionButton('DANFE', 'pdf', note.key), actionButton('XML', 'xml', note.key));
++        if (note.status === 1) actions.append(actionButton('Cancelar', 'cancel', note.key, true));
++      }
++      row.append(actions);
++      el.body.append(row);
++    });
++  }
++
++  async function download(key, type, button) {
++    if (button) button.disabled = true;
++    say(el.status, type === 'xml' ? 'Baixando o XML…' : 'Gerando o DANFE…');
++    try {
++      const blob = await request('GET', `?view=file&key=${encodeURIComponent(key)}&type=${type}`, null, true);
++      const url = URL.createObjectURL(blob);
++      const link = document.createElement('a');
++      link.href = url;
++      link.download = `${key}.${type === 'xml' ? 'xml' : 'pdf'}`;
++      document.body.append(link);
++      link.click();
++      link.remove();
++      setTimeout(() => URL.revokeObjectURL(url), 60000);
++      say(el.status, '');
++    } catch (error) {
++      say(el.status, error.message, 'error');
++    } finally {
++      if (button) button.disabled = false;
++    }
++  }
++
++  // ---------- Cancelamento ----------
++  function openCancel(note) {
++    closeForm();
++    cancelling = note;
++    el.cancelInfo.textContent = `${modelNames[note.model] || 'Nota'} ${note.number ?? ''} de ${formatDateTime(note.issuedAt)} · ${money.format(note.value)}. A SEFAZ aceita o cancelamento em até 24 horas para NF-e e 30 minutos para NFC-e.`;
++    el.cancelReason.value = '';
++    say(el.cancelStatus, '');
++    el.cancelForm.hidden = false;
++    el.cancelForm.scrollIntoView({ block: 'nearest' });
++    el.cancelReason.focus();
++  }
++
++  function closeCancel() {
++    cancelling = null;
++    el.cancelForm.hidden = true;
++  }
++
++  async function submitCancel(event) {
++    event.preventDefault();
++    if (!cancelling) return;
++    const reason = el.cancelReason.value.trim();
++    if (reason.length < 15) {
++      say(el.cancelStatus, 'Escreva o motivo com pelo menos 15 caracteres.', 'error');
++      el.cancelReason.focus();
++      return;
++    }
++    el.cancelSubmit.disabled = true;
++    say(el.cancelStatus, 'Enviando o cancelamento para a SEFAZ…');
++    try {
++      const { result } = await request('POST', '', { action: 'cancel', key: cancelling.key, reason });
++      if (result.ok) {
++        closeCancel();
++        say(el.status, `Nota cancelada. ${result.message}`, 'ok');
++        loadNotes();
++      } else {
++        say(el.cancelStatus, [result.message, ...result.errors.slice(1)].join(' · '), result.pending ? '' : 'error');
++      }
++    } catch (error) {
++      say(el.cancelStatus, error.message, 'error');
++    } finally {
++      el.cancelSubmit.disabled = false;
++    }
++  }
++
++  // ---------- Formulário de emissão ----------
++  function isNfce() {
++    return el.model.value === '65';
++  }
++
++  function syncModel() {
++    const nfce = isNfce();
++    el.customerHint.textContent = nfce ? 'opcional na NFC-e' : 'obrigatório na NF-e';
++    el.finalConsumer.disabled = nfce;
++    if (nfce) el.finalConsumer.checked = true;
++    const delivery = el.presence.querySelector('option[value="4"]');
++    delivery.disabled = !nfce;
++    if (!nfce && el.presence.value === '4') el.presence.value = '9';
++    syncIe();
++    loadTaxes();
++  }
++
++  function syncIe() {
++    el.ie.disabled = el.ieIndicator.value !== '1';
++    if (el.ie.disabled) el.ie.value = '';
++  }
++
++  async function loadTaxes() {
++    const model = isNfce() ? 65 : 55;
++    if (taxesModel === model) return;
++    taxesModel = model;
++    taxes = [];
++    el.taxNotice.textContent = 'Carregando as tributações cadastradas…';
++    try {
++      const result = await request('GET', `?view=taxes&model=${model}`);
++      if (taxesModel !== model) return;
++      taxes = result.taxes;
++      el.taxNotice.textContent = taxes.length
++        ? 'Cada produto usa uma tributação cadastrada na Brasil NFe (Cadastros > Tributação): CFOP, CST e alíquotas saem dela.'
++        : `Nenhuma tributação de ${modelNames[model]} cadastrada na Brasil NFe. Cadastre em Cadastros > Tributação no painel da Brasil NFe para poder emitir.`;
++    } catch (error) {
++      taxesModel = null;
++      el.taxNotice.textContent = `Não consegui carregar as tributações: ${error.message}`;
++    }
++    el.items.querySelectorAll('select[data-field="taxCode"]').forEach(fillTaxSelect);
++  }
++
++  function fillTaxSelect(select) {
++    const current = select.value || select.dataset.preferred || '';
++    select.replaceChildren(new Option(taxes.length ? 'Escolha…' : 'Nenhuma cadastrada', ''));
++    taxes.forEach(tax => select.append(new Option(`${tax.cfop ? `${tax.cfop} · ` : ''}${tax.description || tax.code}`, tax.code)));
++    if (taxes.some(tax => tax.code === current)) select.value = current;
++    else if (taxes.length === 1) select.value = taxes[0].code;
++  }
++
++  function itemField(row, label, field, attrs, wide) {
++    const wrapper = document.createElement('label');
++    wrapper.className = `contract-field${wide ? ' fiscal-span-2' : ''}`;
++    wrapper.textContent = label;
++    const input = field === 'taxCode' ? document.createElement('select') : document.createElement('input');
++    input.dataset.field = field;
++    Object.entries(attrs || {}).forEach(([key, value]) => input.setAttribute(key, value));
++    wrapper.append(input);
++    row.append(wrapper);
++    return input;
++  }
++
++  function addItem(product) {
++    const row = document.createElement('div');
++    row.className = 'fiscal-item';
++    const index = el.items.children.length + 1;
++    const heading = document.createElement('div');
++    heading.className = 'fiscal-item-heading';
++    const title = document.createElement('strong');
++    title.textContent = `Item ${index}`;
++    const remove = document.createElement('button');
++    remove.type = 'button';
++    remove.className = 'contract-end-button';
++    remove.textContent = 'Remover';
++    remove.addEventListener('click', () => {
++      row.remove();
++      renumberItems();
++      updateTotal();
++    });
++    const lineTotal = document.createElement('span');
++    lineTotal.className = 'fiscal-item-total sales-number';
++    lineTotal.dataset.lineTotal = '';
++    heading.append(title, lineTotal, remove);
++    row.append(heading);
++    const grid = document.createElement('div');
++    grid.className = 'contract-form-grid fiscal-grid-4';
++    itemField(grid, 'Código', 'code', { type: 'text', maxlength: '60' }).value = product ? product.code : '';
++    itemField(grid, 'Descrição', 'description', { type: 'text', maxlength: '120', required: '' }, true).value = product ? product.description : '';
++    itemField(grid, 'NCM', 'ncm', { type: 'text', inputmode: 'numeric', maxlength: '10', required: '' }).value = product ? product.ncm : '';
++    itemField(grid, 'Unidade', 'unit', { type: 'text', maxlength: '6' }).value = product ? product.unit : 'UN';
++    itemField(grid, 'Quantidade', 'quantity', { type: 'text', inputmode: 'decimal', required: '' }).value = '1';
++    itemField(grid, 'Valor unitário (R$)', 'unitPrice', { type: 'text', inputmode: 'decimal', required: '' }).value = product && product.price ? String(product.price).replace('.', ',') : '';
++    const tax = itemField(grid, 'Tributação', 'taxCode', {}, true);
++    fillTaxSelect(tax);
++    row.append(grid);
++    row.addEventListener('input', updateTotal);
++    el.items.append(row);
++    updateTotal();
++    const focusField = product ? row.querySelector('[data-field="quantity"]') : row.querySelector('[data-field="description"]');
++    focusField.focus();
++    focusField.select && focusField.select();
++  }
++
++  function renumberItems() {
++    Array.from(el.items.children).forEach((row, i) => {
++      row.querySelector('.fiscal-item-heading strong').textContent = `Item ${i + 1}`;
++    });
++  }
++
++  function readItems() {
++    return Array.from(el.items.children).map(row => {
++      const value = field => row.querySelector(`[data-field="${field}"]`).value;
++      return {
++        row,
++        code: value('code').trim(),
++        description: value('description').trim(),
++        ncm: value('ncm').replace(/\D/g, ''),
++        unit: value('unit').trim(),
++        quantity: parseDecimal(value('quantity')),
++        unitPrice: parseDecimal(value('unitPrice')),
++        taxCode: value('taxCode')
++      };
++    });
++  }
++
++  function updateTotal() {
++    let total = 0;
++    readItems().forEach(item => {
++      const line = Number.isFinite(item.quantity) && Number.isFinite(item.unitPrice) ? Math.round(item.quantity * item.unitPrice * 100) / 100 : 0;
++      total += line;
++      item.row.querySelector('[data-line-total]').textContent = line ? money.format(line) : '';
++    });
++    el.total.textContent = money.format(Math.round(total * 100) / 100);
++  }
++
++  function clearCustomer() {
++    [el.customerSearch, el.document, el.name, el.ie, el.email, el.phone, el.cep, el.street, el.number, el.complement, el.district, el.city, el.cityCode, el.uf]
++      .forEach(input => { input.value = ''; });
++    el.ieIndicator.value = '9';
++    el.customerResults.hidden = true;
++    el.customerResults.replaceChildren();
++  }
++
++  function fillAddress(address) {
++    if (!address) return;
++    if (address.cep) el.cep.value = address.cep.replace(/^(\d{5})(\d{3})$/, '$1-$2');
++    if (address.street) el.street.value = address.street;
++    if (address.number) el.number.value = address.number;
++    if (address.complement) el.complement.value = address.complement;
++    if (address.district) el.district.value = address.district;
++    if (address.city) el.city.value = address.city;
++    if (address.cityCode) el.cityCode.value = address.cityCode;
++    if (address.uf) el.uf.value = address.uf;
++  }
++
++  function fillCustomer(customer) {
++    el.document.value = formatDocument(customer.document);
++    el.name.value = customer.name;
++    if (customer.ieIndicator) el.ieIndicator.value = String(customer.ieIndicator);
++    else el.ieIndicator.value = customer.ie && customer.ie !== 'ISENTO' ? '1' : '9';
++    syncIe();
++    if (el.ieIndicator.value === '1') el.ie.value = customer.ie;
++    el.email.value = customer.email;
++    el.phone.value = customer.phone;
++    fillAddress(customer.address);
++    if (el.ieIndicator.value !== '9') el.finalConsumer.checked = false;
++    el.customerResults.hidden = true;
++  }
++
++  function renderResults(container, list, describe, onPick, emptyText) {
++    container.replaceChildren();
++    container.hidden = false;
++    if (!list.length) {
++      const empty = document.createElement('p');
++      empty.className = 'account-notice';
++      empty.textContent = emptyText;
++      container.append(empty);
++      return;
++    }
++    list.forEach(item => {
++      const button = document.createElement('button');
++      button.type = 'button';
++      button.className = 'fiscal-result';
++      const [title, detail] = describe(item);
++      const strong = document.createElement('strong');
++      strong.textContent = title;
++      const small = document.createElement('small');
++      small.textContent = detail;
++      button.append(strong, small);
++      button.addEventListener('click', () => onPick(item));
++      container.append(button);
++    });
++  }
++
++  async function searchCustomers() {
++    const term = el.customerSearch.value.trim();
++    if (term.length < 3) {
++      say(el.formStatus, 'Digite pelo menos 3 letras ou o CPF/CNPJ para buscar o cliente.', 'error');
++      return;
++    }
++    el.customerSearchButton.disabled = true;
++    say(el.formStatus, 'Buscando cliente…');
++    try {
++      const result = await request('GET', `?view=customers&q=${encodeURIComponent(term)}`);
++      say(el.formStatus, '');
++      renderResults(el.customerResults, result.customers,
++        c => [c.name || c.tradeName || formatDocument(c.document), [formatDocument(c.document), c.address.city && `${c.address.city}/${c.address.uf}`, c.status, c.source === 'brasilapi' ? 'Receita Federal' : ''].filter(Boolean).join(' · ')],
++        fillCustomer, 'Nenhum cliente encontrado. Preencha os dados abaixo.');
++    } catch (error) {
++      say(el.formStatus, error.message, 'error');
++    } finally {
++      el.customerSearchButton.disabled = false;
++    }
++  }
++
++  async function searchCep() {
++    const cep = el.cep.value.replace(/\D/g, '');
++    if (cep.length !== 8) {
++      say(el.formStatus, 'Digite o CEP com 8 números.', 'error');
++      el.cep.focus();
++      return;
++    }
++    el.cepButton.disabled = true;
++    try {
++      const result = await request('GET', `?view=cep&cep=${cep}`);
++      fillAddress(result.address);
++      say(el.formStatus, '');
++      el.number.focus();
++    } catch (error) {
++      say(el.formStatus, error.message, 'error');
++    } finally {
++      el.cepButton.disabled = false;
++    }
++  }
++
++  async function searchProducts() {
++    el.productSearchButton.disabled = true;
++    say(el.formStatus, 'Buscando produtos…');
++    try {
++      const result = await request('GET', `?view=products&q=${encodeURIComponent(el.productSearch.value.trim())}`);
++      say(el.formStatus, '');
++      renderResults(el.productResults, result.products,
++        p => [p.description, [p.code && `Cód. ${p.code}`, p.ncm && `NCM ${p.ncm}`, p.unit, p.price ? money.format(p.price) : ''].filter(Boolean).join(' · ')],
++        product => {
++          el.productResults.hidden = true;
++          addItem(product);
++        }, 'Nenhum produto encontrado. Use “Item em branco” para digitar os dados.');
++    } catch (error) {
++      say(el.formStatus, error.message, 'error');
++    } finally {
++      el.productSearchButton.disabled = false;
++    }
++  }
++
++  function openForm() {
++    closeCancel();
++    if (el.form.hidden) {
++      internalId = newId();
++      clearCustomer();
++      el.items.replaceChildren();
++      el.notes.value = '';
++      el.productResults.hidden = true;
++      el.productSearch.value = '';
++      say(el.formStatus, '');
++      updateTotal();
++    }
++    el.form.hidden = false;
++    syncModel();
++    el.form.scrollIntoView({ block: 'nearest' });
++    el.model.focus();
++  }
++
++  function closeForm() {
++    el.form.hidden = true;
++  }
++
++  function collectInvoice() {
++    const items = readItems();
++    if (!items.length) return { error: 'Inclua pelo menos um produto.' };
++    for (let i = 0; i < items.length; i++) {
++      const item = items[i];
++      const label = `Item ${i + 1}`;
++      const focus = field => item.row.querySelector(`[data-field="${field}"]`).focus();
++      if (!item.description) { focus('description'); return { error: `${label}: informe a descrição.` }; }
++      if (!/^\d{8}$/.test(item.ncm)) { focus('ncm'); return { error: `${label}: o NCM deve ter 8 números.` }; }
++      if (!(item.quantity > 0)) { focus('quantity'); return { error: `${label}: quantidade inválida.` }; }
++      if (!(item.unitPrice > 0)) { focus('unitPrice'); return { error: `${label}: valor unitário inválido.` }; }
++      if (!item.taxCode) { focus('taxCode'); return { error: `${label}: escolha a tributação.` }; }
++    }
++    const model = Number(el.model.value);
++    if (model === 55 && !el.document.value.trim()) {
++      el.document.focus();
++      return { error: 'Na NF-e o CPF ou CNPJ do cliente é obrigatório.' };
++    }
++    return {
++      invoice: {
++        action: 'emit',
++        internalId,
++        model,
++        presence: Number(el.presence.value),
++        freight: Number(el.freight.value),
++        operation: el.operation.value.trim(),
++        finalConsumer: el.finalConsumer.checked,
++        paymentMethod: el.payment.value,
++        notes: el.notes.value.trim(),
++        customer: {
++          document: el.document.value,
++          name: el.name.value.trim(),
++          ieIndicator: Number(el.ieIndicator.value),
++          ie: el.ie.value,
++          email: el.email.value.trim(),
++          phone: el.phone.value,
++          address: {
++            cep: el.cep.value,
++            street: el.street.value.trim(),
++            number: el.number.value.trim(),
++            complement: el.complement.value.trim(),
++            district: el.district.value.trim(),
++            city: el.city.value.trim(),
++            cityCode: el.cityCode.value.trim(),
++            uf: el.uf.value.trim().toUpperCase()
++          }
++        },
++        items: items.map(item => ({
++          code: item.code,
++          description: item.description,
++          ncm: item.ncm,
++          unit: item.unit,
++          quantity: item.quantity,
++          unitPrice: item.unitPrice,
++          taxCode: item.taxCode
++        }))
++      }
++    };
++  }
++
++  async function submitForm(event) {
++    event.preventDefault();
++    const collected = collectInvoice();
++    if (collected.error) {
++      say(el.formStatus, collected.error, 'error');
++      return;
++    }
++    if (config.environment === 1 && !window.confirm(`Emitir esta nota em PRODUÇÃO, com valor fiscal, no total de ${el.total.textContent}?`)) return;
++    el.submit.disabled = true;
++    say(el.formStatus, 'Enviando para a SEFAZ… isso pode levar alguns segundos.');
++    try {
++      const { result } = await request('POST', '', collected.invoice);
++      // Resposta definitiva (autorizada ou rejeitada): a próxima tentativa é outra nota.
++      internalId = newId();
++      if (result.ok) {
++        closeForm();
++        say(el.status, `${modelNames[collected.invoice.model]} ${result.number ?? ''} autorizada (${result.environment}). Protocolo ${result.protocol || '—'}.`, 'ok');
++        const emittedMonth = new Date();
++        el.month.value = `${emittedMonth.getFullYear()}-${String(emittedMonth.getMonth() + 1).padStart(2, '0')}`;
++        await loadNotes();
++        if (result.key) download(result.key, 'pdf');
++      } else {
++        const details = [...new Set([result.message, ...result.errors, ...result.warnings])].filter(Boolean);
++        say(el.formStatus, `Nota não autorizada${result.sefazCode ? ` (${result.sefazCode})` : ''}: ${details.join(' · ')}`, 'error');
++      }
++    } catch (error) {
++      // Sem resposta clara (ex.: tempo esgotado): mantém o mesmo identificador para a Brasil NFe reconhecer a repetição.
++      say(el.formStatus, `${error.message} Confira a lista de notas antes de tentar de novo.`, 'error');
++    } finally {
++      el.submit.disabled = false;
++    }
++  }
++
++  // ---------- Abertura da aba ----------
++  async function open() {
++    if (!el.month.value) {
++      const today = new Date();
++      el.month.value = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`;
++    }
++    try {
++      await loadConfig();
++    } catch (error) {
++      config = null;
++      el.env.className = 'fiscal-env warning';
++      el.env.textContent = error.message;
++      return;
++    }
++    if (!loadedOnce || !notes.length) {
++      loadedOnce = true;
++      loadNotes();
++    }
++  }
++
++  document.addEventListener('gelobb:invoice-tab', event => {
++    if (event.detail && event.detail.view === 'issued') open();
++  });
++
++  el.refresh.addEventListener('click', loadNotes);
++  el.month.addEventListener('change', loadNotes);
++  el.sefazButton.addEventListener('click', loadSefaz);
++  el.newButton.addEventListener('click', openForm);
++  el.formCancel.addEventListener('click', closeForm);
++  el.form.addEventListener('submit', submitForm);
++  el.model.addEventListener('change', syncModel);
++  el.ieIndicator.addEventListener('change', () => {
++    syncIe();
++    if (el.ieIndicator.value !== '9' && !isNfce()) el.finalConsumer.checked = false;
++  });
++  el.customerSearchButton.addEventListener('click', searchCustomers);
++  el.customerSearch.addEventListener('keydown', event => {
++    if (event.key === 'Enter') { event.preventDefault(); searchCustomers(); }
++  });
++  el.cepButton.addEventListener('click', searchCep);
++  el.cep.addEventListener('keydown', event => {
++    if (event.key === 'Enter') { event.preventDefault(); searchCep(); }
++  });
++  el.productSearchButton.addEventListener('click', searchProducts);
++  el.productSearch.addEventListener('keydown', event => {
++    if (event.key === 'Enter') { event.preventDefault(); searchProducts(); }
++  });
++  el.addItem.addEventListener('click', () => addItem(null));
++  el.cancelForm.addEventListener('submit', submitCancel);
++  el.cancelClose.addEventListener('click', closeCancel);
++  el.body.addEventListener('click', event => {
++    const button = event.target.closest('button[data-fiscal-action]');
++    if (!button) return;
++    const note = notes.find(item => item.key === button.dataset.key);
++    if (!note) return;
++    if (button.dataset.fiscalAction === 'cancel') openCancel(note);
++    else download(note.key, button.dataset.fiscalAction, button);
++  });
++})();
+diff --git a/index.html b/index.html
+index e72eac5..487531d 100644
+--- a/index.html
++++ b/index.html
+@@ -574,9 +574,126 @@
+         <button class="module-tab" id="invoiceLaunchedTab" type="button" role="tab" aria-selected="false" aria-controls="invoiceLaunchedPage">Lançadas</button>
+         <button class="module-tab" id="invoiceControlTab" type="button" role="tab" aria-selected="false" aria-controls="invoiceControlPage">Controle</button>
+       </nav>
+-      <section id="invoiceIssuedPage" role="tabpanel" aria-labelledby="invoiceIssuedTab">
+-        <h2>Emitidas</h2>
+-        <p>As ferramentas para consultar notas fiscais emitidas ainda não foram implementadas.</p>
++      <section class="fiscal-page" id="invoiceIssuedPage" role="tabpanel" aria-labelledby="invoiceIssuedTab">
++        <p class="fiscal-env" id="fiscalEnvironment" role="status">Carregando a integração com a Brasil NFe…</p>
++        <div class="fiscal-sefaz" id="fiscalSefaz" aria-live="polite" hidden></div>
++        <div class="contract-panel-heading">
++          <div><h2>Notas emitidas no mês</h2><p id="fiscalSummary">—</p></div>
++          <div class="contract-panel-actions">
++            <label class="filter-field"><span>Mês</span><input id="fiscalMonth" type="month"></label>
++            <button class="button" id="fiscalRefresh" type="button">Atualizar</button>
++            <button class="button" id="fiscalSefazButton" type="button">Status da SEFAZ</button>
++            <button class="button button-primary" id="fiscalNewButton" type="button">Emitir nota</button>
++          </div>
++        </div>
++        <p class="account-status" id="fiscalStatus" role="status" aria-live="polite"></p>
++
++        <form class="card sales-edit-form fiscal-form" id="fiscalForm" aria-labelledby="fiscalFormHeading" novalidate hidden>
++          <h3 id="fiscalFormHeading">Emitir nota avulsa</h3>
++          <div class="contract-form-grid">
++            <label class="contract-field" for="fiscalModel">Documento
++              <select id="fiscalModel">
++                <option value="65">NFC-e (consumidor final)</option>
++                <option value="55">NF-e (empresas e vendas com CPF/CNPJ)</option>
++              </select>
++            </label>
++            <label class="contract-field" for="fiscalPresence">Atendimento
++              <select id="fiscalPresence">
++                <option value="1">Presencial, no estabelecimento</option>
++                <option value="4">Entrega em domicílio (só NFC-e)</option>
++                <option value="5">Presencial, fora do estabelecimento</option>
++                <option value="9">Não presencial (outros)</option>
++                <option value="3">Por telefone</option>
++                <option value="2">Pela internet</option>
++              </select>
++            </label>
++            <label class="contract-field" for="fiscalOperation">Natureza da operação<input id="fiscalOperation" type="text" maxlength="60" value="VENDA DE MERCADORIA"></label>
++            <label class="contract-field" for="fiscalFreight">Frete
++              <select id="fiscalFreight">
++                <option value="9">Sem frete</option>
++                <option value="3">Entrega com veículo próprio (por conta da empresa)</option>
++                <option value="0">Por conta da empresa (CIF)</option>
++                <option value="1">Por conta do cliente (FOB)</option>
++              </select>
++            </label>
++          </div>
++
++          <fieldset class="fiscal-fieldset">
++            <legend>Cliente <small id="fiscalCustomerHint">opcional na NFC-e</small></legend>
++            <div class="fiscal-search">
++              <label class="contract-field" for="fiscalCustomerSearch">Buscar cliente (nome, CPF ou CNPJ)<input id="fiscalCustomerSearch" type="search" maxlength="80" autocomplete="off"></label>
++              <button class="button" id="fiscalCustomerSearchButton" type="button">Buscar</button>
++            </div>
++            <div class="fiscal-results" id="fiscalCustomerResults" hidden></div>
++            <div class="contract-form-grid fiscal-grid-4">
++              <label class="contract-field" for="fiscalCustomerDocument">CPF ou CNPJ<input id="fiscalCustomerDocument" type="text" maxlength="18" autocomplete="off"></label>
++              <label class="contract-field fiscal-span-2" for="fiscalCustomerName">Nome ou razão social<input id="fiscalCustomerName" type="text" maxlength="60" autocomplete="off"></label>
++              <label class="contract-field" for="fiscalCustomerIeIndicator">Inscrição estadual
++                <select id="fiscalCustomerIeIndicator">
++                  <option value="9">Não contribuinte</option>
++                  <option value="1">Contribuinte (com IE)</option>
++                  <option value="2">Contribuinte isento</option>
++                </select>
++              </label>
++              <label class="contract-field" for="fiscalCustomerIe">Número da IE<input id="fiscalCustomerIe" type="text" maxlength="20" autocomplete="off"></label>
++              <label class="contract-field" for="fiscalCustomerEmail">E-mail (recebe a nota)<input id="fiscalCustomerEmail" type="email" maxlength="60" autocomplete="off"></label>
++              <label class="contract-field" for="fiscalCustomerPhone">Telefone<input id="fiscalCustomerPhone" type="tel" maxlength="20" autocomplete="off"></label>
++              <label class="contract-field fiscal-checkbox" for="fiscalFinalConsumer"><input id="fiscalFinalConsumer" type="checkbox" checked> Consumidor final</label>
++              <div class="fiscal-search fiscal-cep">
++                <label class="contract-field" for="fiscalCep">CEP<input id="fiscalCep" type="text" inputmode="numeric" maxlength="9" autocomplete="off"></label>
++                <button class="button" id="fiscalCepButton" type="button">Buscar CEP</button>
++              </div>
++              <label class="contract-field fiscal-span-2" for="fiscalStreet">Rua<input id="fiscalStreet" type="text" maxlength="60"></label>
++              <label class="contract-field" for="fiscalNumber">Número<input id="fiscalNumber" type="text" maxlength="60"></label>
++              <label class="contract-field" for="fiscalComplement">Complemento<input id="fiscalComplement" type="text" maxlength="60"></label>
++              <label class="contract-field" for="fiscalDistrict">Bairro<input id="fiscalDistrict" type="text" maxlength="60"></label>
++              <label class="contract-field" for="fiscalCity">Município<input id="fiscalCity" type="text" maxlength="60"></label>
++              <label class="contract-field" for="fiscalCityCode">Código IBGE<input id="fiscalCityCode" type="text" inputmode="numeric" maxlength="7"></label>
++              <label class="contract-field" for="fiscalUf">UF<input id="fiscalUf" type="text" maxlength="2" autocomplete="off"></label>
++            </div>
++          </fieldset>
++
++          <fieldset class="fiscal-fieldset">
++            <legend>Produtos</legend>
++            <div class="fiscal-search">
++              <label class="contract-field" for="fiscalProductSearch">Buscar produto cadastrado na Brasil NFe<input id="fiscalProductSearch" type="search" maxlength="80" autocomplete="off" placeholder="Código, descrição ou NCM"></label>
++              <button class="button" id="fiscalProductSearchButton" type="button">Buscar</button>
++              <button class="button" id="fiscalAddItemButton" type="button">Item em branco</button>
++            </div>
++            <div class="fiscal-results" id="fiscalProductResults" hidden></div>
++            <p class="account-notice" id="fiscalTaxNotice"></p>
++            <div class="fiscal-items" id="fiscalItems"></div>
++          </fieldset>
++
++          <div class="contract-form-grid">
++            <label class="contract-field" for="fiscalPayment">Forma de pagamento<select id="fiscalPayment"></select></label>
++            <div class="fiscal-total"><span>Total da nota</span><strong id="fiscalTotal">R$ 0,00</strong></div>
++            <label class="contract-field full-width" for="fiscalNotes">Informações complementares<textarea id="fiscalNotes" maxlength="2000" rows="2"></textarea></label>
++          </div>
++          <p class="account-status" id="fiscalFormStatus" role="status" aria-live="polite"></p>
++          <div class="sales-edit-actions">
++            <button class="button" id="fiscalFormCancel" type="button">Fechar</button>
++            <button class="button button-primary" id="fiscalSubmit" type="submit">Emitir nota</button>
++          </div>
++        </form>
++
++        <form class="card sales-edit-form" id="fiscalCancelForm" aria-labelledby="fiscalCancelHeading" hidden>
++          <h3 id="fiscalCancelHeading">Cancelar nota</h3>
++          <p class="account-notice" id="fiscalCancelInfo"></p>
++          <label class="contract-field" for="fiscalCancelReason">Motivo do cancelamento (mínimo 15 caracteres)<textarea id="fiscalCancelReason" maxlength="255" rows="2" required></textarea></label>
++          <p class="account-status" id="fiscalCancelStatus" role="status" aria-live="polite"></p>
++          <div class="sales-edit-actions">
++            <button class="button" id="fiscalCancelClose" type="button">Voltar</button>
++            <button class="button button-primary" id="fiscalCancelSubmit" type="submit">Cancelar a nota na SEFAZ</button>
++          </div>
++        </form>
++
++        <div class="table-scroll sales-app-table">
++          <table>
++            <thead><tr><th scope="col">Emissão</th><th scope="col">Nota</th><th scope="col">Destinatário</th><th scope="col">Valor</th><th scope="col">Situação</th><th scope="col"><span class="sr-only">Ações</span></th></tr></thead>
++            <tbody id="fiscalBody"><tr><td class="empty-row" colspan="6">Escolha o mês para ver as notas.</td></tr></tbody>
++          </table>
++        </div>
+       </section>
+       <section id="invoiceLaunchedPage" role="tabpanel" aria-labelledby="invoiceLaunchedTab" hidden>
+         <h2>Lançadas</h2>
+@@ -901,6 +1018,7 @@
+   <script async id="xlsxLibrary" src="/vendor/xlsx-0.20.3.full.min.js"></script>
+   <script src="/vendor/echarts-5.6.0.min.js"></script>
+   <script src="/app.js"></script>
++  <script src="/fiscal.js"></script>
+   <script src="/ui-enhance.js"></script>
+ </body>
+ </html>
+diff --git a/styles.css b/styles.css
+index c73064d..6e9bccc 100644
+--- a/styles.css
++++ b/styles.css
+@@ -715,3 +715,51 @@ footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8p
+   .timesheet-summary { margin: 8px 0; }
+   .timesheet-signature { margin-top: 20px; }
+ }
++
++/* ---------- Notas fiscais (Brasil NFe) ---------- */
++.fiscal-page { display: grid; gap: 16px; }
++.fiscal-page h2 { margin-top: 0; }
++.fiscal-env { margin: 0 !important; padding: 10px 16px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); color: var(--muted) !important; font-size: 13px !important; font-weight: 600; }
++.fiscal-env.ok { border-color: #a8d6bf; background: var(--green-soft); color: var(--green) !important; }
++.fiscal-env.warning { border-color: #e4cf9d; background: var(--amber-soft); color: var(--amber) !important; }
++.fiscal-env.production { border-color: var(--marinho); background: var(--marinho); color: var(--neve) !important; }
++.fiscal-sefaz { display: flex; flex-wrap: wrap; gap: 8px; color: var(--muted); font-size: 13px; }
++.fiscal-sefaz .contract-status { white-space: normal; }
++.fiscal-page .contract-panel-actions { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; }
++.fiscal-page .contract-panel-heading { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 16px; }
++.fiscal-page .account-status:empty { display: none; }
++.fiscal-form { gap: 18px; }
++.fiscal-fieldset { display: grid; gap: 14px; min-width: 0; margin: 0; padding: 16px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
++.fiscal-fieldset legend { padding: 0 6px; color: var(--ink); font-size: 15px; font-weight: 800; }
++.fiscal-fieldset legend small { margin-left: 6px; color: var(--muted); font-size: 12px; font-weight: 600; }
++.fiscal-grid-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
++.fiscal-span-2 { grid-column: span 2; }
++.fiscal-search { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; }
++.fiscal-search .contract-field { flex: 1 1 240px; }
++.fiscal-cep { grid-column: span 1; flex-wrap: nowrap; }
++.fiscal-cep .contract-field { flex: 1 1 auto; }
++.fiscal-checkbox { display: flex; align-items: center; gap: 10px; align-self: end; min-height: 44px; }
++.fiscal-results { display: grid; gap: 6px; max-height: 280px; overflow-y: auto; }
++.fiscal-result { display: grid; gap: 2px; width: 100%; padding: 10px 14px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--sunken); color: var(--text); text-align: left; cursor: pointer; }
++.fiscal-result:hover, .fiscal-result:focus-visible { border-color: var(--marinho); background: var(--gelo); }
++.fiscal-result strong { color: var(--ink); font-size: 14px; }
++.fiscal-result small { color: var(--muted); font-size: 12px; }
++.fiscal-items { display: grid; gap: 12px; }
++.fiscal-items:empty { display: none; }
++.fiscal-item { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--line-soft); border-radius: var(--r-sm); background: var(--sunken); }
++.fiscal-item-heading { display: flex; align-items: center; gap: 12px; color: var(--ink); }
++.fiscal-item-total { margin-left: auto; }
++.fiscal-total { display: grid; align-content: end; justify-items: end; gap: 2px; color: var(--muted); font-size: 13px; font-weight: 700; }
++.fiscal-total strong { color: var(--ink); font-size: 24px; font-variant-numeric: tabular-nums; }
++@media (max-width: 900px) {
++  .fiscal-grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
++}
++@media (max-width: 640px) {
++  .fiscal-grid-4 { grid-template-columns: 1fr; }
++  .fiscal-span-2, .fiscal-cep { grid-column: auto; }
++  .fiscal-total { justify-items: start; }
++}
++.fiscal-page .sales-app-table th, .fiscal-page .sales-app-table td { padding: 12px; }
++.fiscal-page .sales-address { max-width: 200px; }
++.fiscal-page .sales-actions button { min-height: 34px; padding: 5px 10px; font-size: 13px; }
++.fiscal-search .button { white-space: nowrap; }
+diff --git a/vercel.json b/vercel.json
+index b4200f4..a074a13 100644
+--- a/vercel.json
++++ b/vercel.json
+@@ -2,6 +2,9 @@
+   "$schema": "https://openapi.vercel.sh/vercel.json",
+   "cleanUrls": false,
+   "trailingSlash": false,
++  "functions": {
++    "api/fiscal.js": { "maxDuration": 60 }
++  },
+   "headers": [
+     {
+       "source": "/(.*)",
+-- 
+2.43.0
+
