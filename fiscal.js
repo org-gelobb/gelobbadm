@@ -244,13 +244,17 @@
       badge.textContent = label;
       statusCell.append(badge);
       row.append(statusCell);
-      const actions = document.createElement('td');
-      actions.className = 'sales-actions';
+      // Botões num grupo dentro da célula, para a célula continuar sendo célula de tabela.
+      const actionsCell = document.createElement('td');
+      actionsCell.className = 'sales-actions';
+      const actions = document.createElement('div');
+      actions.className = 'sales-actions-group';
       if (note.key) {
         actions.append(actionButton('DANFE', 'pdf', note.key), actionButton('XML', 'xml', note.key));
         if (note.status === 1) actions.append(actionButton('Cancelar', 'cancel', note.key, true));
       }
-      row.append(actions);
+      actionsCell.append(actions);
+      row.append(actionsCell);
       el.body.append(row);
     });
   }

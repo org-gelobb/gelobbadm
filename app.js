@@ -705,6 +705,10 @@
     elements.sidebarNotasFiscais.hidden = !canInvoice;
     billElements.bell.hidden = !canFinance;
     billElements.sidebarLink.hidden = !canFinance;
+    billsPage.homeCard.hidden = !canFinance;
+    document.getElementById('financeDescription').textContent = canFinance
+      ? (canInvoice ? 'Selecione compras, vendas, contas a pagar ou notas fiscais.' : 'Selecione compras, vendas ou contas a pagar.')
+      : 'Acesse as notas fiscais.';
     if (!canFinance) setBillsOpen(false);
     elements.sidebarPeopleGroup.hidden = !canPeople;
     elements.sidebarSupplierGroup.hidden = !canSuppliers;
@@ -1303,6 +1307,7 @@
     finance: ['Financeiro'],
     purchases: ['Financeiro', 'Compras'],
     sales: ['Financeiro', 'Vendas'],
+    bills: ['Financeiro', 'Contas a pagar'],
     invoice: ['Financeiro', 'Notas fiscais'],
     people: ['Gestão de pessoas'],
     timesheet: ['Gestão de pessoas', 'Folha de ponto'],
@@ -1502,10 +1507,17 @@
   function salesActionButton(label, action, id, danger) {
     const button = document.createElement('button');
     button.type = 'button';
-    button.className = danger ? 'contract-end-button' : 'contract-edit-button';
+    button.className = danger ? 'bills-row-icon bills-row-delete' : 'contract-edit-button';
     button.dataset.saleAction = action;
     button.dataset.saleId = id;
-    button.textContent = label;
+    if (danger) {
+      // Ação destrutiva como ícone, para a coluna caber sem rolagem lateral.
+      button.innerHTML = '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 7h14M10 11v6m4-6v6M9 7l1-3h4l1 3M7 7l1 13h8l1-13" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+      button.setAttribute('aria-label', `${label} venda`);
+      button.title = `${label} venda`;
+    } else {
+      button.textContent = label;
+    }
     return button;
   }
 
@@ -1535,11 +1547,15 @@
       if (sale.sheetTab) sheetCell.title = sale.sheetTab;
       sheetCell.append(badge);
       row.append(sheetCell);
-      const actions = document.createElement('td');
-      actions.className = 'sales-actions';
+      // Botões num grupo dentro da célula, para a célula continuar sendo célula de tabela.
+      const actionsCell = document.createElement('td');
+      actionsCell.className = 'sales-actions';
+      const actions = document.createElement('div');
+      actions.className = 'sales-actions-group';
       if (sale.sheetStatus !== 'synced') actions.append(salesActionButton('Reenviar', 'resync', sale.id));
       actions.append(salesActionButton('Corrigir', 'edit', sale.id), salesActionButton('Excluir', 'delete', sale.id, true));
-      row.append(actions);
+      actionsCell.append(actions);
+      row.append(actionsCell);
       salesApp.body.append(row);
     });
   }
@@ -1796,7 +1812,11 @@
   });
   salesApp.refresh.addEventListener('click', () => loadSalesAppSales());
 
-  // ---------- Avisos de contas ----------
+  // ---------- Contas a pagar (tela própria; o sino mostra só o que pede atenção) ----------
+  const BILL_COLUMNS_BASE = 'id, title, amount, due_date, paid_at, paid_on, paid_amount';
+  // Sem a migração das séries, as colunas series_id/occurrence não existem: o painel volta às colunas básicas.
+  let BILL_COLUMNS = `${BILL_COLUMNS_BASE}, series_id, occurrence`;
+  const SERIES_COLUMNS = 'id, title, amount, rule, starts_on, ends_on, max_count, occurrence_offset, last_occurrence, last_due_on, active';
   const billElements = {
     bell: document.getElementById('billsBellButton'),
     badge: document.getElementById('billsBadge'),
@@ -1806,17 +1826,86 @@
     close: document.getElementById('billsCloseButton'),
     list: document.getElementById('billsList'),
     summary: document.getElementById('billsSummary'),
-    newButton: document.getElementById('billsNewButton'),
-    form: document.getElementById('billsForm'),
-    title: document.getElementById('billTitle'),
-    amount: document.getElementById('billAmount'),
-    dueDate: document.getElementById('billDueDate'),
-    formStatus: document.getElementById('billsFormStatus'),
-    cancel: document.getElementById('billsCancelButton')
+    viewAll: document.getElementById('billsViewAllButton')
   };
+  const billsPage = {
+    page: document.getElementById('billsPage'),
+    heading: document.getElementById('billsPageHeading'),
+    homeCard: document.getElementById('homeBillsButton'),
+    newButton: document.getElementById('billsPageNewButton'),
+    error: document.getElementById('billsPageError'),
+    kpiDueLabel: document.getElementById('billsKpiDueLabel'),
+    kpiDue: document.getElementById('billsKpiDue'),
+    kpiDueSub: document.getElementById('billsKpiDueSub'),
+    kpiLate: document.getElementById('billsKpiLate'),
+    kpiLateSub: document.getElementById('billsKpiLateSub'),
+    kpiPaidLabel: document.getElementById('billsKpiPaidLabel'),
+    kpiPaid: document.getElementById('billsKpiPaid'),
+    kpiPaidSub: document.getElementById('billsKpiPaidSub'),
+    editForm: document.getElementById('billEditForm'),
+    editHeading: document.getElementById('billEditHeading'),
+    editTitle: document.getElementById('billEditTitle'),
+    editAmount: document.getElementById('billEditAmount'),
+    editDueDate: document.getElementById('billEditDueDate'),
+    editPaidOn: document.getElementById('billEditPaidOn'),
+    editPaidAmount: document.getElementById('billEditPaidAmount'),
+    editPaidFields: Array.from(document.querySelectorAll('#billEditForm [data-paid-field]')),
+    editStatus: document.getElementById('billEditStatus'),
+    editCancel: document.getElementById('billEditCancel'),
+    editSubmit: document.getElementById('billEditSubmit'),
+    payForm: document.getElementById('billPayForm'),
+    payInfo: document.getElementById('billPayInfo'),
+    payDate: document.getElementById('billPayDate'),
+    payAmount: document.getElementById('billPayAmount'),
+    payStatus: document.getElementById('billPayStatus'),
+    payCancel: document.getElementById('billPayCancel'),
+    paySubmit: document.getElementById('billPaySubmit'),
+    statusFilter: document.getElementById('billsStatusFilter'),
+    monthFilter: document.getElementById('billsMonthFilter'),
+    search: document.getElementById('billsSearch'),
+    listSummary: document.getElementById('billsListSummary'),
+    actionStatus: document.getElementById('billsActionStatus'),
+    body: document.getElementById('billsTableBody'),
+    dueLabel: document.getElementById('billEditDueLabel'),
+    repeat: document.getElementById('billRepeat'),
+    repeatCustom: document.getElementById('billRepeatCustom'),
+    repeatInterval: document.getElementById('billRepeatInterval'),
+    repeatUnit: document.getElementById('billRepeatUnit'),
+    repeatWeekdaysRow: document.getElementById('billRepeatWeekdaysRow'),
+    repeatWeekdays: Array.from(document.querySelectorAll('#billRepeatWeekdays input')),
+    repeatMonthRow: document.getElementById('billRepeatMonthRow'),
+    repeatMonth: document.getElementById('billRepeatMonth'),
+    repeatModes: document.getElementById('billRepeatModes'),
+    repeatDay: document.getElementById('billRepeatDay'),
+    repeatNth: document.getElementById('billRepeatNth'),
+    repeatWeekday: document.getElementById('billRepeatWeekday'),
+    repeatBusiness: document.getElementById('billRepeatBusiness'),
+    repeatEnd: document.getElementById('billRepeatEnd'),
+    repeatEndDate: document.getElementById('billRepeatEndDate'),
+    repeatCount: document.getElementById('billRepeatCount'),
+    repeatPreview: document.getElementById('billRepeatPreview'),
+    listTab: document.getElementById('billsListTab'),
+    seriesTab: document.getElementById('billsSeriesTab'),
+    listPanel: document.getElementById('billsListPanel'),
+    seriesPanel: document.getElementById('billsSeriesPanel'),
+    seriesSummary: document.getElementById('billsSeriesSummary'),
+    seriesStatus: document.getElementById('billsSeriesStatus'),
+    seriesBody: document.getElementById('billsSeriesBody'),
+    deleteDialog: document.getElementById('billDeleteDialog'),
+    deleteText: document.getElementById('billDeleteText')
+  };
+  billsPage.repeatField = billsPage.repeat.closest('label');
   let bills = [];
   let billsLoadError = '';
+  let billsLoaded = false;
+  let editingBillId = null;
+  let payingBillId = null;
+  let billFocusReturn = null; // { id, action }: botão que abriu o formulário, para devolver o foco.
+  let billSeries = [];
+  let recurrenceAvailable = true;
+  let billsView = 'list';
   const monthShort = ['JAN', 'FEV', 'MAR', 'ABR', 'MAI', 'JUN', 'JUL', 'AGO', 'SET', 'OUT', 'NOV', 'DEZ'];
+  const monthLong = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
 
   function parseIsoDate(value) {
     const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value || '');
@@ -1831,7 +1920,303 @@
     return Math.round((due - today) / 86400000);
   }
 
+  function localIsoDate(date = new Date()) {
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+  }
+
+  function billMonthLabel(key) {
+    const [year, month] = key.split('-').map(Number);
+    return `${monthLong[month - 1]} de ${year}`;
+  }
+
+  function plural(count, singular, pluralText) {
+    return `${count} ${count === 1 ? singular : pluralText}`;
+  }
+
+  // Aceita "1.840,50", "1840,50", "1840.50", "1,840.50" e "1.840". Vazio = sem valor (null); inválido = NaN.
+  // O separador decimal é o último que aparece; o outro só vale como separador de milhar.
+  function parseMoneyInput(text) {
+    const value = String(text || '').trim().replace(/^R\$\s*/i, '').replace(/\s/g, '');
+    if (!value) return null;
+    if (!/^\d[\d.,]*$/.test(value) || /[.,]$/.test(value)) return NaN;
+    const decimal = Math.max(value.lastIndexOf(','), value.lastIndexOf('.'));
+    const separator = decimal >= 0 ? value[decimal] : '';
+    let integer = decimal >= 0 ? value.slice(0, decimal) : value;
+    let fraction = decimal >= 0 ? value.slice(decimal + 1) : '';
+    // Só um separador, repetido ou com 3 dígitos depois de ponto: é milhar ("1.840", "1.840.000").
+    if (separator && !/[.,]/.test(integer.replace(new RegExp(`\\${separator}`, 'g'), '')) &&
+        (integer.includes(separator) || (separator === '.' && fraction.length === 3))) {
+      integer = value.split(separator).join('');
+      fraction = '';
+      if (!/^\d{1,3}(\d{3})*$/.test(integer) || !value.split(separator).slice(1).every(group => group.length === 3)) return NaN;
+    }
+    const groups = integer.split(/[.,]/);
+    if (groups.length > 1 && (groups[0].length > 3 || groups.slice(1).some(group => group.length !== 3))) return NaN;
+    if (fraction.length > 2) return NaN;
+    const normalized = `${groups.join('')}${fraction ? `.${fraction}` : ''}`;
+    const amount = Number(normalized);
+    return Number.isFinite(amount) && amount < 10000000000 ? Math.round(amount * 100) / 100 : NaN;
+  }
+
+  function formatMoneyInput(amount) {
+    return amount === null || amount === undefined ? '' : Number(amount).toFixed(2).replace('.', ',');
+  }
+
+  function formatBillAmount(amount) {
+    return amount === null || amount === undefined ? '—' : money.format(Number(amount));
+  }
+
+  function billPaidAmount(bill) {
+    if (bill.paid_amount !== null && bill.paid_amount !== undefined) return Number(bill.paid_amount);
+    return bill.amount !== null && bill.amount !== undefined ? Number(bill.amount) : null;
+  }
+
+  // ---------- Recorrência: regras, dias úteis e feriados ----------
+  // Regra (bill_series.rule):
+  //   { unit: 'day' | 'week' | 'month' | 'year', interval: N,
+  //     weekdays: [0-6]                       (week; 0 = domingo)
+  //     month: 1-12                           (year)
+  //     mode: 'day' | 'last' | 'weekday' | 'business'   (month e year)
+  //     day: 1-31 (mode day), nth: 1-5 e weekday: 0-6 (mode weekday; nth 5 = último), business: 1-23 (mode business) }
+  const WEEKDAY_NAMES = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado'];
+  const WEEKDAY_PLURAL = ['domingos', 'segundas', 'terças', 'quartas', 'quintas', 'sextas', 'sábados'];
+  const NTH_LABELS = ['', '1ª', '2ª', '3ª', '4ª', 'última'];
+  const NTH_LABELS_MASC = ['', '1º', '2º', '3º', '4º', 'último'];
+  const masculineWeekday = weekday => weekday === 0 || weekday === 6; // domingo e sábado
+  const holidayCache = new Map();
+
+  function addDays(date, days) {
+    const next = new Date(date.getFullYear(), date.getMonth(), date.getDate() + days);
+    return next;
+  }
+
+  function daysInMonth(year, monthIndex) {
+    return new Date(year, monthIndex + 1, 0).getDate();
+  }
+
+  // Domingo de Páscoa (algoritmo de Meeus/Jones/Butcher).
+  function easterSunday(year) {
+    const a = year % 19, b = Math.floor(year / 100), c = year % 100, d = Math.floor(b / 4), e = b % 4;
+    const f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30;
+    const i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+    const month = Math.floor((h + l - 7 * m + 114) / 31), day = ((h + l - 7 * m + 114) % 31) + 1;
+    return new Date(year, month - 1, day);
+  }
+
+  // Feriados nacionais (fixos e móveis) e de São Paulo (capital e estado).
+  function holidaysOf(year) {
+    if (holidayCache.has(year)) return holidayCache.get(year);
+    const fixed = ['01-01', '01-25', '04-21', '05-01', '07-09', '09-07', '10-12', '11-02', '11-15', '11-20', '12-25'];
+    const easter = easterSunday(year);
+    const mobile = [-48, -47, -2, 60].map(offset => localIsoDate(addDays(easter, offset))); // Carnaval (2), Sexta-feira Santa, Corpus Christi
+    const set = new Set([...fixed.map(day => `${year}-${day}`), ...mobile]);
+    holidayCache.set(year, set);
+    return set;
+  }
+
+  function isBusinessDay(date) {
+    const weekday = date.getDay();
+    return weekday !== 0 && weekday !== 6 && !holidaysOf(date.getFullYear()).has(localIsoDate(date));
+  }
+
+  // Data dentro do mês conforme o modo da regra. Dia que não existe vai para o último dia do mês.
+  function dateInMonth(rule, year, monthIndex) {
+    const last = daysInMonth(year, monthIndex);
+    if (rule.mode === 'last') return new Date(year, monthIndex, last);
+    if (rule.mode === 'weekday') {
+      if (rule.nth >= 5) {
+        const end = new Date(year, monthIndex, last);
+        return addDays(end, -((end.getDay() - rule.weekday + 7) % 7));
+      }
+      const first = new Date(year, monthIndex, 1);
+      return addDays(first, ((rule.weekday - first.getDay() + 7) % 7) + (rule.nth - 1) * 7);
+    }
+    if (rule.mode === 'business') {
+      let count = 0;
+      let lastBusiness = null;
+      for (let day = 1; day <= last; day += 1) {
+        const date = new Date(year, monthIndex, day);
+        if (!isBusinessDay(date)) continue;
+        count += 1;
+        lastBusiness = date;
+        if (count === rule.business) return date;
+      }
+      return lastBusiness; // pediu um dia útil além dos que o mês tem: fica no último dia útil
+    }
+    return new Date(year, monthIndex, Math.min(rule.day || 1, last));
+  }
+
+  // Datas da regra a partir de startsOn (inclusive), em ordem. Se o primeiro período (semana, mês ou ano
+  // de startsOn) não tem data a partir de startsOn, a contagem começa no período seguinte, e o intervalo
+  // vale dali em diante. Limite de segurança contra laços longos.
+  function* ruleDates(rule, startsOn) {
+    const start = parseIsoDate(startsOn);
+    if (!start) return;
+    const interval = Math.max(1, Math.floor(rule.interval || 1));
+    if (rule.unit === 'day') {
+      for (let period = 0; period < 5000; period += 1) yield addDays(start, period * interval);
+      return;
+    }
+    const weekdays = [...new Set(rule.weekdays && rule.weekdays.length ? rule.weekdays : [start.getDay()])].sort((a, b) => a - b);
+    const datesOf = index => {
+      if (rule.unit === 'week') {
+        const weekStart = addDays(start, -start.getDay() + index * 7);
+        return weekdays.map(weekday => addDays(weekStart, weekday));
+      }
+      if (rule.unit === 'year') return [dateInMonth(rule, start.getFullYear() + index, (rule.month || start.getMonth() + 1) - 1)];
+      return [dateInMonth(rule, start.getFullYear(), start.getMonth() + index)]; // mês "corrido": o Date ajusta o ano
+    };
+    const shift = datesOf(0).some(date => date >= start) ? 0 : 1;
+    for (let period = 0; period < 5000; period += 1) {
+      for (const date of datesOf(shift + period * interval)) {
+        if (date >= start) yield date;
+      }
+    }
+  }
+
+  // Vencimento da ocorrência número `occurrence` da série (contando a partir de occurrence_offset).
+  function seriesOccurrenceDate(series, occurrence) {
+    const index = occurrence - (series.occurrence_offset || 0);
+    if (index < 1) return null;
+    let count = 0;
+    for (const date of ruleDates(series.rule, series.starts_on)) {
+      count += 1;
+      if (count === index) return localIsoDate(date);
+    }
+    return null;
+  }
+
+  function seriesAllows(series, occurrence, dueDate) {
+    if (!series.active) return false;
+    if (series.max_count && occurrence > series.max_count) return false;
+    return !(series.ends_on && dueDate > series.ends_on);
+  }
+
+  function describeRule(rule) {
+    const n = Math.max(1, Math.floor(rule.interval || 1));
+    const every = (singular, pluralText, feminine) => n === 1 ? `${feminine ? 'Toda' : 'Todo'} ${singular}` : `A cada ${n} ${pluralText}`;
+    const monthPart = () => {
+      if (rule.mode === 'last') return 'no último dia';
+      if (rule.mode === 'weekday') {
+        const masc = masculineWeekday(Number(rule.weekday));
+        return `${masc ? 'no' : 'na'} ${(masc ? NTH_LABELS_MASC : NTH_LABELS)[Math.min(5, rule.nth)]} ${WEEKDAY_NAMES[rule.weekday]}`;
+      }
+      if (rule.mode === 'business') return `no ${rule.business}º dia útil`;
+      return `no dia ${rule.day}`;
+    };
+    if (rule.unit === 'day') return n === 1 ? 'Todo dia' : `A cada ${n} dias`;
+    if (rule.unit === 'week') {
+      const days = [...new Set(rule.weekdays || [])].sort((a, b) => a - b).map(day => WEEKDAY_PLURAL[day]);
+      const list = days.length > 1 ? `${days.slice(0, -1).join(', ')} e ${days[days.length - 1]}` : days[0] || '';
+      return `${every('semana', 'semanas', true)}${list ? ` (${list})` : ''}`;
+    }
+    if (rule.unit === 'month') return `${every('mês', 'meses')} ${monthPart()}`;
+    const month = monthLong[(rule.month || 1) - 1];
+    if (rule.mode === 'day') return `${every('ano', 'anos')} em ${Math.min(rule.day, new Date(2024, rule.month || 1, 0).getDate())} de ${month}`;
+    return `${every('ano', 'anos')} em ${month}, ${monthPart()}`;
+  }
+
+  function describeSeriesEnd(series) {
+    if (!series.active) return series.last_due_on ? `Repetição parada (última conta em ${formatIsoDate(series.last_due_on)})` : 'Repetição parada';
+    if (series.max_count) return `${plural(series.max_count, 'vez', 'vezes')} (${series.last_occurrence} de ${series.max_count})`;
+    if (series.ends_on) return `Até ${formatIsoDate(series.ends_on)}`;
+    return 'Sem data para terminar';
+  }
+
+  function seriesById(id) {
+    return billSeries.find(series => series.id === id) || null;
+  }
+
+  function latestSeriesBill(series) {
+    return bills
+      .filter(bill => bill.series_id === series.id)
+      .reduce((latest, bill) => (!latest || bill.occurrence > latest.occurrence ? bill : latest), null);
+  }
+
+  // Valor das próximas contas: o da conta mais recente da série (pode ter sido corrigido), ou o da série.
+  function seriesAmount(series) {
+    const latest = latestSeriesBill(series);
+    return latest ? latest.amount : series.amount;
+  }
+
+  // Próximas ocorrências que ainda não viraram conta.
+  function* seriesUpcoming(series) {
+    if (!series.active) return;
+    let count = 0;
+    for (const date of ruleDates(series.rule, series.starts_on)) {
+      count += 1;
+      const occurrence = (series.occurrence_offset || 0) + count;
+      if (occurrence <= series.last_occurrence) continue;
+      const due = localIsoDate(date);
+      if (!seriesAllows(series, occurrence, due)) return;
+      yield { occurrence, due };
+    }
+  }
+
+  function nextUpcoming(series) {
+    for (const item of seriesUpcoming(series)) return item;
+    return null;
+  }
+
+  // Contas previstas de um mês: calculadas pelas regras, ainda não criadas. Não podem ser pagas.
+  function forecastBills(month) {
+    if (!month || !recurrenceAvailable) return [];
+    const list = [];
+    billSeries.forEach(series => {
+      for (const item of seriesUpcoming(series)) {
+        const key = item.due.slice(0, 7);
+        if (key > month) break;
+        if (key === month) {
+          list.push({
+            id: `prevista-${series.id}-${item.occurrence}`, forecast: true, series_id: series.id, occurrence: item.occurrence,
+            title: series.title, amount: seriesAmount(series), due_date: item.due, paid_at: null
+          });
+        }
+      }
+    });
+    return list;
+  }
+
+  // Cria a próxima conta de cada série quando a atual é paga ou vence (o que vier primeiro).
+  // Se o painel ficou fechado por um tempo, cria as que faltam em sequência. Devolve true se outra
+  // pessoa criou alguma conta no meio do caminho (aí é preciso recarregar).
+  async function ensureSeriesOccurrences() {
+    if (!recurrenceAvailable) return false;
+    let needsReload = false;
+    for (const series of billSeries) {
+      for (let guard = 0; guard < 60 && series.active; guard += 1) {
+        const last = series.last_occurrence;
+        if (last > 0) {
+          const lastBill = bills.find(bill => bill.series_id === series.id && bill.occurrence === last);
+          const ready = lastBill
+            ? Boolean(lastBill.paid_at) || daysUntil(lastBill.due_date) < 0
+            : !series.last_due_on || daysUntil(series.last_due_on) < 0;
+          if (!ready) break;
+        }
+        const occurrence = last + 1;
+        const due = seriesOccurrenceDate(series, occurrence);
+        if (!due || !seriesAllows(series, occurrence, due)) break;
+        const { data, error } = await supabaseClient.rpc('create_bill_occurrence', {
+          p_series_id: series.id, p_occurrence: occurrence, p_due_date: due
+        });
+        if (error) {
+          console.error('Contas a pagar: falha ao criar a próxima conta da série', error);
+          break;
+        }
+        if (!data || !data.id) {
+          needsReload = true;
+          break;
+        }
+        bills.push(data);
+        series.last_occurrence = occurrence;
+        series.last_due_on = due;
+      }
+    }
+    return needsReload;
+  }
+
   function billStatus(bill) {
+    if (bill.forecast) return { text: 'Prevista', tone: 'forecast' };
     if (bill.paid_at) return { text: 'Paga', tone: 'paid' };
     const days = daysUntil(bill.due_date);
     if (days < 0) return { text: days === -1 ? 'Venceu ontem' : `Vencida há ${-days} dias`, tone: 'late' };
@@ -1840,13 +2225,54 @@
     return { text: `Vence em ${days} dias`, tone: days <= 7 ? 'soon' : 'later' };
   }
 
+  // Regra da série no formato do Google Agenda (RRULE), a partir do vencimento desta conta.
+  // Devolve null quando não dá para repetir lá: regra por dia útil (o Google não conhece feriados)
+  // ou quando esta é a última conta da série.
+  const RRULE_DAYS = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
+  function seriesRRule(series, bill) {
+    const rule = series && series.active ? series.rule : null;
+    if (!rule || rule.mode === 'business') return null;
+    // Dia 29, 30 ou 31: no mês que não tem esse dia, vale o último (como no painel).
+    const monthDay = day => day >= 29
+      ? `BYMONTHDAY=${Array.from({ length: day - 27 }, (_, index) => 28 + index).join(',')};BYSETPOS=-1`
+      : `BYMONTHDAY=${day}`;
+    const interval = Math.max(1, Math.floor(rule.interval || 1));
+    const parts = [`FREQ=${{ day: 'DAILY', week: 'WEEKLY', month: 'MONTHLY', year: 'YEARLY' }[rule.unit]}`];
+    if (interval > 1) parts.push(`INTERVAL=${interval}`);
+    if (rule.unit === 'week') {
+      const days = [...new Set(rule.weekdays && rule.weekdays.length ? rule.weekdays : [parseIsoDate(bill.due_date).getDay()])].sort((a, b) => a - b);
+      parts.push('WKST=SU', `BYDAY=${days.map(day => RRULE_DAYS[day]).join(',')}`);
+    }
+    if (rule.unit === 'year') parts.push(`BYMONTH=${rule.month}`);
+    if (rule.unit === 'month' || rule.unit === 'year') {
+      if (rule.mode === 'last') parts.push('BYMONTHDAY=-1');
+      else if (rule.mode === 'weekday') parts.push(`BYDAY=${rule.nth >= 5 ? -1 : rule.nth}${RRULE_DAYS[rule.weekday]}`);
+      else parts.push(monthDay(rule.day));
+    }
+    if (series.max_count && bill.occurrence) {
+      const left = series.max_count - bill.occurrence + 1;
+      if (left <= 1) return null;
+      parts.push(`COUNT=${left}`);
+    } else if (series.ends_on) {
+      if (series.ends_on <= bill.due_date) return null;
+      parts.push(`UNTIL=${series.ends_on.replace(/-/g, '')}`);
+    }
+    return `RRULE:${parts.join(';')}`;
+  }
+
   function googleCalendarUrl(bill) {
     const due = parseIsoDate(bill.due_date);
     const next = new Date(due);
     next.setDate(next.getDate() + 1);
     const compact = date => `${date.getFullYear()}${String(date.getMonth() + 1).padStart(2, '0')}${String(date.getDate()).padStart(2, '0')}`;
+    const series = bill.series_id ? seriesById(bill.series_id) : null;
+    const recur = seriesRRule(series, bill);
     const details = [
       bill.amount !== null && bill.amount !== undefined ? `Valor: ${money.format(Number(bill.amount))}` : '',
+      recur ? `Repete: ${describeRule(series.rule).toLocaleLowerCase('pt-BR')}. Confira o valor no painel a cada mês.` : '',
+      series && series.active && series.rule.mode === 'business'
+        ? 'Esta conta vence por dia útil, e o Google Agenda não conhece os feriados: adicione o lembrete de cada conta quando ela aparecer no painel.'
+        : '',
       'Aviso criado no Painel Gelo BB.'
     ].filter(Boolean).join('\n');
     const params = new URLSearchParams({
@@ -1855,16 +2281,29 @@
       dates: `${compact(due)}/${compact(next)}`,
       details
     });
+    if (recur) params.set('recur', recur);
     return `https://calendar.google.com/calendar/render?${params.toString()}`;
   }
 
-  function billsNeedingAttention() {
-    return bills.filter(bill => !bill.paid_at && daysUntil(bill.due_date) <= 7).length;
+  function calendarLink(bill, className) {
+    const link = document.createElement('a');
+    link.className = className;
+    link.href = googleCalendarUrl(bill);
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.textContent = 'Agenda';
+    const repeats = Boolean(seriesRRule(bill.series_id ? seriesById(bill.series_id) : null, bill));
+    link.title = repeats ? 'Adicionar à Google Agenda (evento que se repete)' : 'Adicionar à Google Agenda';
+    link.setAttribute('aria-label', `${link.title}, abre em nova aba: ${bill.title}`);
+    return link;
   }
 
-  function renderBills() {
-    const attention = billsNeedingAttention();
-    const pending = bills.filter(bill => !bill.paid_at).length;
+  function needsAttention(bill) {
+    return !bill.paid_at && daysUntil(bill.due_date) <= 7;
+  }
+
+  function renderBillsBadges() {
+    const attention = billsLoadError ? 0 : bills.filter(needsAttention).length;
     [billElements.badge, billElements.sidebarBadge].forEach(badge => {
       badge.hidden = attention === 0;
       badge.textContent = String(attention);
@@ -1872,29 +2311,24 @@
     billElements.bell.setAttribute('aria-label', attention
       ? `Avisos de contas, ${attention} ${attention === 1 ? 'precisa' : 'precisam'} de atenção`
       : 'Avisos de contas');
+  }
+
+  // Sino: só vencidas e as que vencem nos próximos 7 dias.
+  function renderBellList() {
+    const pending = bills.filter(bill => !bill.paid_at).length;
     billElements.summary.textContent = billsLoadError
       ? ''
-      : pending === 0 ? 'Nenhuma conta pendente.' : `${pending} ${pending === 1 ? 'conta pendente' : 'contas pendentes'}`;
-
+      : pending === 0 ? 'Nenhuma conta pendente.' : `${plural(pending, 'conta pendente', 'contas pendentes')} no total`;
     billElements.list.replaceChildren();
-    if (billsLoadError) {
+    const empty = text => {
       const item = document.createElement('li');
       item.className = 'bills-empty';
-      item.textContent = billsLoadError;
+      item.textContent = text;
       billElements.list.append(item);
-      return;
-    }
-    const recentPaidLimit = Date.now() - 30 * 86400000;
-    const visible = bills
-      .filter(bill => !bill.paid_at || new Date(bill.paid_at).getTime() >= recentPaidLimit)
-      .sort((a, b) => (Boolean(a.paid_at) - Boolean(b.paid_at)) || a.due_date.localeCompare(b.due_date));
-    if (visible.length === 0) {
-      const item = document.createElement('li');
-      item.className = 'bills-empty';
-      item.textContent = 'Nenhuma conta cadastrada. Use “Nova conta” para criar o primeiro aviso.';
-      billElements.list.append(item);
-      return;
-    }
+    };
+    if (billsLoadError) return empty(billsLoadError);
+    const visible = bills.filter(needsAttention).sort((a, b) => a.due_date.localeCompare(b.due_date));
+    if (visible.length === 0) return empty('Nenhuma conta pede atenção agora.');
     visible.forEach(bill => {
       const status = billStatus(bill);
       const due = parseIsoDate(bill.due_date);
@@ -1927,164 +2361,1150 @@
       const paidButton = document.createElement('button');
       paidButton.type = 'button';
       paidButton.className = 'bills-paid-button';
-      paidButton.dataset.billPaid = bill.id;
-      paidButton.setAttribute('aria-pressed', String(Boolean(bill.paid_at)));
-      paidButton.textContent = bill.paid_at ? 'Desfazer' : 'Paga';
-      paidButton.setAttribute('aria-label', `${bill.paid_at ? 'Marcar como não paga' : 'Marcar como paga'}: ${bill.title}`);
-      actions.append(paidButton);
-      if (!bill.paid_at) {
-        const calendarLink = document.createElement('a');
-        calendarLink.className = 'bills-calendar-link';
-        calendarLink.href = googleCalendarUrl(bill);
-        calendarLink.target = '_blank';
-        calendarLink.rel = 'noopener noreferrer';
-        calendarLink.textContent = 'Agenda';
-        calendarLink.title = 'Adicionar à Google Agenda';
-        calendarLink.setAttribute('aria-label', `Adicionar à Google Agenda: ${bill.title}`);
-        actions.append(calendarLink);
-      }
-      const deleteButton = document.createElement('button');
-      deleteButton.type = 'button';
-      deleteButton.className = 'bills-icon-button bills-delete';
-      deleteButton.dataset.billDelete = bill.id;
-      deleteButton.setAttribute('aria-label', `Excluir conta: ${bill.title}`);
-      deleteButton.title = 'Excluir';
-      deleteButton.innerHTML = '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 7h14M10 11v6m4-6v6M9 7l1-3h4l1 3M7 7l1 13h8l1-13" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-      actions.append(deleteButton);
+      paidButton.dataset.billPay = bill.id;
+      paidButton.textContent = 'Paga';
+      paidButton.setAttribute('aria-label', `Registrar pagamento: ${bill.title}`);
+      actions.append(paidButton, calendarLink(bill, 'bills-calendar-link'));
 
       item.append(dateTile, text, actions);
       billElements.list.append(item);
     });
   }
 
-  async function loadBills() {
-    billsLoadError = '';
+  function setKpi(label, value, sub, labelText, valueText, subText) {
+    if (label) label.textContent = labelText;
+    value.textContent = valueText;
+    sub.textContent = subText;
+  }
+
+  function withMissingValues(text, missing) {
+    return missing ? `${text} · ${plural(missing, 'sem valor', 'sem valor')}` : text;
+  }
+
+  function renderBillsKpis() {
+    const currentMonth = localIsoDate().slice(0, 7);
+    const month = billsPage.monthFilter.value || currentMonth;
+    const isCurrent = month === currentMonth;
+    billsPage.kpiDueLabel.textContent = isCurrent ? 'A vencer neste mês' : `A vencer em ${billMonthLabel(month)}`;
+    billsPage.kpiPaidLabel.textContent = isCurrent ? 'Pagas neste mês' : `Pagas em ${billMonthLabel(month)}`;
+    if (billsLoadError) {
+      [billsPage.kpiDue, billsPage.kpiLate, billsPage.kpiPaid].forEach(node => { node.textContent = '—'; });
+      [billsPage.kpiDueSub, billsPage.kpiLateSub, billsPage.kpiPaidSub].forEach(node => { node.textContent = 'Sem dados'; });
+      return;
+    }
+    const sum = list => list.reduce((total, value) => total + (value === null || value === undefined ? 0 : Number(value)), 0);
+
+    // Só as que ainda não venceram: as vencidas têm card próprio e não entram duas vezes.
+    // Previstas (séries ainda sem conta criada) entram quando o mês é filtrado.
+    const forecasts = billsPage.monthFilter.value ? forecastBills(month).filter(bill => daysUntil(bill.due_date) >= 0) : [];
+    const due = bills.filter(bill => !bill.paid_at && bill.due_date.slice(0, 7) === month && daysUntil(bill.due_date) >= 0).concat(forecasts);
+    const dueText = due.length ? plural(due.length, 'conta a vencer', 'contas a vencer') : 'Nenhuma conta a vencer';
+    setKpi(billsPage.kpiDueLabel, billsPage.kpiDue, billsPage.kpiDueSub,
+      isCurrent ? 'A vencer neste mês' : `A vencer em ${billMonthLabel(month)}`,
+      money.format(sum(due.map(bill => bill.amount))),
+      withMissingValues(forecasts.length ? `${dueText} (${plural(forecasts.length, 'prevista', 'previstas')})` : dueText,
+        due.filter(bill => bill.amount === null || bill.amount === undefined).length));
+
+    const late = bills.filter(bill => !bill.paid_at && daysUntil(bill.due_date) < 0);
+    const oldest = late.reduce((min, bill) => Math.min(min, daysUntil(bill.due_date)), 0);
+    setKpi(null, billsPage.kpiLate, billsPage.kpiLateSub, '',
+      money.format(sum(late.map(bill => bill.amount))),
+      late.length
+        ? withMissingValues(`${plural(late.length, 'conta', 'contas')} · a mais antiga há ${plural(-oldest, 'dia', 'dias')}`,
+          late.filter(bill => bill.amount === null || bill.amount === undefined).length)
+        : 'Nenhuma conta vencida');
+    billsPage.kpiLate.closest('.kpi').classList.toggle('has-late', late.length > 0);
+
+    const paid = bills.filter(bill => bill.paid_at && (bill.paid_on || '').slice(0, 7) === month);
+    setKpi(billsPage.kpiPaidLabel, billsPage.kpiPaid, billsPage.kpiPaidSub,
+      isCurrent ? 'Pagas neste mês' : `Pagas em ${billMonthLabel(month)}`,
+      money.format(sum(paid.map(billPaidAmount))),
+      paid.length
+        ? withMissingValues(plural(paid.length, 'conta paga', 'contas pagas'), paid.filter(bill => billPaidAmount(bill) === null).length)
+        : 'Nenhuma conta paga');
+  }
+
+  function renderBillsMonthOptions() {
+    const select = billsPage.monthFilter;
+    const selected = select.value;
+    const months = new Set(bills.map(bill => bill.due_date.slice(0, 7)));
+    months.add(localIsoDate().slice(0, 7));
+    if (recurrenceAvailable && billSeries.some(series => series.active)) {
+      const today = new Date();
+      for (let ahead = 1; ahead <= 12; ahead += 1) months.add(localIsoDate(new Date(today.getFullYear(), today.getMonth() + ahead, 1)).slice(0, 7));
+    }
+    if (selected) months.add(selected);
+    const options = [...months].sort().reverse().map(key => {
+      const option = document.createElement('option');
+      option.value = key;
+      const label = billMonthLabel(key);
+      option.textContent = label.charAt(0).toLocaleUpperCase('pt-BR') + label.slice(1);
+      return option;
+    });
+    const all = document.createElement('option');
+    all.value = '';
+    all.textContent = 'Todos os meses';
+    select.replaceChildren(all, ...options);
+    select.value = selected;
+  }
+
+  function normalizeSearch(text) {
+    return String(text || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLocaleLowerCase('pt-BR').trim();
+  }
+
+  function filteredBills() {
+    const status = billsPage.statusFilter.value;
+    const month = billsPage.monthFilter.value;
+    const query = normalizeSearch(billsPage.search.value);
+    const forecasts = status === 'pending' || status === 'all' ? forecastBills(month) : [];
+    return bills.concat(forecasts)
+      .filter(bill => {
+        if (status === 'pending' && bill.paid_at) return false;
+        if (status === 'late' && (bill.paid_at || daysUntil(bill.due_date) >= 0)) return false;
+        if (status === 'paid' && !bill.paid_at) return false;
+        if (month && bill.due_date.slice(0, 7) !== month) return false;
+        return !query || normalizeSearch(bill.title).includes(query);
+      })
+      .sort((a, b) => {
+        if (Boolean(a.paid_at) !== Boolean(b.paid_at)) return a.paid_at ? 1 : -1;
+        if (a.paid_at) return (b.paid_on || '').localeCompare(a.paid_on || '') || b.due_date.localeCompare(a.due_date);
+        return a.due_date.localeCompare(b.due_date);
+      });
+  }
+
+  const BILL_ICONS = {
+    calendar: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="2" stroke="currentColor" stroke-width="1.7"/><path d="M3.5 9.5h17M8 3v4m8-4v4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>',
+    trash: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 7h14M10 11v6m4-6v6M9 7l1-3h4l1 3M7 7l1 13h8l1-13" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+  };
+
+  // Nome da conta e, para contas de série, "Parcela 3 de 12" ou a regra.
+  function billNameBlock(bill) {
+    const block = document.createElement('span');
+    block.className = 'bills-row-name';
+    const name = document.createElement('span');
+    name.textContent = bill.title;
+    block.append(name);
+    const series = bill.series_id ? seriesById(bill.series_id) : null;
+    if (bill.forecast) {
+      const meta = document.createElement('span');
+      meta.className = 'bills-row-meta';
+      meta.textContent = `${series && series.max_count ? `Parcela ${bill.occurrence} de ${series.max_count} · ` : ''}será criada quando a anterior for paga ou vencer`;
+      block.append(meta);
+    } else if (series) {
+      const meta = document.createElement('span');
+      meta.className = 'bills-row-meta';
+      meta.textContent = series.max_count && bill.occurrence
+        ? `Parcela ${bill.occurrence} de ${series.max_count}`
+        : bill.paid_at || !series.active ? 'Recorrente' : `Recorrente · ${describeRule(series.rule).toLocaleLowerCase('pt-BR')}`;
+      block.append(meta);
+    }
+    return block;
+  }
+
+  function billActionButton(label, action, bill, className) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = className;
+    button.dataset.billAction = action;
+    button.dataset.billId = bill.id;
+    button.textContent = label;
+    button.setAttribute('aria-label', `${label}: ${bill.title}`);
+    return button;
+  }
+
+  function renderBillsTable() {
+    const body = billsPage.body;
+    body.replaceChildren();
+    const emptyRow = text => {
+      const row = body.insertRow();
+      const cell = row.insertCell();
+      cell.className = 'empty-row';
+      cell.colSpan = 6;
+      cell.textContent = text;
+    };
+    if (billsLoadError) {
+      billsPage.listSummary.textContent = '—';
+      emptyRow('Não foi possível carregar as contas.');
+      return;
+    }
+    if (!billsLoaded) {
+      billsPage.listSummary.textContent = 'Carregando…';
+      emptyRow('Carregando…');
+      return;
+    }
+    const visible = filteredBills();
+    const total = visible.reduce((sum, bill) => sum + (bill.paid_at ? (billPaidAmount(bill) || 0) : Number(bill.amount || 0)), 0);
+    billsPage.listSummary.textContent = visible.length
+      ? `${plural(visible.length, 'conta', 'contas')} · ${money.format(total)}`
+      : 'Nenhuma conta neste filtro';
+    if (!visible.length) {
+      emptyRow(bills.length
+        ? 'Nenhuma conta encontrada com esses filtros.'
+        : 'Nenhuma conta cadastrada. Use “Nova conta” para criar a primeira.');
+      if (bills.length) {
+        const clear = document.createElement('button');
+        clear.type = 'button';
+        clear.className = 'button bills-clear-filters';
+        clear.dataset.billsClearFilters = '';
+        clear.textContent = 'Limpar filtros';
+        body.querySelector('.empty-row').append(document.createElement('br'), clear);
+      }
+      return;
+    }
+    visible.forEach(bill => {
+      const status = billStatus(bill);
+      const row = body.insertRow();
+      row.className = `bills-row tone-${status.tone}`;
+      row.dataset.billRow = bill.id;
+      if (bill.id === editingBillId || bill.id === payingBillId) row.classList.add('is-active');
+      const statusBadge = () => {
+        const badge = document.createElement('span');
+        badge.className = `bills-status tone-${status.tone}`;
+        badge.textContent = status.text;
+        return badge;
+      };
+      const titleCell = row.insertCell();
+      titleCell.className = 'bills-row-title';
+      titleCell.append(billNameBlock(bill));
+      const inlineBadge = statusBadge();
+      inlineBadge.classList.add('bills-status-inline');
+      inlineBadge.setAttribute('aria-hidden', 'true');
+      titleCell.append(inlineBadge);
+      row.insertCell().textContent = formatIsoDate(bill.due_date);
+      const amountCell = row.insertCell();
+      amountCell.className = 'amount';
+      if (bill.amount === null || bill.amount === undefined) {
+        const none = document.createElement('span');
+        none.className = 'bills-no-amount';
+        none.textContent = 'Sem valor';
+        amountCell.append(none);
+      } else {
+        amountCell.textContent = money.format(Number(bill.amount));
+      }
+      const statusCell = row.insertCell();
+      statusCell.className = 'bills-status-cell';
+      statusCell.append(statusBadge());
+      const paymentCell = row.insertCell();
+      paymentCell.className = 'bills-payment';
+      if (bill.forecast) {
+        paymentCell.textContent = '—';
+        paymentCell.classList.add('is-empty');
+      } else if (bill.paid_at) {
+        const paidAmount = billPaidAmount(bill);
+        paymentCell.textContent = [bill.paid_on ? formatIsoDate(bill.paid_on) : '', paidAmount === null ? '' : money.format(paidAmount)]
+          .filter(Boolean).join(' · ') || 'Paga';
+      } else {
+        paymentCell.textContent = '—';
+        paymentCell.classList.add('is-empty');
+      }
+      // Os botões ficam num grupo dentro da célula: a célula continua sendo célula de tabela
+      // (estica na altura da linha, centraliza e recebe o fundo do hover).
+      const actionsTd = row.insertCell();
+      actionsTd.className = 'bills-row-actions';
+      const actionsCell = document.createElement('div');
+      actionsCell.className = 'bills-actions-group';
+      actionsTd.append(actionsCell);
+      if (bill.forecast) {
+        row.classList.add('is-forecast');
+        actionsTd.classList.add('is-empty');
+        return;
+      }
+      actionsCell.append(bill.paid_at
+        ? billActionButton('Desmarcar', 'undo', bill, 'contract-edit-button')
+        : billActionButton('Marcar paga', 'pay', bill, 'contract-edit-button bills-pay-button'));
+      actionsCell.append(billActionButton('Editar', 'edit', bill, 'contract-edit-button'));
+      if (!bill.paid_at) {
+        const agenda = calendarLink(bill, 'bills-row-icon bills-agenda-link');
+        agenda.innerHTML = BILL_ICONS.calendar;
+        actionsCell.append(agenda);
+      }
+      const remove = billActionButton('Excluir', 'delete', bill, 'bills-row-icon bills-row-delete');
+      remove.innerHTML = BILL_ICONS.trash;
+      remove.title = 'Excluir conta';
+      actionsCell.append(remove);
+    });
+  }
+
+  function seriesState(series) {
+    if (!series.active) return { text: 'Parada', tone: 'stopped' };
+    const pending = bills.some(bill => bill.series_id === series.id && !bill.paid_at);
+    if (!pending && !nextUpcoming(series)) return { text: 'Encerrada', tone: 'paid' };
+    return { text: 'Ativa', tone: 'active' };
+  }
+
+  function renderSeriesTable() {
+    const body = billsPage.seriesBody;
+    body.replaceChildren();
+    const emptyRow = text => {
+      const cell = body.insertRow().insertCell();
+      cell.className = 'empty-row';
+      cell.colSpan = 6;
+      cell.textContent = text;
+    };
+    if (billsLoadError || !billsLoaded) {
+      billsPage.seriesSummary.textContent = '—';
+      emptyRow(billsLoadError ? 'Não foi possível carregar as contas.' : 'Carregando…');
+      return;
+    }
+    const states = new Map(billSeries.map(series => [series.id, seriesState(series)]));
+    const running = billSeries.filter(series => states.get(series.id).text === 'Ativa').length;
+    billsPage.seriesSummary.textContent = billSeries.length
+      ? `${plural(running, 'ativa', 'ativas')} · ${plural(billSeries.length - running, 'parada ou encerrada', 'paradas ou encerradas')}`
+      : 'Nenhuma conta recorrente';
+    if (!billSeries.length) {
+      emptyRow('Nenhuma conta recorrente. Ao criar ou editar uma conta, escolha uma opção em “Repetir”.');
+      return;
+    }
+    const order = { Ativa: 0, Parada: 1, Encerrada: 2 };
+    [...billSeries]
+      .sort((a, b) => order[states.get(a.id).text] - order[states.get(b.id).text] || a.title.localeCompare(b.title, 'pt-BR'))
+      .forEach(series => {
+        const state = states.get(series.id);
+        const row = body.insertRow();
+        row.className = 'bills-row';
+        row.dataset.seriesRow = series.id;
+        const badge = () => {
+          const node = document.createElement('span');
+          node.className = `bills-status tone-${state.tone}`;
+          node.textContent = state.text;
+          return node;
+        };
+        const titleCell = row.insertCell();
+        titleCell.className = 'bills-row-title';
+        const name = document.createElement('span');
+        name.className = 'bills-row-name';
+        const nameText = document.createElement('span');
+        nameText.textContent = series.title;
+        const amount = document.createElement('span');
+        amount.className = 'bills-row-meta';
+        const value = seriesAmount(series);
+        amount.textContent = value === null || value === undefined ? 'Sem valor' : money.format(Number(value));
+        name.append(nameText, amount);
+        const inline = badge();
+        inline.classList.add('bills-status-inline');
+        inline.setAttribute('aria-hidden', 'true');
+        titleCell.append(name, inline);
+        row.insertCell().textContent = describeRule(series.rule);
+        const nextPending = bills
+          .filter(bill => bill.series_id === series.id && !bill.paid_at)
+          .sort((a, b) => a.due_date.localeCompare(b.due_date))[0];
+        const upcoming = nextPending ? null : nextUpcoming(series);
+        row.insertCell().textContent = nextPending
+          ? formatIsoDate(nextPending.due_date)
+          : upcoming ? `${formatIsoDate(upcoming.due)} (prevista)` : '—';
+        row.insertCell().textContent = describeSeriesEnd(series);
+        const stateCell = row.insertCell();
+        stateCell.className = 'bills-status-cell';
+        stateCell.append(badge());
+        const actionsTd = row.insertCell();
+        actionsTd.className = 'bills-row-actions';
+        const actions = document.createElement('div');
+        actions.className = 'bills-actions-group';
+        actionsTd.append(actions);
+        const latest = latestSeriesBill(series);
+        if (latest) {
+          const edit = billActionButton('Editar', 'edit', latest, 'contract-edit-button');
+          edit.dataset.seriesAction = 'edit';
+          edit.setAttribute('aria-label', `Editar repetição: ${series.title}`);
+          actions.append(edit);
+        }
+        if (series.active && state.text === 'Ativa') {
+          const stop = document.createElement('button');
+          stop.type = 'button';
+          stop.className = 'contract-end-button';
+          stop.dataset.seriesAction = 'stop';
+          stop.dataset.seriesId = series.id;
+          stop.textContent = 'Parar';
+          stop.setAttribute('aria-label', `Parar repetição: ${series.title}`);
+          actions.append(stop);
+        }
+        if (!actions.childElementCount) actionsTd.classList.add('is-empty');
+      });
+  }
+
+  function setBillsView(view) {
+    billsView = view === 'series' && recurrenceAvailable ? 'series' : 'list';
+    [[billsPage.listTab, billsPage.listPanel, 'list'], [billsPage.seriesTab, billsPage.seriesPanel, 'series']].forEach(([tab, panel, key]) => {
+      const selected = billsView === key;
+      tab.setAttribute('aria-selected', String(selected));
+      tab.tabIndex = selected ? 0 : -1;
+      panel.hidden = !selected;
+    });
+    // Filtros e totais valem só para a lista de contas.
+    billsPage.page.querySelector('.bills-toolbar').hidden = billsView === 'series';
+    billsPage.page.querySelector('.bills-kpis').hidden = billsView === 'series';
+  }
+
+  function renderBillsPage() {
+    billsPage.newButton.disabled = Boolean(billsLoadError) || !billsLoaded;
+    billsPage.error.hidden = !billsLoadError;
+    billsPage.error.textContent = billsLoadError;
+    billsPage.seriesTab.hidden = !recurrenceAvailable;
+    setBillsView(billsView);
+    renderBillsMonthOptions();
+    renderBillsKpis();
+    renderBillsTable();
+    renderSeriesTable();
+  }
+
+  function renderBills() {
+    renderBillsBadges();
+    renderBellList();
+    renderBillsPage();
+  }
+
+  async function loadBills({ ensure = true } = {}) {
+    const fetchBills = columns => supabaseClient
+      .from('bill_reminders')
+      .select(columns)
+      .order('due_date', { ascending: true })
+      .limit(2000);
     try {
-      const { data, error } = await supabaseClient
-        .from('bill_reminders')
-        .select('id, title, amount, due_date, paid_at')
-        .order('due_date', { ascending: true })
-        .limit(500);
-      if (error) throw error;
-      bills = data || [];
+      let result = await fetchBills(BILL_COLUMNS);
+      if (result.error && recurrenceAvailable) {
+        // Migração das séries ainda não rodou: segue sem recorrência.
+        const fallback = await fetchBills(BILL_COLUMNS_BASE);
+        if (!fallback.error) {
+          console.warn('Contas a pagar: recorrência indisponível (rode 20261210130000_bill_series.sql).', result.error);
+          recurrenceAvailable = false;
+          BILL_COLUMNS = BILL_COLUMNS_BASE;
+          result = fallback;
+        }
+      }
+      if (result.error) throw result.error;
+      bills = result.data || [];
+      if (recurrenceAvailable) {
+        const { data, error } = await supabaseClient.from('bill_series').select(SERIES_COLUMNS).limit(500);
+        if (error) {
+          console.warn('Contas a pagar: não foi possível ler as séries.', error);
+          recurrenceAvailable = false;
+          billSeries = [];
+        } else {
+          billSeries = data || [];
+        }
+      }
+      billsLoadError = '';
+      billsLoaded = true;
+      if (ensure && await ensureSeriesOccurrences()) return loadBills({ ensure: false });
     } catch (error) {
+      // Causa comum: a migração 20261210120000_bill_payment_details.sql ainda não rodou (veja o SETUP.md).
+      console.error('Contas a pagar: falha ao carregar', error);
       bills = [];
-      billsLoadError = 'Não foi possível carregar os avisos. Verifique se o script de avisos de contas foi executado no Supabase.';
+      billsLoadError = 'Não foi possível carregar as contas. Recarregue a página; se continuar, avise o administrador do painel.';
     }
     renderBills();
+  }
+
+  function setBillsActionStatus(message, success = true) {
+    billsPage.actionStatus.textContent = message;
+    billsPage.actionStatus.classList.toggle('is-error', !success);
   }
 
   function setBillsOpen(open) {
     billElements.popover.hidden = !open;
     billElements.bell.setAttribute('aria-expanded', String(open));
     billElements.bell.classList.toggle('is-open', open);
-    if (!open) closeBillForm();
   }
 
-  function openBillForm() {
-    billElements.form.hidden = false;
-    billElements.newButton.hidden = true;
-    billElements.formStatus.textContent = '';
-    billElements.form.reset();
-    billElements.title.focus();
+  function showBills() {
+    if (!hasPermission('finance')) {
+      showAccessDenied('Financeiro');
+      return;
+    }
+    closeSidebar();
+    setBillsOpen(false);
+    homePage.hidden = true;
+    financePage.hidden = true;
+    elements.peoplePage.hidden = true;
+    elements.supplierPage.hidden = true;
+    moduleView.hidden = true;
+    elements.invoicePage.hidden = true;
+    elements.timesheetPage.hidden = true;
+    elements.payrollPage.hidden = true;
+    elements.contractsPage.hidden = true;
+    elements.accountPage.hidden = true;
+    elements.home.hidden = false;
+    setSidebarSelection('bills');
+    setError('');
+    closeBillEditor();
+    closePayForm();
+    billFocusReturn = null;
+    renderBillsPage();
+    billsPage.heading.focus();
+    loadBills();
   }
 
-  function closeBillForm() {
-    billElements.form.hidden = true;
-    billElements.newButton.hidden = false;
-    billElements.formStatus.textContent = '';
+  // ---------- Formulário de conta (nova ou edição) ----------
+  // ---------- Repetição no formulário ----------
+  function shortcutRule(kind, dueIso) {
+    const due = parseIsoDate(dueIso) || new Date();
+    if (kind === 'week') return { unit: 'week', interval: 1, weekdays: [due.getDay()] };
+    if (kind === 'month') return { unit: 'month', interval: 1, mode: 'day', day: due.getDate() };
+    if (kind === 'year') return { unit: 'year', interval: 1, month: due.getMonth() + 1, mode: 'day', day: due.getDate() };
+    return null;
   }
 
+  function sameRule(a, b) {
+    const norm = rule => JSON.stringify({
+      unit: rule.unit, interval: Number(rule.interval) || 1,
+      weekdays: rule.unit === 'week' ? [...(rule.weekdays || [])].map(Number).sort() : undefined,
+      month: rule.unit === 'year' ? Number(rule.month) : undefined,
+      mode: rule.unit === 'month' || rule.unit === 'year' ? rule.mode : undefined,
+      day: rule.mode === 'day' ? Number(rule.day) : undefined,
+      nth: rule.mode === 'weekday' ? Number(rule.nth) : undefined,
+      weekday: rule.mode === 'weekday' ? Number(rule.weekday) : undefined,
+      business: rule.mode === 'business' ? Number(rule.business) : undefined
+    });
+    return Boolean(a && b) && norm(a) === norm(b);
+  }
+
+  function fillCustomRule(rule, dueIso) {
+    const due = parseIsoDate(dueIso) || new Date();
+    const base = rule || shortcutRule('month', dueIso);
+    billsPage.repeatInterval.value = String(base.interval || 1);
+    billsPage.repeatUnit.value = base.unit;
+    const weekdays = base.unit === 'week' && base.weekdays ? base.weekdays.map(Number) : [due.getDay()];
+    billsPage.repeatWeekdays.forEach(box => { box.checked = weekdays.includes(Number(box.value)); });
+    billsPage.repeatMonth.value = String(base.month || due.getMonth() + 1);
+    const mode = base.mode || 'day';
+    billsPage.repeatModes.querySelectorAll('input[name="billRepeatMode"]').forEach(radio => { radio.checked = radio.value === mode; });
+    billsPage.repeatDay.value = String(base.day || due.getDate());
+    billsPage.repeatNth.value = String(base.nth || Math.min(5, Math.ceil(due.getDate() / 7)));
+    billsPage.repeatWeekday.value = String(base.weekday ?? due.getDay());
+    billsPage.repeatBusiness.value = String(base.business || 5);
+  }
+
+  // Atalho que corresponde ao formato da regra (sem depender da data da conta aberta).
+  function shortcutKind(rule) {
+    if (!rule || Number(rule.interval) !== 1) return 'custom';
+    if (rule.unit === 'week' && rule.weekdays && rule.weekdays.length === 1) return 'week';
+    if (rule.unit === 'month' && rule.mode === 'day') return 'month';
+    if (rule.unit === 'year' && rule.mode === 'day') return 'year';
+    return 'custom';
+  }
+
+  // Repetição da série quando o formulário abriu: se a pessoa não trocar o atalho, a regra fica igual,
+  // mesmo que mude o vencimento desta conta.
+  let repeatInitial = { kind: 'none', rule: null };
+
+  function fillRepeatForm(series, dueIso) {
+    const rule = series && series.active ? series.rule : null;
+    const kind = rule ? shortcutKind(rule) : 'none';
+    repeatInitial = { kind, rule };
+    billsPage.repeat.value = kind;
+    fillCustomRule(rule, dueIso);
+    const end = series && series.max_count ? 'count' : series && series.ends_on ? 'date' : 'never';
+    billsPage.repeatEnd.querySelectorAll('input[name="billRepeatEnd"]').forEach(radio => { radio.checked = radio.value === end; });
+    billsPage.repeatEndDate.value = series && series.ends_on ? series.ends_on : '';
+    billsPage.repeatCount.value = series && series.max_count ? String(series.max_count) : '';
+  }
+
+  // Lê a repetição do formulário. Devolve { rule: null } (não repete), { rule, endsOn, maxCount } ou { error, field }.
+  function readRepeatForm(dueIso) {
+    const kind = billsPage.repeat.value;
+    if (!recurrenceAvailable || kind === 'none') return { rule: null };
+    let rule = kind !== 'custom' && kind === repeatInitial.kind && repeatInitial.rule ? repeatInitial.rule : shortcutRule(kind, dueIso);
+    if (kind === 'custom') {
+      const interval = Number(billsPage.repeatInterval.value);
+      if (!Number.isInteger(interval) || interval < 1 || interval > 999) return { error: 'Informe de quanto em quanto tempo repete (1 a 999).', field: billsPage.repeatInterval };
+      const unit = billsPage.repeatUnit.value;
+      rule = { unit, interval };
+      if (unit === 'week') {
+        rule.weekdays = billsPage.repeatWeekdays.filter(box => box.checked).map(box => Number(box.value));
+        if (!rule.weekdays.length) return { error: 'Marque pelo menos um dia da semana.', field: billsPage.repeatWeekdays[0] };
+      }
+      if (unit === 'month' || unit === 'year') {
+        const mode = (billsPage.repeatModes.querySelector('input[name="billRepeatMode"]:checked') || {}).value;
+        if (!mode) return { error: 'Escolha em que dia do mês a conta vence.', field: billsPage.repeatModes.querySelector('input') };
+        rule.mode = mode;
+        if (unit === 'year') rule.month = Number(billsPage.repeatMonth.value);
+        if (mode === 'day') {
+          rule.day = Number(billsPage.repeatDay.value);
+          if (!Number.isInteger(rule.day) || rule.day < 1 || rule.day > 31) return { error: 'Informe um dia entre 1 e 31.', field: billsPage.repeatDay };
+        }
+        if (mode === 'weekday') {
+          rule.nth = Number(billsPage.repeatNth.value);
+          rule.weekday = Number(billsPage.repeatWeekday.value);
+        }
+        if (mode === 'business') {
+          rule.business = Number(billsPage.repeatBusiness.value);
+          if (!Number.isInteger(rule.business) || rule.business < 1 || rule.business > 23) return { error: 'Informe um dia útil entre 1 e 23.', field: billsPage.repeatBusiness };
+        }
+      }
+    }
+    const end = (billsPage.repeatEnd.querySelector('input[name="billRepeatEnd"]:checked') || {}).value || 'never';
+    let endsOn = null;
+    let maxCount = null;
+    if (end === 'date') {
+      endsOn = billsPage.repeatEndDate.value;
+      if (!parseIsoDate(endsOn)) return { error: 'Informe a data em que a repetição termina.', field: billsPage.repeatEndDate };
+      if (dueIso && endsOn < dueIso) return { error: 'A data de término precisa ser depois do vencimento.', field: billsPage.repeatEndDate };
+    }
+    if (end === 'count') {
+      maxCount = Number(billsPage.repeatCount.value);
+      if (!Number.isInteger(maxCount) || maxCount < 1 || maxCount > 1000) return { error: 'Informe quantas vezes a conta se repete (1 a 1000).', field: billsPage.repeatCount };
+    }
+    return { rule, endsOn, maxCount };
+  }
+
+  // Série como ela ficaria ao salvar, para a prévia e para validar a primeira data.
+  function draftSeries(bill, dueIso, repeat) {
+    const existing = bill && bill.series_id ? seriesById(bill.series_id) : null;
+    const base = { rule: repeat.rule, ends_on: repeat.endsOn, max_count: repeat.maxCount, active: true };
+    if (existing && existing.active && sameRule(existing.rule, repeat.rule)) {
+      return { ...existing, ...base, rule: existing.rule };
+    }
+    if (existing) {
+      const latest = latestSeriesBill(existing);
+      const lastDue = [existing.last_due_on, latest && latest.due_date, bill.id === (latest && latest.id) ? dueIso : null].filter(Boolean).sort().pop();
+      return { ...existing, ...base, starts_on: localIsoDate(addDays(parseIsoDate(lastDue), 1)), occurrence_offset: existing.last_occurrence };
+    }
+    if (bill) {
+      // Conta avulsa virando recorrente: ela é a 1ª; a série começa no dia seguinte.
+      return { ...base, starts_on: localIsoDate(addDays(parseIsoDate(dueIso), 1)), occurrence_offset: 1, last_occurrence: 1, last_due_on: dueIso };
+    }
+    return { ...base, starts_on: dueIso, occurrence_offset: 0, last_occurrence: 0, last_due_on: null };
+  }
+
+  function syncNthLabels() {
+    const masc = masculineWeekday(Number(billsPage.repeatWeekday.value));
+    document.getElementById('billRepeatNthPrefix').textContent = masc ? 'No' : 'Na';
+    Array.from(billsPage.repeatNth.options).forEach(option => { option.textContent = (masc ? NTH_LABELS_MASC : NTH_LABELS)[Number(option.value)]; });
+  }
+
+  function syncUnitLabels() {
+    const many = Number(billsPage.repeatInterval.value) > 1;
+    const labels = { day: ['dia', 'dias'], week: ['semana', 'semanas'], month: ['mês', 'meses'], year: ['ano', 'anos'] };
+    Array.from(billsPage.repeatUnit.options).forEach(option => { option.textContent = labels[option.value][many ? 1 : 0]; });
+  }
+
+  function syncRepeatForm() {
+    syncUnitLabels();
+    syncNthLabels();
+    const kind = billsPage.repeat.value;
+    const repeating = recurrenceAvailable && kind !== 'none';
+    const unit = billsPage.repeatUnit.value;
+    billsPage.repeatField.hidden = !recurrenceAvailable;
+    billsPage.repeatCustom.hidden = !repeating || kind !== 'custom';
+    billsPage.repeatWeekdaysRow.hidden = unit !== 'week';
+    billsPage.repeatMonthRow.hidden = unit !== 'year';
+    billsPage.repeatModes.hidden = unit !== 'month' && unit !== 'year';
+    billsPage.repeatModes.nextElementSibling.hidden = billsPage.repeatModes.hidden;
+    billsPage.repeatEnd.hidden = !repeating;
+    billsPage.dueLabel.textContent = !repeating || editingBillId ? 'Vencimento' : kind === 'custom' ? 'A partir de' : 'Primeiro vencimento';
+    const preview = billsPage.repeatPreview;
+    preview.hidden = !repeating;
+    if (!repeating) return;
+    const dueIso = billsPage.editDueDate.value;
+    const repeat = readRepeatForm(dueIso);
+    if (!parseIsoDate(dueIso)) {
+      preview.textContent = 'Informe o vencimento para ver as próximas datas.';
+      return;
+    }
+    if (repeat.error) {
+      // O erro aparece no próprio formulário ao salvar; aqui só não há prévia.
+      preview.hidden = true;
+      return;
+    }
+    const bill = editingBillId ? bills.find(entry => entry.id === editingBillId) : null;
+    const draft = draftSeries(bill, dueIso, repeat);
+    const items = [];
+    let more = false;
+    for (const item of seriesUpcoming(draft)) {
+      if (item.occurrence <= (bill && bill.occurrence ? bill.occurrence : 0)) continue;
+      if (items.length === 4) {
+        more = true;
+        break;
+      }
+      items.push(item);
+    }
+    const parts = [`${describeRule(repeat.rule)}.`];
+    if (!items.length) {
+      parts.push('Nenhum vencimento com esse término.');
+    } else {
+      if (!bill && items[0].due !== dueIso) parts.push(`A primeira conta será em ${formatIsoDate(items[0].due)}.`);
+      parts.push(`${bill ? 'Próximas contas' : 'Vencimentos'}: ${items.map(item => formatIsoDate(item.due)).join(', ')}${more ? '…' : '.'}`);
+    }
+    if (repeat.maxCount) parts.push(`Termina depois de ${plural(repeat.maxCount, 'vez', 'vezes')}.`);
+    else if (repeat.endsOn) parts.push(`Termina em ${formatIsoDate(repeat.endsOn)}.`);
+    preview.textContent = parts.join(' ');
+  }
+
+  function closeBillEditor() {
+    billsPage.editForm.hidden = true;
+    billsPage.editForm.reset();
+    clearInvalid(billsPage.editForm);
+    billsPage.editStatus.textContent = '';
+    editingBillId = null;
+  }
+
+  function closePayForm() {
+    billsPage.payForm.hidden = true;
+    billsPage.payForm.reset();
+    clearInvalid(billsPage.payForm);
+    billsPage.payStatus.textContent = '';
+    payingBillId = null;
+  }
+
+  function openBillEditor(bill) {
+    closePayForm();
+    closeBillEditor();
+    editingBillId = bill ? bill.id : null;
+    const isPaid = Boolean(bill && bill.paid_at);
+    const inSeries = Boolean(bill && bill.series_id && seriesById(bill.series_id));
+    billsPage.editHeading.textContent = inSeries ? 'Editar conta recorrente' : bill ? 'Editar conta' : 'Nova conta';
+    document.getElementById('billSeriesEditNote').hidden = !inSeries;
+    billsPage.editSubmit.textContent = bill ? 'Salvar alterações' : 'Salvar conta';
+    billsPage.editTitle.value = bill ? bill.title : '';
+    billsPage.editAmount.value = bill ? formatMoneyInput(bill.amount) : '';
+    billsPage.editDueDate.value = bill ? bill.due_date : '';
+    billsPage.editPaidFields.forEach(field => { field.hidden = !isPaid; });
+    billsPage.editPaidOn.value = isPaid ? (bill.paid_on || localIsoDate(new Date(bill.paid_at))) : '';
+    billsPage.editPaidAmount.value = isPaid ? formatMoneyInput(billPaidAmount(bill)) : '';
+    fillRepeatForm(bill && bill.series_id ? seriesById(bill.series_id) : null, billsPage.editDueDate.value || localIsoDate());
+    syncRepeatForm();
+    setBillsActionStatus('');
+    renderBillsTable();
+    billsPage.editForm.hidden = false;
+    billsPage.editForm.scrollIntoView({ block: 'nearest' });
+    billsPage.editTitle.focus();
+  }
+
+  function openPayForm(bill) {
+    closeBillEditor();
+    closePayForm();
+    payingBillId = bill.id;
+    billsPage.payInfo.textContent = [bill.title, `vence ${formatIsoDate(bill.due_date)}`, bill.amount === null || bill.amount === undefined ? '' : money.format(Number(bill.amount))]
+      .filter(Boolean).join(' · ');
+    billsPage.payDate.value = localIsoDate();
+    billsPage.payAmount.value = formatMoneyInput(bill.amount);
+    setBillsActionStatus('');
+    renderBillsTable();
+    billsPage.payForm.hidden = false;
+    billsPage.payForm.scrollIntoView({ block: 'nearest' });
+    billsPage.payDate.focus();
+  }
+
+  // Devolve o foco ao botão da linha que abriu o formulário (ou a outro da mesma linha).
+  function focusBillReturn() {
+    const target = billFocusReturn;
+    billFocusReturn = null;
+    if (target && target.seriesId) {
+      const edit = billsPage.seriesBody.querySelector(`[data-series-row="${CSS.escape(target.seriesId)}"] [data-series-action="edit"]`);
+      if (edit && !billsPage.seriesPanel.hidden) return edit.focus();
+    }
+    const row = target && billsPage.body.querySelector(`[data-bill-row="${CSS.escape(target.id)}"]`);
+    const button = row && (row.querySelector(`[data-bill-action="${target.action}"]`) || row.querySelector('[data-bill-action]'));
+    if (button) {
+      button.focus();
+      button.scrollIntoView({ block: 'nearest' });
+    } else {
+      billsPage.heading.focus();
+    }
+  }
+
+  function markInvalid(field, message, statusNode) {
+    statusNode.textContent = message;
+    field.setAttribute('aria-invalid', 'true');
+    field.setAttribute('aria-describedby', statusNode.id);
+    field.focus();
+  }
+
+  function clearInvalid(form) {
+    form.querySelectorAll('[aria-invalid]').forEach(field => {
+      field.removeAttribute('aria-invalid');
+      field.removeAttribute('aria-describedby');
+    });
+  }
+
+  function replaceBill(updated) {
+    const index = bills.findIndex(bill => bill.id === updated.id);
+    if (index >= 0) bills[index] = updated;
+    else bills.push(updated);
+  }
+
+  billsPage.editForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    clearInvalid(billsPage.editForm);
+    const fail = (message, field) => markInvalid(field, message, billsPage.editStatus);
+    const title = billsPage.editTitle.value.trim();
+    const dueDate = billsPage.editDueDate.value;
+    const amount = parseMoneyInput(billsPage.editAmount.value);
+    if (!title) return fail('Informe a descrição da conta.', billsPage.editTitle);
+    if (Number.isNaN(amount)) return fail('Informe um valor válido, como 1.840,50, ou deixe em branco.', billsPage.editAmount);
+    if (!parseIsoDate(dueDate)) return fail('Informe a data de vencimento.', billsPage.editDueDate);
+    const payload = { title: title.slice(0, 120), amount, due_date: dueDate };
+    const bill = editingBillId ? bills.find(entry => entry.id === editingBillId) : null;
+    if (bill && bill.paid_at) {
+      const paidAmount = parseMoneyInput(billsPage.editPaidAmount.value);
+      if (!parseIsoDate(billsPage.editPaidOn.value)) return fail('Informe a data do pagamento.', billsPage.editPaidOn);
+      if (Number.isNaN(paidAmount)) return fail('Informe um valor pago válido ou deixe em branco.', billsPage.editPaidAmount);
+      payload.paid_on = billsPage.editPaidOn.value;
+      payload.paid_amount = paidAmount;
+    }
+    const repeat = readRepeatForm(dueDate);
+    if (repeat.error) return fail(repeat.error, repeat.field);
+    const draft = repeat.rule ? draftSeries(bill, dueDate, repeat) : null;
+    if (draft && !bill && !nextUpcoming(draft)) return fail('Essa repetição não tem nenhum vencimento a partir dessa data. Confira a regra e o término.', billsPage.repeat);
+    billsPage.editSubmit.disabled = true;
+    billsPage.editStatus.textContent = '';
+    try {
+      let saved;
+      if (!bill && draft) {
+        // Nova conta recorrente: cria a série e a 1ª conta pela função do banco.
+        const { data: series, error: seriesError } = await supabaseClient.from('bill_series').insert({
+          title: payload.title, amount, rule: draft.rule, starts_on: draft.starts_on, ends_on: draft.ends_on,
+          max_count: draft.max_count, occurrence_offset: 0, last_occurrence: 0, active: true
+        }).select(SERIES_COLUMNS).single();
+        if (seriesError) throw seriesError;
+        billSeries.push(series);
+        const first = nextUpcoming(series);
+        const { data, error } = await supabaseClient.rpc('create_bill_occurrence', {
+          p_series_id: series.id, p_occurrence: first.occurrence, p_due_date: first.due
+        });
+        if (error || !data || !data.id) throw error || new Error('Conta não criada');
+        series.last_occurrence = first.occurrence;
+        series.last_due_on = first.due;
+        saved = data;
+      } else {
+        const query = bill
+          ? supabaseClient.from('bill_reminders').update(payload).eq('id', bill.id)
+          : supabaseClient.from('bill_reminders').insert(payload);
+        const { data, error } = await query.select(BILL_COLUMNS).single();
+        if (error) throw error;
+        saved = data;
+      }
+      replaceBill(saved);
+      if (bill) await saveBillRepeat(saved, repeat, draft);
+      await ensureSeriesOccurrences();
+      closeBillEditor();
+      renderBills();
+      setBillsActionStatus(bill ? `Conta “${saved.title}” atualizada.` : `Conta “${saved.title}” cadastrada${draft ? ' com repetição' : ''}.`);
+      if (bill) focusBillReturn();
+      else {
+        billFocusReturn = null;
+        billsPage.newButton.focus();
+      }
+    } catch (error) {
+      console.error('Contas a pagar: falha ao salvar', error);
+      billsPage.editStatus.textContent = 'Não foi possível salvar a conta. Tente novamente.';
+    } finally {
+      billsPage.editSubmit.disabled = false;
+    }
+  });
+
+  // Repetição de uma conta que já existia: liga, muda ou para a série.
+  async function saveBillRepeat(bill, repeat, draft) {
+    if (!recurrenceAvailable) return;
+    const series = bill.series_id ? seriesById(bill.series_id) : null;
+    if (!series && !repeat.rule) return;
+    if (!series) {
+      const { data: created, error } = await supabaseClient.from('bill_series').insert({
+        title: bill.title, amount: bill.amount, rule: draft.rule, starts_on: draft.starts_on, ends_on: draft.ends_on,
+        max_count: draft.max_count, occurrence_offset: 1, last_occurrence: 1, last_due_on: bill.due_date, active: true
+      }).select(SERIES_COLUMNS).single();
+      if (error) throw error;
+      billSeries.push(created);
+      const { data: linked, error: linkError } = await supabaseClient.from('bill_reminders')
+        .update({ series_id: created.id, occurrence: 1 }).eq('id', bill.id).select(BILL_COLUMNS).single();
+      if (linkError) throw linkError;
+      replaceBill(linked);
+      return;
+    }
+    const patch = {};
+    const isLatest = bill.occurrence === series.last_occurrence;
+    if (isLatest && (series.title !== bill.title || series.amount !== bill.amount)) {
+      patch.title = bill.title;
+      patch.amount = bill.amount;
+    }
+    if (!repeat.rule) {
+      if (series.active) patch.active = false;
+    } else {
+      if (!series.active) patch.active = true;
+      if (series.ends_on !== draft.ends_on) patch.ends_on = draft.ends_on;
+      if (series.max_count !== draft.max_count) patch.max_count = draft.max_count;
+      if (!sameRule(series.rule, repeat.rule)) {
+        // Regra nova vale da próxima conta em diante.
+        patch.rule = draft.rule;
+        patch.starts_on = draft.starts_on;
+        patch.occurrence_offset = draft.occurrence_offset;
+      }
+    }
+    if (!Object.keys(patch).length) return;
+    const { data, error } = await supabaseClient.from('bill_series').update(patch).eq('id', series.id).select(SERIES_COLUMNS).single();
+    if (error) throw error;
+    Object.assign(series, data);
+  }
+
+  billsPage.payForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    const bill = bills.find(entry => entry.id === payingBillId);
+    if (!bill) return closePayForm();
+    const paidOn = billsPage.payDate.value;
+    const paidAmount = parseMoneyInput(billsPage.payAmount.value);
+    clearInvalid(billsPage.payForm);
+    if (!parseIsoDate(paidOn)) return markInvalid(billsPage.payDate, 'Informe a data do pagamento.', billsPage.payStatus);
+    if (Number.isNaN(paidAmount)) return markInvalid(billsPage.payAmount, 'Informe um valor pago válido, como 1.840,50, ou deixe em branco.', billsPage.payStatus);
+    billsPage.paySubmit.disabled = true;
+    billsPage.payStatus.textContent = '';
+    try {
+      const { data, error } = await supabaseClient
+        .from('bill_reminders')
+        .update({ paid_at: new Date().toISOString(), paid_on: paidOn, paid_amount: paidAmount })
+        .eq('id', bill.id)
+        .select(BILL_COLUMNS)
+        .single();
+      if (error) throw error;
+      replaceBill(data);
+      closePayForm();
+      const created = bills.length;
+      await ensureSeriesOccurrences();
+      renderBills();
+      setBillsActionStatus(`Conta “${data.title}” marcada como paga.${bills.length > created ? ' A próxima conta da repetição foi criada.' : ''}`);
+      focusBillReturn();
+    } catch (error) {
+      billsPage.payStatus.textContent = 'Não foi possível registrar o pagamento. Tente novamente.';
+    } finally {
+      billsPage.paySubmit.disabled = false;
+    }
+  });
+
+  billsPage.body.addEventListener('click', async event => {
+    if (event.target.closest('[data-bills-clear-filters]')) {
+      billsPage.statusFilter.value = 'all';
+      billsPage.monthFilter.value = '';
+      billsPage.search.value = '';
+      renderBillsKpis();
+      renderBillsTable();
+      billsPage.search.focus();
+      return;
+    }
+    const button = event.target.closest('[data-bill-action]');
+    if (!button) return;
+    const bill = bills.find(entry => entry.id === button.dataset.billId);
+    if (!bill) return;
+    const action = button.dataset.billAction;
+    if (action === 'pay' || action === 'edit') {
+      billFocusReturn = { id: bill.id, action };
+      return action === 'pay' ? openPayForm(bill) : openBillEditor(bill);
+    }
+    let deleteScope = 'one';
+    if (action === 'delete' && bill.series_id && seriesById(bill.series_id)) {
+      deleteScope = await askDeleteScope(bill);
+      if (deleteScope === 'cancel') return button.focus();
+    } else if (action === 'delete' && !window.confirm(`Excluir a conta “${bill.title}”? Esta ação não pode ser desfeita.`)) return;
+    if (action === 'undo' && !window.confirm(`Desmarcar o pagamento de “${bill.title}”? A data e o valor pagos serão apagados e a conta volta a ficar pendente.`)) return;
+    button.disabled = true;
+    try {
+      if (action === 'undo') {
+        const { data, error } = await supabaseClient
+          .from('bill_reminders')
+          .update({ paid_at: null, paid_on: null, paid_amount: null })
+          .eq('id', bill.id)
+          .select(BILL_COLUMNS)
+          .single();
+        if (error) throw error;
+        replaceBill(data);
+        setBillsActionStatus(`Pagamento de “${bill.title}” desmarcado. A conta voltou a ficar pendente.`);
+      } else if (action === 'delete' && deleteScope === 'following') {
+        // Esta e as próximas: apaga as contas da série a partir desta e para a repetição.
+        const series = seriesById(bill.series_id);
+        const { error } = await supabaseClient.from('bill_reminders').delete()
+          .eq('series_id', series.id).gte('occurrence', bill.occurrence);
+        if (error) throw error;
+        const removed = bills.filter(entry => entry.series_id === series.id && entry.occurrence >= bill.occurrence).map(entry => entry.id);
+        bills = bills.filter(entry => !removed.includes(entry.id));
+        if (removed.includes(editingBillId)) closeBillEditor();
+        if (removed.includes(payingBillId)) closePayForm();
+        const { data, error: stopError } = await supabaseClient.from('bill_series').update({ active: false }).eq('id', series.id).select(SERIES_COLUMNS).single();
+        if (stopError) throw stopError;
+        Object.assign(series, data);
+        setBillsActionStatus(`${plural(removed.length, 'conta excluída', 'contas excluídas')} e repetição de “${series.title}” parada.`);
+      } else if (action === 'delete') {
+        const { error } = await supabaseClient.from('bill_reminders').delete().eq('id', bill.id);
+        if (error) throw error;
+        bills = bills.filter(entry => entry.id !== bill.id);
+        if (editingBillId === bill.id) closeBillEditor();
+        if (payingBillId === bill.id) closePayForm();
+        setBillsActionStatus(`Conta “${bill.title}” excluída.${bill.series_id ? ' As próximas da repetição continuam.' : ''}`);
+      }
+      renderBills();
+      if (action === 'undo') {
+        billFocusReturn = { id: bill.id, action: 'pay' };
+        focusBillReturn();
+      } else {
+        billsPage.heading.focus();
+      }
+    } catch (error) {
+      button.disabled = false;
+      setBillsActionStatus(action === 'delete'
+        ? 'Não foi possível excluir a conta. Tente novamente.'
+        : 'Não foi possível desmarcar o pagamento. Tente novamente.', false);
+    }
+  });
+
+  // Pergunta "só esta" ou "esta e as próximas". Devolve 'one', 'following' ou 'cancel'.
+  function askDeleteScope(bill) {
+    const dialog = billsPage.deleteDialog;
+    billsPage.deleteText.textContent = `“${bill.title}”, com vencimento em ${formatIsoDate(bill.due_date)}, se repete. Excluir só esta conta, ou esta e todas as próximas? Na segunda opção, nenhuma conta nova será criada. Não dá para desfazer.`;
+    const form = dialog.querySelector('form');
+    return new Promise(resolve => {
+      // A escolha vem do botão no envio (síncrono); Esc ou fechar contam como cancelar.
+      const finish = choice => {
+        form.removeEventListener('submit', onSubmit);
+        dialog.removeEventListener('cancel', onCancel);
+        if (dialog.open) dialog.close(choice);
+        resolve(choice);
+      };
+      const onSubmit = event => {
+        event.preventDefault();
+        finish((event.submitter && event.submitter.value) || 'cancel');
+      };
+      const onCancel = event => {
+        event.preventDefault();
+        finish('cancel');
+      };
+      form.addEventListener('submit', onSubmit);
+      dialog.addEventListener('cancel', onCancel);
+      dialog.showModal();
+      document.getElementById('billDeleteCancel').focus();
+    });
+  }
+
+  billsPage.seriesBody.addEventListener('click', async event => {
+    const button = event.target.closest('[data-series-action]');
+    if (!button) return;
+    if (button.dataset.seriesAction === 'edit') {
+      const bill = bills.find(entry => entry.id === button.dataset.billId);
+      if (!bill) return;
+      billFocusReturn = { seriesId: bill.series_id };
+      openBillEditor(bill);
+      return;
+    }
+    const series = seriesById(button.dataset.seriesId);
+    if (!series || !window.confirm(`Parar a repetição de “${series.title}”? As contas já criadas continuam; nenhuma nova será criada.`)) return;
+    button.disabled = true;
+    try {
+      const { data, error } = await supabaseClient.from('bill_series').update({ active: false }).eq('id', series.id).select(SERIES_COLUMNS).single();
+      if (error) throw error;
+      Object.assign(series, data);
+      renderBills();
+      billsPage.seriesStatus.classList.remove('is-error');
+      billsPage.seriesStatus.textContent = `Repetição de “${series.title}” parada.`;
+      billsPage.seriesTab.focus();
+    } catch (error) {
+      button.disabled = false;
+      billsPage.seriesStatus.classList.add('is-error');
+      billsPage.seriesStatus.textContent = 'Não foi possível parar a repetição. Tente novamente.';
+    }
+  });
+
+  [billsPage.listTab, billsPage.seriesTab].forEach(tab => {
+    tab.addEventListener('click', () => setBillsView(tab === billsPage.seriesTab ? 'series' : 'list'));
+    tab.addEventListener('keydown', event => {
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+      event.preventDefault();
+      const next = billsView === 'list' ? 'series' : 'list';
+      setBillsView(next);
+      (next === 'series' ? billsPage.seriesTab : billsPage.listTab).focus();
+    });
+  });
+
+  billsPage.repeat.addEventListener('change', () => {
+    if (billsPage.repeat.value === 'custom') {
+      const bill = editingBillId ? bills.find(entry => entry.id === editingBillId) : null;
+      const series = bill && bill.series_id ? seriesById(bill.series_id) : null;
+      fillCustomRule(series && series.active ? series.rule : null, billsPage.editDueDate.value || localIsoDate());
+    }
+    syncRepeatForm();
+  });
+  [billsPage.repeatCustom, billsPage.repeatEnd].forEach(group => {
+    group.addEventListener('change', syncRepeatForm);
+    group.addEventListener('input', syncRepeatForm);
+  });
+  billsPage.editDueDate.addEventListener('change', syncRepeatForm);
+  // Digitar num campo de uma opção marca a opção.
+  [[billsPage.repeatDay, 'day'], [billsPage.repeatNth, 'weekday'], [billsPage.repeatWeekday, 'weekday'], [billsPage.repeatBusiness, 'business']].forEach(([field, mode]) => {
+    const pick = () => {
+      const radio = billsPage.repeatModes.querySelector(`input[name="billRepeatMode"][value="${mode}"]`);
+      if (!radio.checked) {
+        radio.checked = true;
+        syncRepeatForm();
+      }
+    };
+    // Mexer no campo (clicar, digitar, escolher) marca a opção; só passar por ele com Tab não.
+    ['pointerdown', 'input', 'change'].forEach(type => field.addEventListener(type, pick));
+  });
+  [[billsPage.repeatEndDate, 'date'], [billsPage.repeatCount, 'count']].forEach(([field, value]) => {
+    const pick = () => {
+      const radio = billsPage.repeatEnd.querySelector(`input[name="billRepeatEnd"][value="${value}"]`);
+      if (!radio.checked) {
+        radio.checked = true;
+        syncRepeatForm();
+      }
+    };
+    ['pointerdown', 'input', 'change'].forEach(type => field.addEventListener(type, pick));
+  });
+  billsPage.repeatWeekday.addEventListener('change', syncNthLabels);
+
+  billsPage.newButton.addEventListener('click', () => {
+    billFocusReturn = null;
+    openBillEditor(null);
+  });
+  billsPage.editCancel.addEventListener('click', () => {
+    const fromRow = billFocusReturn;
+    closeBillEditor();
+    renderBillsTable();
+    if (fromRow) focusBillReturn();
+    else billsPage.newButton.focus();
+  });
+  billsPage.payCancel.addEventListener('click', () => {
+    closePayForm();
+    renderBillsTable();
+    focusBillReturn();
+  });
+  [billsPage.editForm, billsPage.payForm].forEach(form => form.addEventListener('input', event => {
+    if (event.target.getAttribute('aria-invalid') === 'true') {
+      event.target.removeAttribute('aria-invalid');
+      event.target.removeAttribute('aria-describedby');
+    }
+  }));
+  [billsPage.statusFilter, billsPage.monthFilter].forEach(select => select.addEventListener('change', () => {
+    renderBillsKpis();
+    renderBillsTable();
+  }));
+  billsPage.search.addEventListener('input', renderBillsTable);
+  billsPage.homeCard.addEventListener('click', showBills);
+
+  // ---------- Sino ----------
   billElements.bell.addEventListener('click', () => setBillsOpen(billElements.popover.hidden));
   billElements.close.addEventListener('click', () => {
     setBillsOpen(false);
     billElements.bell.focus();
   });
-  billElements.sidebarLink.addEventListener('click', () => {
-    if (elements.sidebarShell.classList.contains('open')) setSidebarOpen(false);
-    setBillsOpen(true);
-    billElements.close.focus();
-  });
-  billElements.newButton.addEventListener('click', openBillForm);
-  billElements.cancel.addEventListener('click', () => {
-    closeBillForm();
-    billElements.newButton.focus();
-  });
-
-  billElements.form.addEventListener('submit', async event => {
-    event.preventDefault();
-    const title = billElements.title.value.trim();
-    const dueDate = billElements.dueDate.value;
-    const amountText = billElements.amount.value.trim();
-    const amount = amountText === '' ? null : Number(amountText);
-    if (!title) {
-      billElements.formStatus.textContent = 'Informe a descrição da conta.';
-      billElements.title.focus();
-      return;
-    }
-    if (!parseIsoDate(dueDate)) {
-      billElements.formStatus.textContent = 'Informe a data de vencimento.';
-      billElements.dueDate.focus();
-      return;
-    }
-    if (amount !== null && (!Number.isFinite(amount) || amount < 0)) {
-      billElements.formStatus.textContent = 'Informe um valor válido ou deixe em branco.';
-      billElements.amount.focus();
-      return;
-    }
-    const submitButton = billElements.form.querySelector('[type="submit"]');
-    submitButton.disabled = true;
-    billElements.formStatus.textContent = 'Salvando…';
-    try {
-      const { data, error } = await supabaseClient
-        .from('bill_reminders')
-        .insert({ title: title.slice(0, 120), amount: amount === null ? null : Math.round(amount * 100) / 100, due_date: dueDate })
-        .select('id, title, amount, due_date, paid_at')
-        .single();
-      if (error) throw error;
-      bills.push(data);
-      closeBillForm();
-      renderBills();
-      billElements.newButton.focus();
-    } catch (error) {
-      billElements.formStatus.textContent = 'Não foi possível salvar a conta. Tente novamente.';
-    } finally {
-      submitButton.disabled = false;
-    }
-  });
-
-  billElements.list.addEventListener('click', async event => {
-    const paidButton = event.target.closest('[data-bill-paid]');
-    const deleteButton = event.target.closest('[data-bill-delete]');
-    const id = paidButton ? paidButton.dataset.billPaid : deleteButton ? deleteButton.dataset.billDelete : '';
-    const bill = bills.find(entry => entry.id === id);
+  billElements.sidebarLink.addEventListener('click', showBills);
+  billElements.viewAll.addEventListener('click', showBills);
+  billElements.list.addEventListener('click', event => {
+    const button = event.target.closest('[data-bill-pay]');
+    const bill = button && bills.find(entry => entry.id === button.dataset.billPay);
     if (!bill) return;
-    if (deleteButton && !window.confirm(`Excluir a conta “${bill.title}”?`)) return;
-    const button = paidButton || deleteButton;
-    button.disabled = true;
-    try {
-      if (paidButton) {
-        const paidAt = bill.paid_at ? null : new Date().toISOString();
-        const { error } = await supabaseClient.from('bill_reminders').update({ paid_at: paidAt }).eq('id', id);
-        if (error) throw error;
-        bill.paid_at = paidAt;
-      } else {
-        const { error } = await supabaseClient.from('bill_reminders').delete().eq('id', id);
-        if (error) throw error;
-        bills = bills.filter(entry => entry.id !== id);
-      }
-      renderBills();
-    } catch (error) {
-      button.disabled = false;
-      billElements.summary.textContent = 'Não foi possível atualizar a conta. Tente novamente.';
-    }
+    showBills();
+    billFocusReturn = { id: bill.id, action: 'pay' };
+    openPayForm(bill);
   });
 
   document.addEventListener('click', event => {
     if (billElements.popover.hidden) return;
-    if (billElements.popover.contains(event.target) || billElements.bell.contains(event.target) ||
-        billElements.sidebarLink.contains(event.target) || !event.target.isConnected) return;
+    if (billElements.popover.contains(event.target) || billElements.bell.contains(event.target) || !event.target.isConnected) return;
     setBillsOpen(false);
+  });
+  [[billsPage.editForm, billsPage.editCancel], [billsPage.payForm, billsPage.payCancel]].forEach(([form, cancel]) => {
+    form.addEventListener('keydown', event => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        cancel.click();
+      }
+    });
   });
   document.addEventListener('keydown', event => {
     if (event.key === 'Escape' && !billElements.popover.hidden) {
@@ -2127,6 +3547,7 @@
       [elements.sidebarCompras, 'purchases'],
       [elements.sidebarVendas, 'sales'],
       [elements.sidebarNotasFiscais, 'invoice'],
+      [document.getElementById('sidebarAvisos'), 'bills'],
       [elements.sidebarGestaoPessoas, 'people'],
       [elements.sidebarPonto, 'timesheet'],
       [elements.sidebarPayroll, 'payroll'],
@@ -2141,12 +3562,13 @@
       if (active) button.setAttribute('aria-current', 'page');
       else button.removeAttribute('aria-current');
     });
-    elements.sidebarFinanceiro.classList.toggle('group-active', section === 'purchases' || section === 'sales' || section === 'invoice');
+    elements.sidebarFinanceiro.classList.toggle('group-active', ['purchases', 'sales', 'invoice', 'bills'].includes(section));
+    document.getElementById('billsPage').hidden = section !== 'bills';
     salesApp.header.hidden = section !== 'sales';
     salesApp.page.hidden = section !== 'sales' || salesView === 'summary';
     elements.sidebarGestaoPessoas.classList.toggle('group-active', section === 'timesheet' || section === 'payroll' || section === 'collaboratorContracts');
     elements.sidebarContratos.classList.toggle('group-active', section === 'supplierManagement' || section === 'supplierContracts');
-    const openGroup = ['purchases', 'sales', 'invoice'].includes(section) ? elements.sidebarFinanceGroup
+    const openGroup = ['purchases', 'sales', 'invoice', 'bills'].includes(section) ? elements.sidebarFinanceGroup
       : ['timesheet', 'payroll', 'collaboratorContracts'].includes(section) ? elements.sidebarPeopleGroup
         : section === 'supplierContracts' ? elements.sidebarSupplierGroup : null;
     if (openGroup) {

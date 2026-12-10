@@ -104,7 +104,7 @@ table, .kpi-value, .sales-number, .contract-count, .amount { font-variant-numeri
 .button svg { width: 18px; height: 18px; flex: 0 0 18px; }
 .icon-button { width: 44px; min-width: 44px; padding: 0; }
 
-.contract-field, .account-field, .timesheet-field, .bills-field, .filter-field {
+.contract-field, .account-field, .timesheet-field, .filter-field {
   display: grid; gap: 6px; align-content: start; color: var(--ink); font-size: 13px; font-weight: 700;
 }
 .filter-field { display: flex; flex-direction: column; }
@@ -269,10 +269,6 @@ input[type="checkbox"], input[type="radio"] { width: 20px; height: 20px; flex: 0
 .bills-calendar-link:hover, .bills-paid-button:hover { background: var(--marinho); color: var(--neve); }
 .bills-delete:hover { border-color: var(--red); background: var(--red-soft); color: var(--red); }
 .bills-empty { padding: 28px 20px; color: var(--muted); font-size: 14px; text-align: center; }
-.bills-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 16px 20px; border-top: 1px solid var(--line-soft); background: var(--sunken); }
-.bills-field-wide, .bills-form-status, .bills-form-actions { grid-column: 1 / -1; }
-.bills-form-status { min-height: 18px; margin: 0; color: var(--red); font-size: 13px; }
-.bills-form-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .bills-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 14px 20px 18px; border-top: 1px solid var(--line-soft); color: var(--muted); font-size: 13px; }
 
 /* ---------- Início e menus de área ---------- */
@@ -565,10 +561,17 @@ footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8p
 .sales-edit-form h3 { font-size: 16px; }
 .sales-edit-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
 .sales-app-table { border: 1px solid var(--line); border-radius: var(--r-md); }
-.sales-app-table th, .sales-app-table td { padding: 12px 16px; }
-.sales-address { max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+.sales-app-table th, .sales-app-table td { padding: 12px; }
+.sales-address { min-width: 120px; max-width: 260px; overflow-wrap: anywhere; }
+/* Sem rolagem lateral: o texto quebra linha; data, valores e ações ficam numa linha só. */
+.sales-app-table td { white-space: normal; }
+.sales-app-table td:first-child, .sales-app-table td.sales-number { white-space: nowrap; }
+.sales-app-table td.sales-actions { min-width: 172px; }
+.sales-app-table .sales-actions-group { flex-wrap: wrap; }
+.sales-app-table .sales-actions-group .contract-edit-button { display: inline-flex; min-height: 36px; align-items: center; padding: 5px 12px; font-size: 13px; white-space: nowrap; }
 .sales-number { color: var(--ink); font-weight: 700; }
-.sales-actions { display: flex; justify-content: flex-end; gap: 6px; }
+.sales-actions { width: 1%; white-space: nowrap; }
+.sales-actions-group { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
 .sales-employee-list { margin-top: 18px; }
 
 /* ---------- Desktop: menu fixo e recolhível ---------- */
@@ -626,7 +629,7 @@ footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8p
 
 @media (max-width: 700px) {
   body { font-size: 15px; }
-  .contract-form-grid, .account-form-grid, .account-info-grid, .account-permissions, .bills-form { grid-template-columns: 1fr; }
+  .contract-form-grid, .account-form-grid, .account-info-grid, .account-permissions { grid-template-columns: 1fr; }
   .contract-field.full-width { grid-column: auto; }
   .contract-panel-heading, .contract-record-heading, .timesheet-sheet-heading { flex-direction: column; align-items: stretch; }
   .contract-panel-actions { width: 100%; }
@@ -669,7 +672,9 @@ footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8p
   table.stack td.empty-row::before, table.stack td:not([data-label])::before { content: none; }
   table.stack tbody tr:hover td { background: transparent; }
   table.stack .sales-address { max-width: none; }
-  table.stack td.sales-actions { justify-content: flex-end; padding-top: 10px; flex-wrap: wrap; }
+  table.stack td.sales-actions { display: block; width: auto; padding-top: 10px; }
+  table.stack td.sales-actions::before { content: none; }
+  table.stack td.sales-actions .sales-actions-group { flex-wrap: wrap; }
   table.stack td:has(.payroll-schedule-select) { flex-direction: column; align-items: stretch; text-align: left; gap: 6px; }
   table.stack .payroll-schedule-select { min-width: 0; width: 100%; max-width: none; }
   .payroll-table { min-width: 0; }
@@ -684,6 +689,146 @@ footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8p
   .home-choice { min-height: 0; padding: 20px; }
   .area-card { min-height: 0; }
   .contract-count { white-space: normal; }
+}
+/* ---------- Contas a pagar (tela) ---------- */
+.bills-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; animation: rise .22s var(--ease) both; }
+.bills-page h1:focus { outline: none; }
+.bills-page h1:focus-visible { outline: 3px solid var(--focus); outline-offset: 4px; border-radius: 4px; }
+.bills-page-error { margin: 0; padding: 12px 16px; border: 1px solid var(--red); border-radius: var(--r-md); background: var(--red-soft); color: var(--red); font-size: 14px; font-weight: 600; }
+.bills-toolbar .bills-filters { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.6fr); width: 100%; }
+.bills-filters .filter-field select, .bills-filters .filter-field input { width: 100%; min-width: 0; }
+.bills-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.bills-kpi-late.has-late { border-color: var(--red); background: var(--red-soft); }
+.bills-kpi-late.has-late .kpi-value, .bills-kpi-late.has-late .kpi-top { color: var(--red); }
+.bills-page-form h2 { font-size: 18px; }
+.bills-pay-info { margin: 4px 0 0; color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
+.bills-form-error { margin: 0; color: var(--red); font-size: 13px; font-weight: 600; }
+.bills-form-error:empty { display: none; }
+.field-hint { color: var(--muted); font-size: 12px; font-weight: 500; }
+.bills-page input:focus-visible, .bills-page select:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.bills-page [aria-invalid="true"] { border-color: var(--red); background-color: var(--red-soft); }
+.account-status.is-error { color: var(--red); }
+
+.bills-table { container: bills-table / inline-size; }
+.bills-table td.bills-row-title { min-width: 160px; max-width: 320px; color: var(--ink); font-weight: 700; white-space: normal; overflow-wrap: anywhere; }
+.bills-row.tone-paid td.bills-row-title { color: var(--muted); }
+.bills-table td.bills-payment { min-width: 90px; color: var(--muted); white-space: normal; }
+.bills-no-amount { color: var(--muted); font-weight: 500; }
+.bills-status { display: inline-block; padding: 3px 12px; border-radius: var(--r-pill); background: var(--gelo); color: var(--marinho); font-size: 12px; font-weight: 700; white-space: nowrap; }
+.bills-status.tone-late { background: var(--red-soft); color: var(--red); }
+.bills-status.tone-today, .bills-status.tone-soon { background: var(--amber-soft); color: var(--amber); }
+.bills-status.tone-paid { background: var(--green-soft); color: var(--green); }
+.bills-status-inline { display: none; }
+.bills-row.is-active td { background: var(--gelo); }
+.bills-table td { white-space: normal; }
+.bills-table:not(.bills-series-table) td:nth-child(2), .bills-table td.amount { white-space: nowrap; }
+.bills-table td.bills-row-actions { width: 1%; white-space: nowrap; }
+.bills-actions-group { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
+.bills-row-actions .contract-edit-button { display: inline-flex; min-height: 36px; align-items: center; padding: 5px 12px; font-size: 13px; white-space: nowrap; }
+.bills-row-actions .bills-pay-button { border-color: var(--marinho); background: var(--marinho); color: var(--neve); }
+.bills-row-actions .bills-pay-button:hover { border-color: var(--banda); background: var(--banda); }
+.bills-row-icon {
+  display: inline-grid; width: 36px; height: 36px; flex: 0 0 auto; place-items: center; padding: 0;
+  border: 1.5px solid var(--line); border-radius: var(--r-pill); background: var(--surface); color: var(--ink); cursor: pointer;
+}
+.bills-row-icon svg { width: 16px; height: 16px; }
+.bills-row-icon:hover { border-color: var(--marinho); background: var(--gelo); }
+.bills-row-delete { margin-left: 6px; color: var(--muted); }
+.bills-row-delete:hover { border-color: var(--red); background: var(--red-soft); color: var(--red); }
+.bills-clear-filters { margin-top: 12px; }
+.bills-paid-button { border-color: var(--marinho); background: var(--marinho); color: var(--neve); }
+.bills-paid-button:hover { border-color: var(--banda); background: var(--banda); }
+
+/* Repetição */
+.bills-repeat { display: grid; gap: 14px; min-width: 0; margin: 0; padding: 16px 18px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
+.bills-repeat legend { padding: 0 6px; color: var(--ink); font-size: 14px; font-weight: 800; }
+.bills-repeat-line { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; color: var(--ink); font-size: 14px; font-weight: 600; }
+.contract-form-grid > .full-width { grid-column: 1 / -1; }
+#billRepeatCustom input[type="number"], #billRepeatEnd input[type="number"] { width: 84px; flex: 0 0 auto; }
+#billRepeatEnd input[type="date"], #billRepeatCustom select { width: auto; flex: 0 0 auto; }
+#billRepeatUnit, #billRepeatMonth, #billRepeatWeekday { min-width: 150px; }
+#billRepeatNth { min-width: 0; padding-right: 32px; }
+.bills-repeat-label { flex: 1 1 100%; }
+.bills-weekdays { display: flex; flex-wrap: wrap; gap: 6px; }
+.bills-weekday { position: relative; display: inline-grid; width: 44px; height: 44px; place-items: center; border: 1.5px solid var(--subtle); border-radius: 50%; background: var(--surface); color: var(--ink); font-weight: 800; cursor: pointer; }
+.bills-weekday input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.bills-weekday:has(input:checked) { border-color: var(--marinho); background: var(--marinho); color: var(--neve); }
+.bills-weekday:has(input:focus-visible) { outline: 3px solid var(--focus); outline-offset: 2px; }
+.bills-weekdays:has(input[aria-invalid="true"]) .bills-weekday { border-color: var(--red); background: var(--red-soft); }
+.bills-repeat-modes { display: grid; gap: 8px; }
+.bills-repeat-option { display: grid; grid-template-columns: 20px minmax(0, 1fr); align-items: center; gap: 10px; min-height: 44px; color: var(--text); font-size: 14px; font-weight: 600; cursor: pointer; }
+.bills-repeat-option-body { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.bills-repeat-option input[type="number"], .bills-repeat-option input[type="date"], .bills-repeat-option select { min-height: 40px; }
+.bills-repeat-note { margin: 0; color: var(--muted); font-size: 12px; }
+.bills-repeat-preview { margin: 0; padding: 12px 14px; border-radius: var(--r-sm); background: var(--gelo); color: var(--marinho); font-size: 14px; font-weight: 600; }
+.bills-row-name { display: grid; gap: 2px; min-width: 0; }
+.bills-row-meta { color: var(--muted); font-size: 12px; font-weight: 600; }
+.bills-status.tone-forecast { border: 1.5px dashed var(--subtle); background: var(--surface); color: var(--muted); }
+.bills-status.tone-active { background: var(--green-soft); color: var(--green); }
+.bills-status.tone-stopped { background: var(--sunken); color: var(--muted); }
+.bills-table .bills-row.is-forecast td { background: var(--sunken); color: var(--muted); }
+.bills-table .bills-row.is-forecast td.amount { color: var(--muted); font-weight: 600; }
+.bills-table .bills-row.is-forecast td.bills-row-title:not(.empty-row) { color: var(--muted); font-weight: 600; }
+.bills-row-actions .contract-end-button { display: inline-flex; min-height: 36px; align-items: center; justify-content: center; padding: 5px 12px; font-size: 13px; white-space: nowrap; }
+.bills-tabs { justify-self: start; }
+.bills-dialog { width: min(480px, calc(100vw - 32px)); padding: 0; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); color: var(--text); box-shadow: 0 20px 48px -12px rgba(6, 17, 63, .38); }
+.bills-dialog::backdrop { background: rgba(6, 17, 63, .45); }
+.bills-dialog-form { display: grid; gap: 12px; padding: 24px; }
+.bills-dialog-form h2 { font-size: 18px; }
+.bills-dialog-form p { margin: 0; color: var(--muted); font-size: 14px; }
+.bills-dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+.bills-danger-button { border-color: var(--red); background: var(--red); color: #fff; }
+.bills-danger-button:hover { border-color: #8a1f15; background: #8a1f15; }
+.bills-danger-outline { border-color: var(--red); color: var(--red); }
+.bills-danger-outline:hover { background: var(--red-soft); }
+
+/* Sem espaço para a tabela (menu aberto, tablet, celular): cada conta vira um cartão. */
+@container bills-table (max-width: 900px) {
+  .bills-table table.stack, .bills-table table.stack tbody, .bills-table table.stack tr, .bills-table table.stack td { display: block; }
+  .bills-table table.stack thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .bills-table table.stack tbody tr { padding: 16px 18px; border-top: 1px solid var(--line); }
+  .bills-table table.stack td { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; min-width: 0; max-width: none; padding: 3px 0; border: 0; text-align: right; white-space: normal; }
+  .bills-table table.stack td::before { content: attr(data-label); flex: 0 0 auto; color: var(--muted); font-size: 12px; font-weight: 700; text-align: left; }
+  .bills-table table.stack td.bills-row-title:not(.empty-row) { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 0 0 8px; font-size: 16px; text-align: left; }
+  .bills-table table.stack td.bills-row-title::before { content: none; }
+  .bills-table table.stack .bills-status-inline { display: inline-block; flex: 0 0 auto; }
+  .bills-table table.stack td.bills-status-cell, .bills-table table.stack td.bills-payment.is-empty, .bills-table table.stack td.bills-row-actions.is-empty { display: none; }
+  .bills-table table.stack td.bills-row-actions { display: block; width: auto; padding-top: 12px; }
+  .bills-table table.stack .bills-actions-group { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto auto; gap: 8px; }
+  .bills-table table.stack td.bills-row-actions::before { content: none; }
+  .bills-table table.stack td.bills-row-actions .contract-edit-button { justify-content: center; min-height: 44px; }
+  .bills-table table.stack .bills-row-icon { width: 44px; height: 44px; }
+  .bills-table table.stack .bills-row-delete { margin-left: 0; }
+  .bills-table table.stack td.empty-row { display: block; text-align: center; }
+  .bills-table table.stack td.empty-row::before { content: none; }
+  .bills-table table.stack tbody tr:hover td { background: transparent; }
+  .bills-table table.stack tr.is-active { background: var(--gelo); }
+  .bills-table table.stack tr.is-forecast { border-left: 3px dashed var(--subtle); background: var(--sunken); }
+  .bills-table table.stack .bills-pay-button { padding-inline: 8px; }
+  .bills-series-table table.stack .bills-actions-group { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; }
+  .bills-table table.stack td.bills-row-actions .contract-end-button { min-height: 44px; }
+}
+/* Cartão estreito (celular): "Marcar paga" ocupa a linha toda; Editar e os ícones ficam embaixo. */
+@container bills-table (max-width: 480px) {
+  .bills-table:not(.bills-series-table) table.stack .bills-actions-group { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .bills-table:not(.bills-series-table) table.stack .bills-actions-group > :first-child { grid-column: 1 / -1; }
+}
+@media (pointer: coarse) {
+  .bills-row-actions .contract-edit-button, .bills-row-actions .contract-end-button { min-height: 44px; }
+  .sales-app-table .sales-actions-group .contract-edit-button { min-height: 44px; }
+  .bills-row-icon { width: 44px; height: 44px; }
+}
+@media (max-width: 700px) {
+  .bills-kpis { grid-template-columns: 1fr; gap: 10px; }
+  .bills-kpis .kpi { gap: 2px; padding: 14px 18px; }
+  .bills-kpis .kpi-value { font-size: 1.5rem; }
+  .bills-toolbar .bills-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .bills-toolbar .bills-filters .bills-search { grid-column: 1 / -1; }
+  .bills-repeat { padding: 12px; }
+  .bills-weekdays { display: grid; width: 100%; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+  .bills-weekday { width: auto; height: auto; aspect-ratio: 1; }
+  .bills-dialog-actions { flex-direction: column-reverse; }
+  .bills-dialog-actions .button { width: 100%; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
