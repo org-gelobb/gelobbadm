@@ -826,6 +826,7 @@
 
           <div class="contract-form-grid">
             <label class="contract-field" for="fiscalPayment">Forma de pagamento<select id="fiscalPayment"></select></label>
+            <label class="contract-field" for="fiscalDueDate" id="fiscalDueDateField" hidden>Vencimento (vai para Controle &gt; Recebimentos)<input id="fiscalDueDate" type="date"></label>
             <label class="contract-field" for="fiscalFreightValue">Valor do frete (R$)<input id="fiscalFreightValue" type="text" inputmode="decimal" autocomplete="off" placeholder="0,00 (sem frete)"></label>
             <div class="fiscal-total"><span>Total da nota</span><strong id="fiscalTotal">R$ 0,00</strong></div>
             <label class="contract-field full-width" for="fiscalNotes">Informações complementares<textarea id="fiscalNotes" maxlength="2000" rows="2"></textarea></label>
@@ -855,13 +856,169 @@
           </table>
         </div>
       </section>
-      <section id="invoiceLaunchedPage" role="tabpanel" aria-labelledby="invoiceLaunchedTab" hidden>
-        <h2>Lançadas</h2>
-        <p>As ferramentas para consultar notas fiscais lançadas ainda não foram implementadas.</p>
+      <section class="fiscal-page control-page" id="invoiceLaunchedPage" role="tabpanel" aria-labelledby="invoiceLaunchedTab" hidden>
+        <div class="contract-panel-heading">
+          <div><h2>Notas de entrada</h2><p id="incomingSummary">Notas emitidas por fornecedores para a empresa, recebidas pela SEFAZ.</p></div>
+          <div class="contract-panel-actions">
+            <label class="filter-field"><span>Mês de emissão</span><input id="incomingMonth" type="month"></label>
+            <label class="filter-field"><span>Mostrar</span>
+              <select id="incomingFilter">
+                <option value="all">Todas</option>
+                <option value="manifest">Sem manifestação</option>
+                <option value="launch">Não lançadas</option>
+                <option value="done">Lançadas</option>
+              </select>
+            </label>
+            <button class="button" id="incomingRefresh" type="button">Atualizar</button>
+            <label class="button" for="incomingXmlFile">Importar XML<input class="sr-only" id="incomingXmlFile" type="file" accept=".xml,text/xml,application/xml" multiple></label>
+          </div>
+        </div>
+        <p class="account-notice">As notas de entrada são documentos reais dos fornecedores: a manifestação vai para a SEFAZ de produção, mesmo com o painel em homologação.</p>
+        <p class="account-status" id="incomingStatus" role="status" aria-live="polite"></p>
+
+        <section class="grid-kpis control-kpis" aria-label="Resumo das notas de entrada">
+          <article class="card kpi"><div class="kpi-top"><span>Total recebido no mês</span></div><div class="kpi-value" id="incomingTotal">—</div><div class="kpi-sub" id="incomingTotalSub">—</div></article>
+          <article class="card kpi"><div class="kpi-top"><span>Sem manifestação</span></div><div class="kpi-value" id="incomingPendingManifest">—</div><div class="kpi-sub">Dê ciência para baixar o XML completo</div></article>
+          <article class="card kpi"><div class="kpi-top"><span>Não lançadas</span></div><div class="kpi-value" id="incomingPendingLaunch">—</div><div class="kpi-sub" id="incomingPendingLaunchSub">—</div></article>
+          <article class="card kpi"><div class="kpi-top"><span>Lançadas</span></div><div class="kpi-value" id="incomingLaunched">—</div><div class="kpi-sub" id="incomingLaunchedSub">—</div></article>
+        </section>
+
+        <section class="card panel incoming-detail" id="incomingDetail" aria-labelledby="incomingDetailTitle" hidden>
+          <div class="panel-heading">
+            <div><h3 id="incomingDetailTitle">Nota de entrada</h3><p class="panel-subtitle" id="incomingDetailSub"></p></div>
+            <button class="button" id="incomingDetailClose" type="button">Fechar</button>
+          </div>
+          <p class="account-status" id="incomingDetailStatus" role="status" aria-live="polite"></p>
+          <div id="incomingDetailBody"></div>
+
+          <form class="card sales-edit-form" id="incomingManifestForm" aria-labelledby="incomingManifestTitle" novalidate>
+            <h4 id="incomingManifestTitle">Manifestação do destinatário</h4>
+            <p class="account-notice" id="incomingManifestCurrent"></p>
+            <div class="contract-form-grid">
+              <label class="contract-field" for="incomingManifestType">Manifestação
+                <select id="incomingManifestType">
+                  <option value="2">Ciência da operação (libera o XML; ainda pode confirmar depois)</option>
+                  <option value="1">Confirmação da operação (mercadoria recebida)</option>
+                  <option value="3">Desconhecimento da operação (não reconheço esta compra)</option>
+                  <option value="4">Operação não realizada (compra cancelada ou devolvida)</option>
+                </select>
+              </label>
+              <label class="contract-field full-width" for="incomingManifestReason" id="incomingManifestReasonField" hidden>Justificativa (mínimo 15 caracteres)<textarea id="incomingManifestReason" maxlength="255" rows="2"></textarea></label>
+            </div>
+            <p class="account-status" id="incomingManifestStatus" role="status" aria-live="polite"></p>
+            <div class="sales-edit-actions">
+              <button class="button button-primary" id="incomingManifestSubmit" type="submit">Enviar à SEFAZ</button>
+            </div>
+          </form>
+
+          <form class="card sales-edit-form" id="incomingLaunchForm" aria-labelledby="incomingLaunchTitle" novalidate>
+            <h4 id="incomingLaunchTitle">Lançamento</h4>
+            <p class="account-notice" id="incomingLaunchCurrent"></p>
+            <div class="contract-form-grid">
+              <label class="contract-field" for="incomingCategory">Categoria da despesa<input id="incomingCategory" type="text" maxlength="60" list="incomingCategories" autocomplete="off"></label>
+              <datalist id="incomingCategories"></datalist>
+              <label class="contract-field" for="incomingPaidAt">Já paga em (deixe vazio se a pagar)<input id="incomingPaidAt" type="date"></label>
+              <label class="contract-field full-width" for="incomingLaunchNote">Observação<input id="incomingLaunchNote" type="text" maxlength="200" autocomplete="off"></label>
+            </div>
+            <div class="incoming-due">
+              <div class="incoming-due-heading"><strong>Vencimentos</strong><button class="button" id="incomingAddDue" type="button">Adicionar vencimento</button></div>
+              <div id="incomingDueList"></div>
+              <label class="contract-field fiscal-checkbox" for="incomingCreateBills"><input id="incomingCreateBills" type="checkbox" checked> Criar avisos de contas (sino do painel) para os vencimentos</label>
+            </div>
+            <p class="account-status" id="incomingLaunchStatus" role="status" aria-live="polite"></p>
+            <div class="sales-edit-actions">
+              <button class="button" id="incomingUnlaunch" type="button" hidden>Desfazer lançamento</button>
+              <button class="button button-primary" id="incomingLaunchSubmit" type="submit">Lançar nota</button>
+            </div>
+          </form>
+        </section>
+
+        <div class="table-scroll sales-app-table">
+          <table>
+            <thead><tr><th scope="col">Emissão</th><th scope="col">Nota</th><th scope="col">Fornecedor</th><th scope="col">Valor</th><th scope="col">Manifestação</th><th scope="col">Lançamento</th><th scope="col"><span class="sr-only">Ações</span></th></tr></thead>
+            <tbody id="incomingBody"><tr><td class="empty-row" colspan="7">Escolha o mês para ver as notas de entrada.</td></tr></tbody>
+          </table>
+        </div>
       </section>
-      <section id="invoiceControlPage" role="tabpanel" aria-labelledby="invoiceControlTab" hidden>
-        <h2>Controle</h2>
-        <p>As ferramentas de controle de notas fiscais ainda não foram implementadas.</p>
+      <section class="fiscal-page control-page" id="invoiceControlPage" role="tabpanel" aria-labelledby="invoiceControlTab" hidden>
+        <div class="contract-panel-heading">
+          <div><h2>Controle de notas</h2><p id="controlSummary">Notas emitidas pela Brasil NFe no ano escolhido.</p></div>
+          <div class="contract-panel-actions">
+            <label class="filter-field"><span>Ano</span><select id="controlYear"></select></label>
+            <button class="button" id="controlRefresh" type="button">Atualizar</button>
+            <button class="button" id="controlExport" type="button">Exportar Excel</button>
+          </div>
+        </div>
+        <p class="account-status" id="controlStatus" role="status" aria-live="polite"></p>
+
+        <section class="grid-kpis control-kpis" aria-label="Resumo do ano">
+          <article class="card kpi"><div class="kpi-top"><span>Total autorizado</span></div><div class="kpi-value" id="controlTotal">—</div><div class="kpi-sub" id="controlTotalSub">—</div></article>
+          <article class="card kpi"><div class="kpi-top"><span>Canceladas</span></div><div class="kpi-value" id="controlCancelled">—</div><div class="kpi-sub" id="controlCancelledSub">—</div></article>
+          <article class="card kpi"><div class="kpi-top"><span>A receber</span></div><div class="kpi-value" id="controlOpen">—</div><div class="kpi-sub" id="controlOpenSub">—</div></article>
+          <article class="card kpi"><div class="kpi-top"><span>Em atraso</span></div><div class="kpi-value" id="controlLate">—</div><div class="kpi-sub" id="controlLateSub">—</div></article>
+        </section>
+
+        <section class="card panel" aria-labelledby="controlMonthlyTitle">
+          <div class="panel-heading"><div><h3 id="controlMonthlyTitle">Resumo do período</h3><p class="panel-subtitle">Valor autorizado por mês. Notas rejeitadas pela SEFAZ não aparecem: elas não chegam a existir.</p></div></div>
+          <div class="chart-wrap" id="controlChart"><div class="chart-empty">Carregando…</div></div>
+          <div class="table-scroll sales-app-table">
+            <table>
+              <thead><tr><th scope="col">Mês</th><th scope="col">Autorizadas</th><th scope="col">Valor autorizado</th><th scope="col">Canceladas</th><th scope="col">Valor cancelado</th><th scope="col">Denegadas</th></tr></thead>
+              <tbody id="controlMonthBody"><tr><td class="empty-row" colspan="6">Carregando…</td></tr></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="card panel" aria-labelledby="controlCustomersTitle">
+          <div class="panel-heading">
+            <div><h3 id="controlCustomersTitle">Notas por cliente</h3><p class="panel-subtitle">Clique no cliente para ver as notas dele.</p></div>
+            <label class="filter-field"><span>Buscar cliente</span><input id="controlCustomerSearch" type="search" placeholder="Nome ou CNPJ" autocomplete="off"></label>
+          </div>
+          <div class="table-scroll sales-app-table">
+            <table>
+              <thead><tr><th scope="col">Cliente</th><th scope="col">CPF/CNPJ</th><th scope="col">Notas autorizadas</th><th scope="col">Valor autorizado</th><th scope="col">Canceladas</th><th scope="col">Última nota</th></tr></thead>
+              <tbody id="controlCustomerBody"><tr><td class="empty-row" colspan="6">Carregando…</td></tr></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="card panel" aria-labelledby="controlReceivablesTitle">
+          <div class="panel-heading">
+            <div><h3 id="controlReceivablesTitle">Recebimentos</h3><p class="panel-subtitle">Notas a prazo entram aqui sozinhas ao emitir com crediário, duplicata ou boleto. Para outras, use “Lançar recebimento”.</p></div>
+            <div class="contract-panel-actions">
+              <label class="filter-field"><span>Mostrar</span>
+                <select id="controlReceivableFilter">
+                  <option value="open">Em aberto</option>
+                  <option value="late">Atrasados</option>
+                  <option value="paid">Pagos</option>
+                  <option value="all">Todos</option>
+                </select>
+              </label>
+              <button class="button button-primary" id="controlReceivableNew" type="button">Lançar recebimento</button>
+            </div>
+          </div>
+          <form class="card sales-edit-form" id="controlReceivableForm" aria-labelledby="controlReceivableFormTitle" novalidate hidden>
+            <h4 id="controlReceivableFormTitle">Lançar recebimento</h4>
+            <div class="contract-form-grid">
+              <label class="contract-field full-width" for="controlReceivableNote">Nota autorizada<select id="controlReceivableNote"></select></label>
+              <label class="contract-field" for="controlReceivableValue">Valor (R$)<input id="controlReceivableValue" type="text" inputmode="decimal" autocomplete="off"></label>
+              <label class="contract-field" for="controlReceivableDue">Vencimento<input id="controlReceivableDue" type="date"></label>
+              <label class="contract-field" for="controlReceivablePaid">Pago em (deixe vazio se em aberto)<input id="controlReceivablePaid" type="date"></label>
+              <label class="contract-field" for="controlReceivableNoteText">Observação<input id="controlReceivableNoteText" type="text" maxlength="200" autocomplete="off"></label>
+            </div>
+            <p class="account-status" id="controlReceivableStatus" role="status" aria-live="polite"></p>
+            <div class="sales-edit-actions">
+              <button class="button" id="controlReceivableCancel" type="button">Fechar</button>
+              <button class="button button-primary" id="controlReceivableSave" type="submit">Salvar recebimento</button>
+            </div>
+          </form>
+          <div class="table-scroll sales-app-table">
+            <table>
+              <thead><tr><th scope="col">Nota</th><th scope="col">Cliente</th><th scope="col">Emissão</th><th scope="col">Vencimento</th><th scope="col">Valor</th><th scope="col">Situação</th><th scope="col"><span class="sr-only">Ações</span></th></tr></thead>
+              <tbody id="controlReceivableBody"><tr><td class="empty-row" colspan="7">Carregando…</td></tr></tbody>
+            </table>
+          </div>
+        </section>
       </section>
     </section>
     <section class="timesheet-page" id="timesheetPage" aria-labelledby="timesheetHeading" hidden>
@@ -1179,6 +1336,8 @@
   <script src="/vendor/echarts-5.6.0.min.js"></script>
   <script src="/app.js"></script>
   <script src="/fiscal.js"></script>
+  <script src="/control.js"></script>
+  <script src="/incoming.js"></script>
   <script src="/ui-enhance.js"></script>
 </body>
 </html>

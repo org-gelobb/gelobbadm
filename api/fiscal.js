@@ -8,9 +8,18 @@
 // GET  ?view=customers&q=…                  clientes (cadastro da Brasil NFe e Receita, pelo CNPJ)
 // GET  ?view=cep&cep=…                      endereço e código IBGE pelo CEP
 // GET  ?view=registration&document=…&uf=…   inscrição estadual do CNPJ no cadastro da SEFAZ
+// GET  ?view=control&year=AAAA              notas do ano inteiro e recebimentos (aba Controle)
+// GET  ?view=incoming&month=AAAA-MM         notas de entrada do mês, manifestação e lançamento (aba Lançadas)
+// GET  ?view=incomingDetail&key=CHAVE       itens, duplicatas e totais lidos do XML da nota de entrada
 // POST { action: 'emit', … }                emite NF-e ou NFC-e
 // POST { action: 'createCustomer', … }      cadastra o cliente (com a IE da SEFAZ, se houver)
 // POST { action: 'syncCustomerIe', document, uf }  grava no cadastro a IE que a SEFAZ informar
+// POST { action: 'saveReceivable', receivable }    cria ou altera o recebimento de uma nota
+// POST { action: 'removeReceivable', key }         apaga o recebimento de uma nota
+// POST { action: 'manifest', key, type, reason }   manifestação do destinatário (1 confirma, 2 ciência, 3 desconhece, 4 não realizada)
+// POST { action: 'launchIncoming', key, launch }   lança a nota de entrada (categoria, vencimentos, avisos de contas)
+// POST { action: 'unlaunchIncoming', key }         desfaz o lançamento (apaga os avisos ainda não pagos)
+// POST { action: 'importIncomingXml', xml }        registra uma nota de entrada pelo arquivo XML
 // POST { action: 'cancel', key, reason }    cancela uma nota autorizada
 const {
   PublicError,
@@ -38,6 +47,194 @@ const {
   text,
   digits
 } = require('./_lib/brasilnfe');
+
+// ---------- Recebimentos (dashboard_states, área "invoice") ----------
+// Guardados pelo servidor com a chave service-role; o acesso já foi conferido em requireInvoiceUser.
+const DEFERRED_METHODS = new Set(['05', '14', '15']);
+
+async function loadInvoiceState() {
+  const { data, error } = await createAdminClient()
+    .from('dashboard_states')
+    .select('payload, version')
+    .eq('area', 'invoice')
+    .maybeSingle();
+  if (error) throw error;
+  const payload = data && data.payload && typeof data.payload === 'object' ? data.payload : {};
+  const receivables = payload.receivables && typeof payload.receivables === 'object' ? payload.receivables : {};
+  return { payload: { ...payload, receivables }, version: data ? data.version : 0 };
+}
+
+// Aplica a alteração sobre o estado mais recente; se outra sessão salvou no meio, tenta de novo.
+async function updateInvoiceState(userId, change) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const { payload, version } = await loadInvoiceState();
+    change(payload);
+    const admin = createAdminClient();
+    if (!version) {
+      const { error } = await admin.from('dashboard_states')
+        .insert({ area: 'invoice', payload, version: 1, updated_by: userId, updated_at: new Date().toISOString() });
+      if (!error) return payload;
+      if (error.code !== '23505') throw error;
+      continue;
+    }
+    const { data, error } = await admin.from('dashboard_states')
+      .update({ payload, version: version + 1, updated_by: userId, updated_at: new Date().toISOString() })
+      .eq('area', 'invoice')
+      .eq('version', version)
+      .select('version');
+    if (error) throw error;
+    if (data && data.length) return payload;
+  }
+  throw new PublicError(409, 'Os recebimentos foram alterados em outra sessão. Atualize e tente de novo.');
+}
+
+function validDate(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return '';
+  const date = new Date(`${value}T12:00:00Z`);
+  return Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value ? '' : value;
+}
+
+function addDays(isoDate, days) {
+  const date = new Date(`${isoDate}T12:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+// ---------- Notas de entrada ----------
+const MANIFESTATIONS = {
+  1: 'Confirmação da operação',
+  2: 'Ciência da operação',
+  3: 'Desconhecimento da operação',
+  4: 'Operação não realizada'
+};
+const MANIFESTATION_EVENTS = { 210200: 1, 210210: 2, 210220: 3, 210240: 4 };
+
+function xmlValue(block, tag) {
+  const match = new RegExp(`<(?:\\w+:)?${tag}(?:\\s[^>]*)?>([^<]*)</(?:\\w+:)?${tag}>`).exec(block || '');
+  return match ? match[1].replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").trim() : '';
+}
+
+function xmlBlock(xml, tag) {
+  const match = new RegExp(`<(?:\\w+:)?${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</(?:\\w+:)?${tag}>`).exec(xml || '');
+  return match ? match[1] : '';
+}
+
+function xmlBlocks(xml, tag) {
+  const pattern = new RegExp(`<(?:\\w+:)?${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</(?:\\w+:)?${tag}>`, 'g');
+  const out = [];
+  let match;
+  while ((match = pattern.exec(xml || '')) && out.length < 990) out.push(match[1]);
+  return out;
+}
+
+function xmlNumber(block, tag) {
+  const value = Number(xmlValue(block, tag));
+  return Number.isFinite(value) ? Math.round(value * 10000) / 10000 : 0;
+}
+
+// Lê a NF-e (nfeProc ou NFe) sem interpretar DTD nem entidades externas: só expressões regulares.
+function parseNfeXml(xml) {
+  if (typeof xml !== 'string' || !/<(?:\w+:)?infNFe[\s>]/.test(xml)) return null;
+  const infMatch = /<(?:\w+:)?infNFe[^>]*\bId="NFe(\d{44})"/.exec(xml);
+  const key = (infMatch && infMatch[1]) || digits(xmlValue(xml, 'chNFe'));
+  if (!/^\d{44}$/.test(key)) return null;
+  const ide = xmlBlock(xml, 'ide');
+  const emit = xmlBlock(xml, 'emit');
+  const dest = xmlBlock(xml, 'dest');
+  const totals = xmlBlock(xml, 'ICMSTot');
+  const items = xmlBlocks(xml, 'det').map(det => {
+    const prod = xmlBlock(det, 'prod');
+    return {
+      code: xmlValue(prod, 'cProd'),
+      description: xmlValue(prod, 'xProd'),
+      ncm: xmlValue(prod, 'NCM'),
+      cfop: xmlValue(prod, 'CFOP'),
+      unit: xmlValue(prod, 'uCom'),
+      quantity: xmlNumber(prod, 'qCom'),
+      unitPrice: xmlNumber(prod, 'vUnCom'),
+      total: xmlNumber(prod, 'vProd')
+    };
+  });
+  const installments = xmlBlocks(xml, 'dup').map(dup => ({
+    number: xmlValue(dup, 'nDup'),
+    dueDate: xmlValue(dup, 'dVenc').slice(0, 10),
+    value: xmlNumber(dup, 'vDup')
+  })).filter(item => /^\d{4}-\d{2}-\d{2}$/.test(item.dueDate));
+  const payments = xmlBlocks(xml, 'detPag').map(pag => ({
+    method: xmlValue(pag, 'tPag'),
+    label: PAYMENT_METHODS[xmlValue(pag, 'tPag')] || 'Outros',
+    value: xmlNumber(pag, 'vPag')
+  }));
+  const protocol = xmlBlock(xml, 'infProt');
+  return {
+    key,
+    number: Number(xmlValue(ide, 'nNF')) || null,
+    series: xmlValue(ide, 'serie'),
+    issuedAt: (xmlValue(ide, 'dhEmi') || xmlValue(ide, 'dEmi')).slice(0, 19),
+    operation: xmlValue(ide, 'natOp'),
+    supplierName: xmlValue(emit, 'xNome'),
+    supplierTradeName: xmlValue(emit, 'xFant'),
+    supplierDocument: digits(xmlValue(emit, 'CNPJ') || xmlValue(emit, 'CPF')),
+    supplierIe: xmlValue(emit, 'IE'),
+    recipientName: xmlValue(dest, 'xNome'),
+    recipientDocument: digits(xmlValue(dest, 'CNPJ') || xmlValue(dest, 'CPF')),
+    value: xmlNumber(totals, 'vNF') || xmlNumber(xml, 'vNF'),
+    productsValue: xmlNumber(totals, 'vProd'),
+    freight: xmlNumber(totals, 'vFrete'),
+    discount: xmlNumber(totals, 'vDesc'),
+    icms: xmlNumber(totals, 'vICMS'),
+    icmsSt: xmlNumber(totals, 'vST'),
+    ipi: xmlNumber(totals, 'vIPI'),
+    protocol: xmlValue(protocol, 'nProt'),
+    items,
+    installments,
+    payments,
+    additionalInfo: text(xmlValue(xml, 'infCpl'), 500)
+  };
+}
+
+function latestManifestation(...list) {
+  return list.filter(Boolean).sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')))[0] || null;
+}
+
+function incomingSummary(note) {
+  return {
+    key: note.key,
+    number: note.number ?? null,
+    series: note.series ?? '',
+    supplierName: text(note.supplierName || note.issuerName || '', 120),
+    supplierDocument: digits(note.supplierDocument || note.issuerDocument || '').slice(0, 14),
+    value: typeof note.value === 'number' ? Math.round(note.value * 100) / 100 : 0,
+    issuedAt: String(note.issuedAt || '').slice(0, 19)
+  };
+}
+
+function parseReceivable(input) {
+  const body = input && typeof input === 'object' ? input : {};
+  const key = digits(body.key);
+  if (!/^\d{44}$/.test(key)) return { error: 'Chave da nota inválida.' };
+  const dueDate = validDate(body.dueDate);
+  if (!dueDate) return { error: 'Informe a data de vencimento.' };
+  const paidAt = body.paidAt ? validDate(body.paidAt) : '';
+  if (body.paidAt && !paidAt) return { error: 'Data de pagamento inválida.' };
+  const value = typeof body.value === 'number' && Number.isFinite(body.value) && body.value >= 0 && body.value < 1e10
+    ? Math.round(body.value * 100) / 100 : null;
+  if (value === null) return { error: 'Valor do recebimento inválido.' };
+  return {
+    receivable: {
+      key,
+      number: Number.isInteger(body.number) ? body.number : null,
+      customerName: text(body.customerName, 120),
+      customerDocument: digits(body.customerDocument).slice(0, 14),
+      issuedAt: validDate(String(body.issuedAt || '').slice(0, 10)),
+      value,
+      method: Object.prototype.hasOwnProperty.call(PAYMENT_METHODS, body.method) ? body.method : '',
+      dueDate,
+      paidAt,
+      note: text(body.note, 200)
+    }
+  };
+}
 
 function readTokenClaims(token) {
   try {
@@ -282,6 +479,100 @@ const views = {
     return { customers: matches.map(publicCustomer), warnings: collectWarnings(result) };
   },
 
+  async control(request) {
+    const year = Number(request.query.year);
+    if (!Number.isInteger(year) || year < 2000 || year > 2100) throw new PublicError(400, 'Ano inválido.');
+    const today = new Date();
+    const lastMonth = year < today.getFullYear() ? 12 : year === today.getFullYear() ? today.getMonth() + 1 : 0;
+    const months = Array.from({ length: lastMonth }, (_, i) => `${year}-${String(i + 1).padStart(2, '0')}`);
+    const notes = [];
+    const failedMonths = [];
+    // Quatro meses por vez, para não estourar o tempo da função nem o limite da Brasil NFe.
+    for (let i = 0; i < months.length; i += 4) {
+      await Promise.all(months.slice(i, i + 4).map(async month => {
+        try {
+          const result = await views.notes({ query: { month } });
+          result.notes.forEach(note => notes.push({ ...note, month }));
+        } catch {
+          failedMonths.push(month);
+        }
+      }));
+    }
+    notes.sort((a, b) => String(b.issuedAt).localeCompare(String(a.issuedAt)));
+    const { payload } = await loadInvoiceState();
+    return { environmentLabel: environmentLabel(), year, notes, failedMonths: failedMonths.sort(), receivables: Object.values(payload.receivables) };
+  },
+
+  async incoming(request) {
+    const { start, end } = monthRange(request.query.month);
+    // Notas recebidas são documentos reais de fornecedores: a busca não filtra pelo ambiente do painel.
+    const result = await callBrasilNfe('ObterNotasFiscais', { TipoDocumentoFiscal: 0, DtInicio: start, DtFim: end, TipoParticipacao: 0 });
+    const errors = collectErrors(result).filter(message => !/n[aã]o exist\w* notas?/i.test(message));
+    if (errors.length) throw new PublicError(502, `Brasil NFe: ${errors[0]}`);
+    const list = (result && Array.isArray(result.Notas) ? result.Notas : []).map(publicNote);
+    const warnings = collectWarnings(result);
+    // Manifestações feitas pela Brasil NFe (inclusive fora do painel).
+    const manifested = {};
+    try {
+      const events = await callBrasilNfe('BuscarEventos', { TipoAmbiente: 1, DtInicio: start, DtFim: new Date().toISOString().slice(0, 10) });
+      (events && Array.isArray(events.Eventos) ? events.Eventos : []).forEach(event => {
+        const type = MANIFESTATION_EVENTS[Number(event.TipoEvento)];
+        if (!type || !event.Chave) return;
+        const previous = manifested[event.Chave];
+        if (!previous || String(event.DtEvento) > String(previous.at)) {
+          manifested[event.Chave] = { type, label: MANIFESTATIONS[type], protocol: event.NuProtocolo || '', at: event.DtEvento || '' };
+        }
+      });
+    } catch {
+      // Sem a lista de eventos, vale o que o painel registrou.
+    }
+    const { payload } = await loadInvoiceState();
+    const saved = payload.incoming && typeof payload.incoming === 'object' ? payload.incoming : {};
+    const notes = list.map(note => {
+      const summary = incomingSummary({ ...note, supplierName: note.issuerName, supplierDocument: note.issuerDocument });
+      const record = saved[note.key] || {};
+      return {
+        ...summary,
+        status: note.status,
+        protocol: note.protocol,
+        cfops: note.cfops,
+        receivedAt: note.issuedAt,
+        source: 'brasilnfe',
+        manifestation: latestManifestation(manifested[note.key], record.manifestation),
+        launch: record.launch || null
+      };
+    });
+    // Notas importadas por XML que são deste mês e não vieram da Brasil NFe.
+    const month = String(request.query.month);
+    Object.values(saved).forEach(record => {
+      if (record.source !== 'xml' || notes.some(note => note.key === record.key)) return;
+      if (String(record.issuedAt).slice(0, 7) !== month) return;
+      notes.push({ ...incomingSummary(record), status: 1, source: 'xml', manifestation: record.manifestation || null, launch: record.launch || null });
+    });
+    notes.sort((a, b) => String(b.issuedAt).localeCompare(String(a.issuedAt)));
+    return { notes, warnings };
+  },
+
+  async incomingDetail(request) {
+    const key = digits(request.query.key);
+    if (!/^\d{44}$/.test(key)) throw new PublicError(400, 'Chave de acesso inválida.');
+    const { payload } = await loadInvoiceState();
+    const record = payload.incoming && payload.incoming[key];
+    if (record && record.detail) return { detail: record.detail, launch: record.launch || null, manifestation: record.manifestation || null };
+    let base64 = null;
+    try {
+      base64 = await callBrasilNfe('ObterArquivoNotaFiscal', { ChaveNF: key, FileType: 1, TipoDocumentoFiscal: 0 });
+    } catch {
+      base64 = null;
+    }
+    const xml = typeof base64 === 'string' && base64 ? Buffer.from(base64, 'base64').toString('utf8') : '';
+    const detail = parseNfeXml(xml);
+    if (!detail || !detail.items.length) {
+      return { detail: null, message: 'A Brasil NFe ainda só tem o resumo desta nota. Dê “Ciência da operação” para a SEFAZ liberar o XML completo (pode levar alguns minutos).' };
+    }
+    return { detail, launch: record ? record.launch || null : null, manifestation: record ? record.manifestation || null : null };
+  },
+
   async registration(request) {
     const document = String(request.query.document || '').toUpperCase().replace(/[^0-9A-Z]/g, '');
     if (document.length !== 14) throw new PublicError(400, 'Informe o CNPJ completo.');
@@ -343,7 +634,32 @@ const actions = {
     if (parsed.error) throw new PublicError(400, parsed.error);
     console.info('Brasil NFe: emissão', { user: user.email, model: parsed.invoice.ModeloDocumento, total: parsed.total, ambiente, id: parsed.invoice.IdentificadorInterno });
     const result = await callBrasilNfe('EnviarNotaFiscal', parsed.invoice);
-    return { status: 200, body: { result: publicEmission(result, ambiente) } };
+    const emission = publicEmission(result, ambiente);
+    // Venda a prazo autorizada: já entra em Controle > Recebimentos.
+    if (emission.ok && emission.key && DEFERRED_METHODS.has(body.paymentMethod)) {
+      const today = new Date(Date.now() - 3 * 3600 * 1000).toISOString().slice(0, 10);
+      const customer = body.customer && typeof body.customer === 'object' ? body.customer : {};
+      try {
+        await updateInvoiceState(user.id, payload => {
+          payload.receivables[emission.key] = {
+            key: emission.key,
+            number: emission.number ?? null,
+            customerName: text(customer.name, 120),
+            customerDocument: digits(customer.document).slice(0, 14),
+            issuedAt: today,
+            value: emission.total ?? parsed.total,
+            method: body.paymentMethod,
+            dueDate: validDate(body.dueDate) || addDays(today, 30),
+            paidAt: '',
+            note: ''
+          };
+        });
+      } catch (error) {
+        console.error('Recebimento não registrado:', error);
+        emission.warnings.push('A nota foi autorizada, mas o recebimento não entrou no Controle. Lance pela aba Controle.');
+      }
+    }
+    return { status: 200, body: { result: emission } };
   },
 
   async createCustomer(body, user) {
@@ -400,6 +716,138 @@ const actions = {
       ? result.Cliente
       : { ...current, IndicadorIe: 1, Ie: registration.ie };
     return { status: 200, body: { updated: true, registration, customer: publicCustomer(saved) } };
+  },
+
+  async saveReceivable(body, user) {
+    const parsed = parseReceivable(body.receivable);
+    if (parsed.error) throw new PublicError(400, parsed.error);
+    const payload = await updateInvoiceState(user.id, state => {
+      const previous = state.receivables[parsed.receivable.key] || {};
+      state.receivables[parsed.receivable.key] = { ...previous, ...parsed.receivable };
+    });
+    return { status: 200, body: { receivable: payload.receivables[parsed.receivable.key] } };
+  },
+
+  async removeReceivable(body, user) {
+    const key = digits(body.key);
+    if (!/^\d{44}$/.test(key)) throw new PublicError(400, 'Chave da nota inválida.');
+    await updateInvoiceState(user.id, state => { delete state.receivables[key]; });
+    return { status: 200, body: { removed: true } };
+  },
+
+  async manifest(body, user) {
+    const key = digits(body.key);
+    if (!/^\d{44}$/.test(key)) throw new PublicError(400, 'Chave de acesso inválida.');
+    const type = Number(body.type);
+    if (!MANIFESTATIONS[type]) throw new PublicError(400, 'Tipo de manifestação inválido.');
+    const reason = text(body.reason, 255);
+    if (type === 4 && reason.length < 15) throw new PublicError(400, 'Explique em pelo menos 15 caracteres por que a operação não foi realizada.');
+    console.info('Brasil NFe: manifestação do destinatário', { user: user.email, key, type });
+    const result = await callBrasilNfe('ManifestarNotaFiscal', {
+      TipoAmbiente: 1,
+      Chave: key,
+      TipoManifestacao: type,
+      ...(reason.length >= 15 ? { Justificativa: reason } : {})
+    });
+    const errors = collectErrors(result);
+    const ok = result && Number(result.Status) === 1 && !errors.length;
+    if (!ok) {
+      const detail = (result && result.DsMotivo) || errors[0] || 'a SEFAZ não registrou a manifestação.';
+      throw new PublicError(400, `Manifestação não registrada: ${detail}`);
+    }
+    const manifestation = { type, label: MANIFESTATIONS[type], protocol: result.NuProtocolo || '', at: new Date().toISOString(), by: user.email };
+    const summary = incomingSummary(body.note || { key });
+    await updateInvoiceState(user.id, state => {
+      state.incoming = state.incoming && typeof state.incoming === 'object' ? state.incoming : {};
+      state.incoming[key] = { ...summary, ...(state.incoming[key] || {}), key, manifestation };
+    });
+    return { status: 200, body: { manifestation, message: result.DsMotivo || 'Evento registrado.' } };
+  },
+
+  async launchIncoming(body, user) {
+    const key = digits(body.key);
+    if (!/^\d{44}$/.test(key)) throw new PublicError(400, 'Chave de acesso inválida.');
+    const input = body.launch && typeof body.launch === 'object' ? body.launch : {};
+    const category = text(input.category, 60);
+    if (!category) throw new PublicError(400, 'Escolha a categoria da despesa.');
+    const dueDates = (Array.isArray(input.dueDates) ? input.dueDates : []).slice(0, 60).map(item => ({
+      date: validDate(item && item.date),
+      value: item && typeof item.value === 'number' && Number.isFinite(item.value) && item.value > 0 && item.value < 1e10 ? Math.round(item.value * 100) / 100 : null
+    }));
+    if (dueDates.some(item => !item.date || item.value === null)) throw new PublicError(400, 'Confira as datas e os valores dos vencimentos.');
+    const paidAt = input.paidAt ? validDate(input.paidAt) : '';
+    if (input.paidAt && !paidAt) throw new PublicError(400, 'Data de pagamento inválida.');
+    const { payload } = await loadInvoiceState();
+    const stored = (payload.incoming && payload.incoming[key]) || {};
+    const sent = incomingSummary(body.note || { key });
+    // Dados da nota: o que já está guardado, completado pelo que o navegador enviou.
+    const note = { ...incomingSummary(stored), key };
+    Object.entries(sent).forEach(([field, value]) => { if (value !== '' && value !== null && value !== 0 && !note[field]) note[field] = value; });
+    const previous = stored.launch;
+    // Avisos de contas (sino do painel) para cada vencimento em aberto.
+    const admin = createAdminClient();
+    if (previous && Array.isArray(previous.billIds) && previous.billIds.length) {
+      await admin.from('bill_reminders').delete().in('id', previous.billIds).is('paid_at', null);
+    }
+    let billIds = [];
+    if (input.createBills !== false && !paidAt && dueDates.length) {
+      const label = `NF-e ${note.number ?? ''} · ${note.supplierName || 'Fornecedor'}`.slice(0, 100);
+      const rows = dueDates.map((item, index) => ({
+        title: dueDates.length > 1 ? `${label} (${index + 1}/${dueDates.length})`.slice(0, 120) : label,
+        amount: item.value,
+        due_date: item.date,
+        created_by: user.id
+      }));
+      const { data, error } = await admin.from('bill_reminders').insert(rows).select('id');
+      if (error) throw error;
+      billIds = (data || []).map(row => row.id);
+    }
+    const launch = {
+      at: new Date().toISOString(),
+      by: user.email,
+      category,
+      dueDates,
+      paidAt,
+      billIds,
+      note: text(input.note, 200)
+    };
+    await updateInvoiceState(user.id, state => {
+      state.incoming = state.incoming && typeof state.incoming === 'object' ? state.incoming : {};
+      state.incoming[key] = { ...(state.incoming[key] || {}), ...note, key, launch };
+    });
+    return { status: 200, body: { launch } };
+  },
+
+  async unlaunchIncoming(body, user) {
+    const key = digits(body.key);
+    if (!/^\d{44}$/.test(key)) throw new PublicError(400, 'Chave de acesso inválida.');
+    const { payload } = await loadInvoiceState();
+    const record = payload.incoming && payload.incoming[key];
+    const billIds = record && record.launch && Array.isArray(record.launch.billIds) ? record.launch.billIds : [];
+    if (billIds.length) await createAdminClient().from('bill_reminders').delete().in('id', billIds).is('paid_at', null);
+    await updateInvoiceState(user.id, state => {
+      if (state.incoming && state.incoming[key]) {
+        const { launch, ...rest } = state.incoming[key];
+        if (rest.source === 'xml' || rest.manifestation) state.incoming[key] = rest;
+        else delete state.incoming[key];
+      }
+    });
+    return { status: 200, body: { removed: true } };
+  },
+
+  async importIncomingXml(body, user) {
+    const xml = typeof body.xml === 'string' ? body.xml : '';
+    if (!xml || xml.length > 3000000) throw new PublicError(400, 'Envie o arquivo XML da NF-e (até 3 MB).');
+    const detail = parseNfeXml(xml);
+    if (!detail) throw new PublicError(400, 'O arquivo não parece ser o XML de uma NF-e.');
+    const summary = incomingSummary(detail);
+    await updateInvoiceState(user.id, state => {
+      state.incoming = state.incoming && typeof state.incoming === 'object' ? state.incoming : {};
+      const previous = state.incoming[detail.key] || {};
+      state.incoming[detail.key] = { ...previous, ...summary, key: detail.key, source: previous.source || 'xml', detail };
+    });
+    console.info('Nota de entrada importada por XML', { user: user.email, key: detail.key });
+    return { status: 200, body: { note: { ...summary, source: 'xml', status: 1 }, detail } };
   },
 
   async cancel(body, user) {

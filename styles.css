@@ -910,3 +910,29 @@ footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8p
 .fiscal-page .sales-address { max-width: 200px; }
 .fiscal-page .sales-actions button { min-height: 34px; padding: 5px 10px; font-size: 13px; }
 .fiscal-search .button { white-space: nowrap; }
+
+/* Notas Fiscais > Controle */
+.control-page .panel { display: grid; gap: 12px; }
+.control-page .panel h3 { margin: 0; }
+.control-page .panel-heading { flex-wrap: wrap; align-items: flex-end; }
+.control-page .contract-panel-actions { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; }
+.control-page .kpi-value { font-variant-numeric: tabular-nums; }
+.control-customer-row { cursor: pointer; }
+.control-customer-row:hover td, .control-customer-row:focus-visible td { background: var(--gelo); }
+.control-customer-row:focus-visible { outline: 2px solid var(--marinho); outline-offset: -2px; }
+.control-detail-row td { background: #f6f9fc; padding-top: 6px; padding-bottom: 10px; }
+.control-detail-row ul { margin: 0; padding-left: 22px; display: grid; gap: 4px; color: var(--muted); font-size: 13px; }
+#controlReceivableForm h4 { margin: 0 0 10px; }
+
+/* Notas Fiscais > Lançadas (entradas) */
+label.button { cursor: pointer; }
+label.button:focus-within { outline: 2px solid var(--marinho); outline-offset: 2px; }
+.incoming-detail { border: 2px solid var(--gelo); }
+.incoming-detail h4 { margin: 0 0 10px; }
+.incoming-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px 18px; margin: 0 0 14px; }
+.incoming-facts div { display: grid; gap: 2px; }
+.incoming-facts dt { color: var(--muted); font-size: 12px; font-weight: 700; }
+.incoming-facts dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.incoming-due { display: grid; gap: 10px; margin-top: 12px; }
+.incoming-due-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.incoming-due-row { display: grid; grid-template-columns: minmax(140px, 1fr) minmax(120px, 1fr) auto; gap: 10px; align-items: end; }
