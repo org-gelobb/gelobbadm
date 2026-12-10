@@ -94,6 +94,36 @@ function publicCustomer(item) {
   };
 }
 
+const UF_NAMES = {
+  ACRE: 'AC', ALAGOAS: 'AL', AMAPA: 'AP', AMAZONAS: 'AM', BAHIA: 'BA', CEARA: 'CE', 'DISTRITO FEDERAL': 'DF',
+  'ESPIRITO SANTO': 'ES', GOIAS: 'GO', MARANHAO: 'MA', 'MATO GROSSO': 'MT', 'MATO GROSSO DO SUL': 'MS',
+  'MINAS GERAIS': 'MG', PARA: 'PA', PARAIBA: 'PB', PARANA: 'PR', PERNAMBUCO: 'PE', PIAUI: 'PI',
+  'RIO DE JANEIRO': 'RJ', 'RIO GRANDE DO NORTE': 'RN', 'RIO GRANDE DO SUL': 'RS', RONDONIA: 'RO', RORAIMA: 'RR',
+  'SANTA CATARINA': 'SC', 'SAO PAULO': 'SP', SERGIPE: 'SE', TOCANTINS: 'TO'
+};
+let emitterUfCache = null;
+
+function normalizeUf(value) {
+  const raw = String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().trim();
+  if (/^[A-Z]{2}$/.test(raw) && Object.values(UF_NAMES).includes(raw)) return raw;
+  return UF_NAMES[raw] || '';
+}
+
+// UF da empresa emitente: a Brasil NFe informa no status da SEFAZ; BRASILNFE_UF no Vercel é a reserva.
+async function emitterUf() {
+  if (emitterUfCache) return emitterUfCache;
+  let uf = '';
+  try {
+    const result = await callBrasilNfe('ConsultarStatusSefaz', { ModeloDocumento: 55 });
+    uf = normalizeUf(result && result.DsEstadoEmitente);
+  } catch {
+    uf = '';
+  }
+  uf = uf || normalizeUf(process.env.BRASILNFE_UF) || 'SP';
+  emitterUfCache = uf;
+  return uf;
+}
+
 function monthRange(month) {
   if (!/^\d{4}-\d{2}$/.test(month || '')) throw new PublicError(400, 'Mês inválido.');
   const [year, monthNumber] = month.split('-').map(Number);
@@ -185,6 +215,7 @@ const views = {
         description: item.Descricao || '',
         cstIcms: item.CstIcms || ''
       })),
+      emitterUf: await emitterUf(),
       warnings: collectWarnings(result)
     };
   },

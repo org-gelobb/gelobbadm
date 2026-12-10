@@ -71,6 +71,7 @@
   let notes = [];
   let taxes = [];
   let taxesModel = null;
+  let emitterUf = '';
   let internalId = null;
   let cancelling = null;
   let loadedOnce = false;
@@ -350,6 +351,7 @@
       const result = await request('GET', `?view=taxes&model=${model}`);
       if (taxesModel !== model) return;
       taxes = result.taxes;
+      emitterUf = result.emitterUf || emitterUf;
       el.taxNotice.textContent = taxes.length
         ? 'Cada produto usa uma tributação cadastrada na Brasil NFe (Cadastros > Tributação): CFOP, CST e alíquotas saem dela.'
         : `Nenhuma tributação de ${modelNames[model]} cadastrada na Brasil NFe. Cadastre em Cadastros > Tributação no painel da Brasil NFe para poder emitir.`;
@@ -360,12 +362,41 @@
     el.items.querySelectorAll('select[data-field="taxCode"]').forEach(fillTaxSelect);
   }
 
+  // Tributação automática pelo destino: mesma UF da empresa → CFOP 5xxx; outra UF → 6xxx
+  // (6107/6108 para não contribuinte, os demais para contribuinte). Escolha manual do item é mantida.
+  function suggestedTax() {
+    if (!taxes.length) return null;
+    if (taxes.length === 1) return taxes[0];
+    const customerUf = el.uf.value.trim().toUpperCase();
+    const interstate = !isNfce() && Boolean(emitterUf) && /^[A-Z]{2}$/.test(customerUf) && customerUf !== emitterUf;
+    const first = interstate ? '6' : '5';
+    const sameScope = taxes.filter(tax => String(tax.cfop || '').startsWith(first));
+    if (!sameScope.length) return null;
+    if (!interstate) return sameScope[0];
+    const nonContributor = el.ieIndicator.value !== '1';
+    const isNonContributorCfop = tax => /^610[78]$/.test(String(tax.cfop));
+    return sameScope.find(tax => isNonContributorCfop(tax) === nonContributor) || sameScope[0];
+  }
+
+  function applyAutoTax() {
+    const tax = suggestedTax();
+    el.items.querySelectorAll('select[data-field="taxCode"]').forEach(select => {
+      if (select.dataset.manual === '1') return;
+      select.value = tax ? tax.code : '';
+    });
+  }
+
   function fillTaxSelect(select) {
-    const current = select.value || select.dataset.preferred || '';
+    const current = select.dataset.manual === '1' ? select.value : '';
     select.replaceChildren(new Option(taxes.length ? 'Escolha…' : 'Nenhuma cadastrada', ''));
     taxes.forEach(tax => select.append(new Option(`${tax.cfop ? `${tax.cfop} · ` : ''}${tax.description || tax.code}`, tax.code)));
-    if (taxes.some(tax => tax.code === current)) select.value = current;
-    else if (taxes.length === 1) select.value = taxes[0].code;
+    if (current && taxes.some(tax => tax.code === current)) {
+      select.value = current;
+      return;
+    }
+    select.dataset.manual = '';
+    const tax = suggestedTax();
+    select.value = tax ? tax.code : '';
   }
 
   function itemField(row, label, field, attrs, wide) {
@@ -413,6 +444,7 @@
     itemField(grid, 'Valor unitário (R$)', 'unitPrice', { type: 'text', inputmode: 'decimal', required: '', placeholder: 'Informe' }).value = '';
     const tax = itemField(grid, 'Tributação', 'taxCode', {}, true);
     fillTaxSelect(tax);
+    tax.addEventListener('change', () => { tax.dataset.manual = tax.value ? '1' : ''; });
     row.append(grid);
     row.addEventListener('input', updateTotal);
     el.items.append(row);
@@ -461,6 +493,7 @@
       .forEach(input => { input.value = ''; });
     el.ieIndicator.value = '9';
     syncIe();
+    applyAutoTax();
   }
 
   function fillAddress(address) {
@@ -473,6 +506,7 @@
     if (address.city) el.city.value = address.city;
     if (address.cityCode) el.cityCode.value = address.cityCode;
     if (address.uf) el.uf.value = address.uf;
+    applyAutoTax();
   }
 
   function fillCustomer(customer) {
@@ -487,6 +521,7 @@
     el.phone.value = customer.phone;
     fillAddress(customer.address);
     if (el.ieIndicator.value !== '9' && !isNfce()) el.finalConsumer.checked = false;
+    applyAutoTax();
   }
 
   function renderResults(container, list, describe, onPick, emptyText) {
@@ -849,7 +884,9 @@
   el.formCancel.addEventListener('click', closeForm);
   el.form.addEventListener('submit', submitForm);
   el.model.addEventListener('change', syncModel);
+  el.uf.addEventListener('input', applyAutoTax);
   el.ieIndicator.addEventListener('change', () => {
+    applyAutoTax();
     syncIe();
     if (el.ieIndicator.value !== '9' && !isNfce()) el.finalConsumer.checked = false;
   });

@@ -593,8 +593,9 @@
           <div class="contract-form-grid">
             <label class="contract-field" for="fiscalModel">Documento
               <select id="fiscalModel">
-                <option value="65">NFC-e (consumidor final)</option>
-                <option value="55">NF-e (empresas e vendas com CPF/CNPJ)</option>
+                <option value="55" selected>NF-e (empresas e vendas com CPF/CNPJ)</option>
+                <!-- NFC-e desativada por enquanto: para reativar, tire "hidden disabled" e cadastre uma tributação do tipo NFC-e na Brasil NFe. -->
+                <option value="65" hidden disabled>NFC-e (consumidor final)</option>
               </select>
             </label>
             <label class="contract-field" for="fiscalPresence">Atendimento
