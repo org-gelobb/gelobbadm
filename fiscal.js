@@ -26,9 +26,12 @@
     freight: $('fiscalFreight'),
     freightValue: $('fiscalFreightValue'),
     customerHint: $('fiscalCustomerHint'),
-    customerSearch: $('fiscalCustomerSearch'),
-    customerSearchButton: $('fiscalCustomerSearchButton'),
-    customerResults: $('fiscalCustomerResults'),
+    customerSelect: $('fiscalCustomerSelect'),
+    customerNew: $('fiscalCustomerNewButton'),
+    customerNotice: $('fiscalCustomerNotice'),
+    customerSaveRow: $('fiscalCustomerSaveRow'),
+    customerSave: $('fiscalCustomerSaveButton'),
+    customerCancelNew: $('fiscalCustomerCancelNew'),
     document: $('fiscalCustomerDocument'),
     name: $('fiscalCustomerName'),
     ieIndicator: $('fiscalCustomerIeIndicator'),
@@ -454,11 +457,10 @@
   }
 
   function clearCustomer() {
-    [el.customerSearch, el.document, el.name, el.ie, el.email, el.phone, el.cep, el.street, el.number, el.complement, el.district, el.city, el.cityCode, el.uf]
+    [el.document, el.name, el.ie, el.email, el.phone, el.cep, el.street, el.number, el.complement, el.district, el.city, el.cityCode, el.uf]
       .forEach(input => { input.value = ''; });
     el.ieIndicator.value = '9';
-    el.customerResults.hidden = true;
-    el.customerResults.replaceChildren();
+    syncIe();
   }
 
   function fillAddress(address) {
@@ -474,6 +476,7 @@
   }
 
   function fillCustomer(customer) {
+    clearCustomer();
     el.document.value = formatDocument(customer.document);
     el.name.value = customer.name;
     if (customer.ieIndicator) el.ieIndicator.value = String(customer.ieIndicator);
@@ -483,8 +486,7 @@
     el.email.value = customer.email;
     el.phone.value = customer.phone;
     fillAddress(customer.address);
-    if (el.ieIndicator.value !== '9') el.finalConsumer.checked = false;
-    el.customerResults.hidden = true;
+    if (el.ieIndicator.value !== '9' && !isNfce()) el.finalConsumer.checked = false;
   }
 
   function renderResults(container, list, describe, onPick, emptyText) {
@@ -512,122 +514,137 @@
     });
   }
 
-  function describeCustomer(c) {
-    return [
-      c.name || c.tradeName || formatDocument(c.document),
-      [formatDocument(c.document), c.tradeName && c.tradeName !== c.name ? c.tradeName : '', c.address.city && `${c.address.city}/${c.address.uf}`, c.status, c.source === 'brasilapi' ? 'Receita Federal' : ''].filter(Boolean).join(' · ')
-    ];
+  // ---------- Clientes da base (Brasil NFe) ----------
+  let customers = [];
+  let customersLoaded = false;
+  let newCustomerMode = false;
+  let receitaLookup = 0;
+
+  function customerLabel(c) {
+    const name = c.name || c.tradeName || 'Sem nome';
+    const details = [formatDocument(c.document), c.address.city && `${c.address.city}/${c.address.uf}`].filter(Boolean).join(' · ');
+    return details ? `${name} — ${details}` : name;
   }
 
-  // ---------- Sugestões de cliente enquanto digita ----------
-  let suggestTimer = null;
-  let suggestSeq = 0;
-  let suggestSource = null;
-  let activeSuggestion = -1;
-
-  function customerTermFrom(input) {
-    const value = input.value.trim();
-    if (input === el.document) {
-      const onlyDigits = value.replace(/\D/g, '');
-      return onlyDigits.length >= 3 ? onlyDigits : '';
-    }
-    const onlyDigits = value.replace(/\D/g, '');
-    if (/^[\d./\s-]+$/.test(value)) return onlyDigits.length >= 3 ? onlyDigits : '';
-    return value.length >= 3 ? value : '';
+  function renderCustomerSelect(selectedIndex) {
+    const options = [new Option(customers.length ? 'Selecione um cliente…' : 'Nenhum cliente na base', '')];
+    customers.forEach((c, i) => options.push(new Option(customerLabel(c), String(i))));
+    el.customerSelect.replaceChildren(...options);
+    el.customerSelect.value = selectedIndex === undefined || selectedIndex < 0 ? '' : String(selectedIndex);
   }
 
-  function hideSuggestions() {
-    clearTimeout(suggestTimer);
-    suggestSeq += 1;
-    activeSuggestion = -1;
-    el.customerResults.hidden = true;
-    el.customerResults.replaceChildren();
-  }
-
-  function highlightSuggestion(index) {
-    const buttons = [...el.customerResults.querySelectorAll('.fiscal-result')];
-    if (!buttons.length) return;
-    activeSuggestion = (index + buttons.length) % buttons.length;
-    buttons.forEach((button, i) => button.classList.toggle('active', i === activeSuggestion));
-    buttons[activeSuggestion].scrollIntoView({ block: 'nearest' });
-  }
-
-  function pickCustomer(customer) {
-    fillCustomer(customer);
-    hideSuggestions();
-    say(el.formStatus, '');
-  }
-
-  async function suggestCustomers(input) {
-    const term = customerTermFrom(input);
-    if (!term) { hideSuggestions(); return; }
-    const seq = ++suggestSeq;
-    suggestSource = input;
+  async function loadCustomers(force) {
+    if (customersLoaded && !force) return;
+    el.customerSelect.disabled = true;
+    el.customerSelect.replaceChildren(new Option('Carregando clientes…', ''));
     try {
-      const result = await request('GET', `?view=customers&suggest=1&q=${encodeURIComponent(term)}`);
-      if (seq !== suggestSeq || document.activeElement !== input) return;
-      activeSuggestion = -1;
-      if (!result.customers.length) {
-        el.customerResults.replaceChildren();
-        el.customerResults.hidden = true;
-        return;
-      }
-      renderResults(el.customerResults, result.customers, describeCustomer, pickCustomer, '');
-    } catch {
-      // Falha na sugestão não atrapalha a digitação; o botão Buscar mostra o erro.
-    }
-  }
-
-  function bindCustomerSuggestions(input) {
-    input.addEventListener('input', () => {
-      clearTimeout(suggestTimer);
-      suggestTimer = setTimeout(() => suggestCustomers(input), 300);
-    });
-    input.addEventListener('keydown', event => {
-      const open = !el.customerResults.hidden && suggestSource === input && el.customerResults.querySelector('.fiscal-result');
-      if (event.key === 'ArrowDown' && open) { event.preventDefault(); highlightSuggestion(activeSuggestion + 1); }
-      else if (event.key === 'ArrowUp' && open) { event.preventDefault(); highlightSuggestion(activeSuggestion - 1); }
-      else if (event.key === 'Escape' && open) { event.preventDefault(); hideSuggestions(); }
-      else if (event.key === 'Enter') {
-        if (open && activeSuggestion >= 0) {
-          event.preventDefault();
-          el.customerResults.querySelectorAll('.fiscal-result')[activeSuggestion].click();
-        } else if (input === el.customerSearch) {
-          event.preventDefault();
-          searchCustomers();
-        }
-      }
-    });
-    input.addEventListener('blur', () => {
-      // Espera o clique na sugestão acontecer antes de fechar a lista.
-      setTimeout(() => {
-        if (suggestSource === input && !el.customerResults.contains(document.activeElement) && document.activeElement !== input) hideSuggestions();
-      }, 200);
-    });
-  }
-
-  async function searchCustomers() {
-    const term = el.customerSearch.value.trim();
-    if (term.length < 3) {
-      say(el.formStatus, 'Digite pelo menos 3 letras ou o CPF/CNPJ para buscar o cliente.', 'error');
-      return;
-    }
-    clearTimeout(suggestTimer);
-    const seq = ++suggestSeq;
-    suggestSource = el.customerSearch;
-    el.customerSearchButton.disabled = true;
-    say(el.formStatus, 'Buscando cliente…');
-    try {
-      const result = await request('GET', `?view=customers&q=${encodeURIComponent(term)}`);
-      if (seq !== suggestSeq) return;
-      say(el.formStatus, '');
-      activeSuggestion = -1;
-      renderResults(el.customerResults, result.customers, describeCustomer,
-        pickCustomer, 'Nenhum cliente encontrado. Preencha os dados abaixo.');
+      const result = await request('GET', '?view=customers&all=1');
+      customers = Array.isArray(result.customers) ? result.customers : [];
+      customersLoaded = true;
+      renderCustomerSelect();
     } catch (error) {
+      el.customerSelect.replaceChildren(new Option('Não foi possível carregar os clientes', ''));
       say(el.formStatus, error.message, 'error');
     } finally {
-      el.customerSearchButton.disabled = false;
+      el.customerSelect.disabled = false;
+    }
+  }
+
+  function customerNotice(message, tone) {
+    el.customerNotice.hidden = !message;
+    say(el.customerNotice, message, tone);
+  }
+
+  function setNewCustomerMode(on) {
+    newCustomerMode = on;
+    el.customerSaveRow.hidden = !on;
+    el.customerNew.disabled = on;
+    if (on) {
+      el.customerSelect.value = '';
+      clearCustomer();
+      customerNotice('Preencha os dados do novo cliente e clique em “Salvar cliente na base”. Com o CNPJ completo, os dados da Receita são preenchidos sozinhos.');
+      el.document.focus();
+    } else {
+      customerNotice('');
+    }
+  }
+
+  function selectCustomer() {
+    const index = el.customerSelect.value === '' ? -1 : Number(el.customerSelect.value);
+    if (newCustomerMode) setNewCustomerMode(false);
+    if (index < 0 || !customers[index]) {
+      clearCustomer();
+      return;
+    }
+    fillCustomer(customers[index]);
+    const c = customers[index];
+    const missing = [!c.email && 'e-mail', !c.address.street && 'endereço'].filter(Boolean);
+    customerNotice(missing.length ? `Cadastro sem ${missing.join(' e ')}. Complete abaixo se precisar nesta nota.` : '');
+  }
+
+  // No cadastro de cliente novo: CNPJ completo já cadastrado seleciona o cliente; senão busca na Receita.
+  async function checkNewDocument() {
+    if (!newCustomerMode) return;
+    const doc = el.document.value.replace(/\D/g, '');
+    if (doc.length !== 11 && doc.length !== 14) return;
+    const existing = customers.findIndex(c => c.document === doc);
+    if (existing >= 0) {
+      setNewCustomerMode(false);
+      el.customerSelect.value = String(existing);
+      selectCustomer();
+      customerNotice('Esse cliente já está na base e foi selecionado.', 'ok');
+      return;
+    }
+    if (doc.length !== 14) return;
+    const seq = ++receitaLookup;
+    customerNotice('Consultando o CNPJ na Receita…');
+    try {
+      const result = await request('GET', `?view=customers&q=${doc}`);
+      if (seq !== receitaLookup || !newCustomerMode) return;
+      const found = (result.customers || []).find(c => c.document === doc);
+      if (!found) {
+        customerNotice('CNPJ não encontrado na Receita. Preencha os dados à mão.');
+        return;
+      }
+      if (!el.name.value.trim()) el.name.value = found.name || found.tradeName;
+      if (!el.email.value.trim() && found.email) el.email.value = found.email;
+      if (!el.phone.value.trim() && found.phone) el.phone.value = found.phone;
+      if (!el.street.value.trim()) fillAddress(found.address);
+      customerNotice('Dados da Receita preenchidos. Confira, complete a IE se houver e salve.', 'ok');
+    } catch (error) {
+      if (seq === receitaLookup) customerNotice(error.message, 'error');
+    }
+  }
+
+  async function saveNewCustomer() {
+    const payload = {
+      document: el.document.value,
+      name: el.name.value,
+      ieIndicator: Number(el.ieIndicator.value),
+      ie: el.ie.value,
+      email: el.email.value,
+      phone: el.phone.value,
+      address: {
+        cep: el.cep.value, street: el.street.value, number: el.number.value, complement: el.complement.value,
+        district: el.district.value, city: el.city.value, cityCode: el.cityCode.value, uf: el.uf.value
+      }
+    };
+    el.customerSave.disabled = true;
+    customerNotice('Salvando cliente na Brasil NFe…');
+    try {
+      const result = await request('POST', '', { action: 'createCustomer', customer: payload });
+      const saved = result.customer;
+      customers.push(saved);
+      customers.sort((a, b) => (a.name || a.tradeName).localeCompare(b.name || b.tradeName, 'pt-BR'));
+      const index = customers.indexOf(saved);
+      setNewCustomerMode(false);
+      renderCustomerSelect(index);
+      fillCustomer(saved);
+      customerNotice(`${saved.name} cadastrado na base e selecionado para esta nota.`, 'ok');
+    } catch (error) {
+      customerNotice(error.message, 'error');
+    } finally {
+      el.customerSave.disabled = false;
     }
   }
 
@@ -674,7 +691,10 @@
     closeCancel();
     if (el.form.hidden) {
       internalId = newId();
+      if (newCustomerMode) setNewCustomerMode(false);
+      customerNotice('');
       clearCustomer();
+      el.customerSelect.value = '';
       el.items.replaceChildren();
       el.notes.value = '';
       el.freightValue.value = '';
@@ -684,6 +704,7 @@
       updateTotal();
     }
     el.form.hidden = false;
+    loadCustomers();
     syncModel();
     el.form.scrollIntoView({ block: 'nearest' });
     el.model.focus();
@@ -832,9 +853,11 @@
     syncIe();
     if (el.ieIndicator.value !== '9' && !isNfce()) el.finalConsumer.checked = false;
   });
-  el.customerSearchButton.addEventListener('click', searchCustomers);
-  [el.customerSearch, el.document, el.name].forEach(bindCustomerSuggestions);
-  el.customerResults.addEventListener('mousedown', event => event.preventDefault());
+  el.customerSelect.addEventListener('change', selectCustomer);
+  el.customerNew.addEventListener('click', () => setNewCustomerMode(true));
+  el.customerCancelNew.addEventListener('click', () => { setNewCustomerMode(false); clearCustomer(); });
+  el.customerSave.addEventListener('click', saveNewCustomer);
+  el.document.addEventListener('input', checkNewDocument);
   el.cepButton.addEventListener('click', searchCep);
   el.cep.addEventListener('keydown', event => {
     if (event.key === 'Enter') { event.preventDefault(); searchCep(); }

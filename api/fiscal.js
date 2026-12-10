@@ -26,6 +26,7 @@ const {
   collectErrors,
   collectWarnings,
   buildInvoice,
+  buildCustomer,
   parseCancel,
   publicNote,
   publicEmission,
@@ -65,6 +66,32 @@ async function requireInvoiceUser(request) {
   const canInvoice = Boolean(profile && profile.permissions && profile.permissions.invoice === true);
   if (!profile || !(profile.is_admin || canInvoice)) throw new PublicError(403, 'Sua conta não tem acesso a Notas Fiscais.');
   return { id: profile.user_id, email: profile.email || '', isAdmin: profile.is_admin };
+}
+
+function publicCustomer(item) {
+  const address = (item && item.Endereco) || {};
+  return {
+    id: item.IdCliente || item.Id || null,
+    document: item.CpfCnpj ? digits(item.CpfCnpj) : '',
+    name: item.Nome || item.NmCliente || '',
+    tradeName: item.NomeFantasia || '',
+    ie: item.Ie || '',
+    ieIndicator: [1, 2, 9].includes(item.IndicadorIe) ? item.IndicadorIe : null,
+    email: item.Email || '',
+    phone: item.Telefone || '',
+    status: item.Situacao || '',
+    source: item.Fonte || 'local',
+    address: {
+      cep: address.Cep ? digits(address.Cep) : '',
+      street: address.Logradouro || '',
+      number: address.Numero || '',
+      complement: address.Complemento || '',
+      district: address.Bairro || '',
+      cityCode: address.CodMunicipio ? String(address.CodMunicipio) : '',
+      city: address.Municipio || '',
+      uf: address.Uf || ''
+    }
+  };
 }
 
 function monthRange(month) {
@@ -162,49 +189,40 @@ const views = {
     };
   },
 
+  // ?view=customers&all=1  todos os clientes do cadastro da Brasil NFe (para a lista de seleção)
+  // ?view=customers&q=…    busca por nome/CPF/CNPJ (e Receita, pelo CNPJ completo)
   async customers(request) {
+    if (request.query.all === '1') {
+      const all = [];
+      const seen = new Set();
+      for (let offset = 0; offset < 2000; offset += 50) {
+        const result = await callBrasilNfe('Cadastro/ConsultarCliente', {
+          Termo: '', Fontes: ['local'], IncluirInativas: false, Limite: 50, Offset: offset
+        });
+        const page = result && Array.isArray(result.Matches) ? result.Matches : [];
+        page.forEach(item => {
+          const customer = publicCustomer(item);
+          const key = customer.id || customer.document || customer.name;
+          if (!seen.has(key)) { seen.add(key); all.push(customer); }
+        });
+        const totalGeral = result && Number(result.TotalGeral);
+        if (page.length < 50 || (Number.isFinite(totalGeral) && offset + 50 >= totalGeral)) break;
+      }
+      all.sort((a, b) => (a.name || a.tradeName).localeCompare(b.name || b.tradeName, 'pt-BR'));
+      return { customers: all };
+    }
     const term = searchTerm(request.query.q);
     if (term.length < 3) throw new PublicError(400, 'Digite pelo menos 3 letras ou o CPF/CNPJ.');
-    // Sugestões enquanto digita (suggest=1) consultam só o cadastro da Brasil NFe;
-    // a Receita entra quando o CNPJ está completo ou na busca pelo botão.
-    const suggest = request.query.suggest === '1';
-    const fullCnpj = digits(term).length === 14 && /^[\d./\s-]+$/.test(term);
     const result = await callBrasilNfe('Cadastro/ConsultarCliente', {
       Termo: term,
       TipoBusca: 'auto',
-      Fontes: suggest && !fullCnpj ? ['local'] : ['local', 'brasilapi'],
+      Fontes: ['local', 'brasilapi'],
       IncluirInativas: false,
-      Limite: suggest ? 8 : 10,
+      Limite: 10,
       Offset: 0
     });
     const matches = result && Array.isArray(result.Matches) ? result.Matches : [];
-    return {
-      customers: matches.map(item => {
-        const address = item.Endereco || {};
-        return {
-          document: item.CpfCnpj || '',
-          name: item.Nome || '',
-          tradeName: item.NomeFantasia || '',
-          ie: item.Ie || '',
-          ieIndicator: [1, 2, 9].includes(item.IndicadorIe) ? item.IndicadorIe : null,
-          email: item.Email || '',
-          phone: item.Telefone || '',
-          status: item.Situacao || '',
-          source: item.Fonte || '',
-          address: {
-            cep: address.Cep || '',
-            street: address.Logradouro || '',
-            number: address.Numero || '',
-            complement: address.Complemento || '',
-            district: address.Bairro || '',
-            cityCode: address.CodMunicipio ? String(address.CodMunicipio) : '',
-            city: address.Municipio || '',
-            uf: address.Uf || ''
-          }
-        };
-      }),
-      warnings: collectWarnings(result)
-    };
+    return { customers: matches.map(publicCustomer), warnings: collectWarnings(result) };
   },
 
   async cep(request) {
@@ -261,6 +279,20 @@ const actions = {
     console.info('Brasil NFe: emissão', { user: user.email, model: parsed.invoice.ModeloDocumento, total: parsed.total, ambiente, id: parsed.invoice.IdentificadorInterno });
     const result = await callBrasilNfe('EnviarNotaFiscal', parsed.invoice);
     return { status: 200, body: { result: publicEmission(result, ambiente) } };
+  },
+
+  async createCustomer(body, user) {
+    const parsed = buildCustomer(body.customer);
+    if (parsed.error) throw new PublicError(400, parsed.error);
+    console.info('Brasil NFe: novo cliente', { user: user.email });
+    const result = await callBrasilNfe('Cadastro/CriarCliente', parsed.customer);
+    if (!result || result.Ok !== true) {
+      const detail = (result && (result.Erro || collectErrors(result)[0])) || 'a Brasil NFe não confirmou o cadastro.';
+      throw new PublicError(400, `Cliente não cadastrado: ${detail}`);
+    }
+    const saved = result.Cliente && typeof result.Cliente === 'object' ? result.Cliente : { ...parsed.customer, IdCliente: result.Id };
+    if (!saved.IdCliente && result.Id) saved.IdCliente = result.Id;
+    return { status: 200, body: { customer: publicCustomer(saved) } };
   },
 
   async cancel(body, user) {

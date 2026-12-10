@@ -153,7 +153,7 @@ O painel mostra no topo da aba em qual ambiente está. Em produção, ele pede c
 
 ### 10.3 Uso
 
-- **Emitir nota:** escolha NF-e ou NFC-e, busque o cliente (nome, CPF ou CNPJ; o CNPJ também é buscado na Receita) e o produto, informe quantidade, valor e tributação, e a forma de pagamento. Na NF-e o CPF/CNPJ e o endereço completo do cliente são obrigatórios; o botão **Buscar CEP** preenche o endereço e o código IBGE do município. Quando a nota é autorizada, o DANFE é baixado na hora e, se houver e-mail do cliente, a Brasil NFe envia a nota para ele.
+- **Emitir nota:** escolha NF-e ou NFC-e, selecione o cliente na lista **Cliente da base** (os clientes de Cadastros > Clientes da Brasil NFe) ou clique em **Cadastrar novo cliente**, preencha os dados (com o CNPJ completo, a Receita preenche o resto) e **Salvar cliente na base**; depois escolha o produto, informe quantidade, valor e tributação, e a forma de pagamento. Na NF-e o CPF/CNPJ e o endereço completo do cliente são obrigatórios; o botão **Buscar CEP** preenche o endereço e o código IBGE do município. Quando a nota é autorizada, o DANFE é baixado na hora e, se houver e-mail do cliente, a Brasil NFe envia a nota para ele.
 - **Frete:** o valor do frete cobrado do cliente vai no campo **Valor do frete** (não é um produto). Ele soma ao total da nota e, na NF-e, exige escolher no campo **Frete** quem faz o transporte.
 - **Rejeição:** a mensagem da SEFAZ aparece no formulário; corrija e emita de novo.
 - **Cancelar:** a SEFAZ aceita até 24 horas depois da autorização na NF-e e 30 minutos na NFC-e. O motivo precisa ter pelo menos 15 caracteres.

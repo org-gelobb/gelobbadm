@@ -736,14 +736,16 @@ footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8p
 .fiscal-span-2 { grid-column: span 2; }
 .fiscal-search { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; }
 .fiscal-search .contract-field { flex: 1 1 240px; }
-.fiscal-cep { grid-column: span 1; flex-wrap: nowrap; }
-.fiscal-cep .contract-field { flex: 1 1 auto; }
+.fiscal-cep { grid-column: span 2; flex-wrap: nowrap; }
+.fiscal-cep .contract-field { flex: 1 1 auto; min-width: 120px; }
 .fiscal-checkbox { display: flex; align-items: center; gap: 10px; align-self: end; min-height: 44px; }
 .fiscal-results { display: grid; gap: 6px; max-height: 280px; overflow-y: auto; }
 .fiscal-result { display: grid; gap: 2px; width: 100%; padding: 10px 14px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--sunken); color: var(--text); text-align: left; cursor: pointer; }
 .fiscal-result:hover, .fiscal-result:focus-visible, .fiscal-result.active { border-color: var(--marinho); background: var(--gelo); }
 .fiscal-result strong { color: var(--ink); font-size: 14px; }
 .fiscal-result small { color: var(--muted); font-size: 12px; }
+.fiscal-customer-actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; margin-top: 12px; }
+#fiscalCustomerSelect { width: 100%; }
 .fiscal-items { display: grid; gap: 12px; }
 .fiscal-items:empty { display: none; }
 .fiscal-item { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--line-soft); border-radius: var(--r-sm); background: var(--sunken); }

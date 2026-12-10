@@ -621,10 +621,14 @@
           <fieldset class="fiscal-fieldset">
             <legend>Cliente <small id="fiscalCustomerHint">opcional na NFC-e</small></legend>
             <div class="fiscal-search">
-              <label class="contract-field" for="fiscalCustomerSearch">Buscar cliente (nome, CPF ou CNPJ)<input id="fiscalCustomerSearch" type="search" maxlength="80" autocomplete="off" placeholder="Comece a digitar para ver sugestões" aria-controls="fiscalCustomerResults"></label>
-              <button class="button" id="fiscalCustomerSearchButton" type="button">Buscar</button>
+              <label class="contract-field" for="fiscalCustomerSelect">Cliente da base
+                <select id="fiscalCustomerSelect">
+                  <option value="">Carregando clientes…</option>
+                </select>
+              </label>
+              <button class="button" id="fiscalCustomerNewButton" type="button">Cadastrar novo cliente</button>
             </div>
-            <div class="fiscal-results" id="fiscalCustomerResults" hidden></div>
+            <p class="account-notice" id="fiscalCustomerNotice" hidden></p>
             <div class="contract-form-grid fiscal-grid-4">
               <label class="contract-field" for="fiscalCustomerDocument">CPF ou CNPJ<input id="fiscalCustomerDocument" type="text" maxlength="18" autocomplete="off"></label>
               <label class="contract-field fiscal-span-2" for="fiscalCustomerName">Nome ou razão social<input id="fiscalCustomerName" type="text" maxlength="60" autocomplete="off"></label>
@@ -650,6 +654,10 @@
               <label class="contract-field" for="fiscalCity">Município<input id="fiscalCity" type="text" maxlength="60"></label>
               <label class="contract-field" for="fiscalCityCode">Código IBGE<input id="fiscalCityCode" type="text" inputmode="numeric" maxlength="7"></label>
               <label class="contract-field" for="fiscalUf">UF<input id="fiscalUf" type="text" maxlength="2" autocomplete="off"></label>
+            </div>
+            <div class="fiscal-customer-actions" id="fiscalCustomerSaveRow" hidden>
+              <button class="button button-primary" id="fiscalCustomerSaveButton" type="button">Salvar cliente na base</button>
+              <button class="button" id="fiscalCustomerCancelNew" type="button">Cancelar cadastro</button>
             </div>
           </fieldset>
 

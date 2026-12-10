@@ -74,6 +74,20 @@ function handle(req, res, url) {
     if (view === 'employees') return json({ employees });
     return json({});
   }
+  if (url.pathname === '/api/fiscal' && req.method === 'POST') {
+    let raw = '';
+    req.on('data', chunk => { raw += chunk; });
+    req.on('end', () => {
+      let body = {};
+      try { body = JSON.parse(raw || '{}'); } catch {}
+      if (body.action === 'createCustomer') {
+        const c = body.customer || {};
+        return json({ customer: { id: Date.now(), document: String(c.document || '').replace(/\D/g, ''), name: c.name || '', tradeName: '', ie: c.ie || '', ieIndicator: c.ieIndicator || 9, email: c.email || '', phone: c.phone || '', status: '', source: 'local', address: c.address || {} } });
+      }
+      json({ result: { ok: false, message: 'Modo de teste: emissão fictícia.' } });
+    });
+    return true;
+  }
   if (url.pathname === '/api/fiscal') return fiscal(url, json);
   return false;
 }
@@ -99,8 +113,10 @@ function fiscal(url, json) {
       { document: '44555666000199', name: 'Bar Demonstração Ltda', tradeName: 'Bar Demo', ie: '', ieIndicator: 9, email: '', phone: '', status: 'ATIVA', source: 'local', address: addr('Campinas') },
       { document: '12345678909', name: 'Cliente Pessoa Física Teste', tradeName: '', ie: '', ieIndicator: 9, email: 'pf@exemplo.com.br', phone: '', status: '', source: 'local', address: addr('São Paulo') }
     ];
+    if (url.searchParams.get('all') === '1') return json({ customers: all });
     const q = String(url.searchParams.get('q') || '').toLowerCase();
     const qd = q.replace(/\D/g, '');
+    if (qd.length === 14 && !all.some(c => c.document === qd)) return json({ customers: [{ document: qd, name: 'EMPRESA DA RECEITA LTDA', tradeName: '', ie: '', ieIndicator: null, email: '', phone: '1133334444', status: 'ATIVA', source: 'brasilapi', address: { cep: '04538133', street: 'Av. Brigadeiro Faria Lima', number: '3477', complement: '', district: 'Itaim Bibi', cityCode: '3550308', city: 'São Paulo', uf: 'SP' } }] });
     return json({ customers: all.filter(c => (qd.length >= 3 && c.document.includes(qd)) || c.name.toLowerCase().includes(q) || c.tradeName.toLowerCase().includes(q)) });
   }
   if (view === 'cep') return json({ address: { cep: '01001000', street: 'Praça da Sé', complement: 'lado ímpar', district: 'Sé', cityCode: '3550308', city: 'São Paulo', uf: 'SP' } });

@@ -328,6 +328,50 @@ function parseCancel(body) {
   return { key, reason };
 }
 
+// Cadastro de cliente (Cadastro/CriarCliente) a partir do formulário do painel.
+function buildCustomer(input) {
+  const body = input && typeof input === 'object' ? input : {};
+  const document = cleanDocument(body.document);
+  if (document.error) return { error: document.error };
+  if (!document.value) return { error: 'Informe o CPF ou CNPJ do cliente.' };
+  const name = text(body.name, 60);
+  if (name.length < 2) return { error: 'Informe o nome ou a razão social do cliente.' };
+  const ieIndicator = body.ieIndicator === undefined || body.ieIndicator === '' ? 9 : Number(body.ieIndicator);
+  if (!IE_INDICATOR.has(ieIndicator)) return { error: 'Indicador de IE inválido.' };
+  const ie = (typeof body.ie === 'string' ? body.ie : '').toUpperCase().replace(/[^0-9A-Z]/g, '').slice(0, 14);
+  if (ieIndicator === 1 && !ie) return { error: 'Cliente contribuinte do ICMS: informe a inscrição estadual.' };
+  if (ieIndicator === 1 && document.value.length !== 14) return { error: 'Só CNPJ pode ser contribuinte do ICMS com IE.' };
+  const email = text(body.email, 60);
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { error: 'E-mail do cliente inválido.' };
+  const phone = digits(body.phone).slice(0, 14);
+  const address = parseAddress(body.address);
+  const customer = {
+    CpfCnpj: document.value,
+    Nome: name,
+    IndicadorIe: ieIndicator,
+    Ie: ieIndicator === 1 ? ie : '',
+    Email: email,
+    Telefone: phone
+  };
+  if (hasAnyAddress(address)) {
+    const problem = addressError(address);
+    if (problem) return { error: problem };
+    customer.Endereco = {
+      Logradouro: address.street,
+      Numero: address.number,
+      Complemento: address.complement || '',
+      Bairro: address.district,
+      CodMunicipio: Number(address.cityCode),
+      Municipio: address.city,
+      Uf: address.uf,
+      Cep: address.cep || '',
+      CodPais: 1058,
+      Pais: 'BRASIL'
+    };
+  }
+  return { customer };
+}
+
 // ---------- Respostas para o painel ----------
 function publicNote(note) {
   return {
@@ -390,6 +434,7 @@ module.exports = {
   collectErrors,
   collectWarnings,
   buildInvoice,
+  buildCustomer,
   parseCancel,
   publicNote,
   publicEmission,
