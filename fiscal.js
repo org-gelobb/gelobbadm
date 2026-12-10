@@ -404,8 +404,9 @@
     itemField(grid, 'Descrição', 'description', { type: 'text', maxlength: '120', required: '' }, true).value = product ? product.description : '';
     itemField(grid, 'NCM', 'ncm', { type: 'text', inputmode: 'numeric', maxlength: '10', required: '' }).value = product ? product.ncm : '';
     itemField(grid, 'Unidade', 'unit', { type: 'text', maxlength: '6' }).value = product ? product.unit : 'UN';
-    itemField(grid, 'Quantidade', 'quantity', { type: 'text', inputmode: 'decimal', required: '' }).value = '1';
-    itemField(grid, 'Valor unitário (R$)', 'unitPrice', { type: 'text', inputmode: 'decimal', required: '' }).value = product && product.price ? String(product.price).replace('.', ',') : '';
+    // Quantidade e valor unitário ficam em branco: são informados a cada nota.
+    itemField(grid, 'Quantidade', 'quantity', { type: 'text', inputmode: 'decimal', required: '', placeholder: 'Informe' }).value = '';
+    itemField(grid, 'Valor unitário (R$)', 'unitPrice', { type: 'text', inputmode: 'decimal', required: '', placeholder: 'Informe' }).value = '';
     const tax = itemField(grid, 'Tributação', 'taxCode', {}, true);
     fillTaxSelect(tax);
     row.append(grid);
