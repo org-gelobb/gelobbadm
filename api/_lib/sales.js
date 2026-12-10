@@ -5,20 +5,29 @@
 const crypto = require('crypto');
 const { createClient } = require('@supabase/supabase-js');
 
+// Forma de pagamento escrita como na planilha de vendas: tudo em maiúsculas e "Á RECEBER" com acento agudo.
+// Vale para todos os caminhos que gravam na planilha (abas "SAÍDA - MÊSANO" e tabela "Entradas").
 const PAYMENTS = {
   dinheiro: 'DINHEIRO',
   pix: 'PIX',
   cartao: 'CARTÃO',
-  a_receber: 'À RECEBER',
+  a_receber: 'Á RECEBER',
   boleto: 'BOLETO'
 };
-const PAYMENT_LABELS = {
-  dinheiro: 'Dinheiro',
-  pix: 'Pix',
-  cartao: 'Cartão',
-  a_receber: 'A receber',
-  boleto: 'Boleto'
-};
+// Escritas antigas ("Pix", "A receber", "À RECEBER", "a_receber", "Cartão"…) sem acento, caixa, espaços e sinais.
+const PAYMENT_KEYS = { DINHEIRO: 'dinheiro', PIX: 'pix', CARTAO: 'cartao', ARECEBER: 'a_receber', BOLETO: 'boleto' };
+
+// Código da forma de pagamento ("dinheiro", "a_receber"…) para qualquer escrita conhecida; '' se não reconhecer.
+function paymentCode(value) {
+  const key = String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z]/g, '');
+  return PAYMENT_KEYS[key] || '';
+}
+
+// Texto da planilha para o código ou a escrita recebida; o que não for reconhecido vai em maiúsculas.
+function paymentText(value) {
+  const code = paymentCode(value);
+  return code ? PAYMENTS[code] : String(value || '').trim().toLocaleUpperCase('pt-BR');
+}
 const SESSION_DAYS = 30;
 const SALE_COLUMNS = 'id, sale_date, employee_id, seller_name, address, ice_qty, ice_unit, water_qty, water_unit, payment, notes, sheet_status, sheet_error, sheet_tab, created_at, updated_at';
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -208,7 +217,7 @@ function sheetRow(sale) {
     waterQty > 0 ? Math.round(waterQty * waterUnit * 100) / 100 : 0,
     waterQty > 0 ? waterUnit : 0,
     sale.seller_name.toLocaleUpperCase('pt-BR'),
-    PAYMENTS[sale.payment] || String(sale.payment).toLocaleUpperCase('pt-BR')
+    paymentText(sale.payment)
   ];
 }
 
@@ -225,7 +234,7 @@ function sheetFields(sale) {
     waterQty: Number(sale.water_qty),
     waterUnit: Number(sale.water_unit),
     seller: sale.seller_name,
-    payment: PAYMENT_LABELS[sale.payment] || String(sale.payment),
+    payment: paymentText(sale.payment),
     notes: sale.notes || ''
   };
 }
@@ -317,6 +326,8 @@ function handleFailure(response, error, context) {
 
 module.exports = {
   PAYMENTS,
+  paymentCode,
+  paymentText,
   SALE_COLUMNS,
   PublicError,
   uuidPattern,
