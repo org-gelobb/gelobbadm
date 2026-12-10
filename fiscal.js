@@ -28,6 +28,7 @@
     customerHint: $('fiscalCustomerHint'),
     customerSelect: $('fiscalCustomerSelect'),
     customerNew: $('fiscalCustomerNewButton'),
+    customerSyncIe: $('fiscalCustomerSyncIeButton'),
     customerNotice: $('fiscalCustomerNotice'),
     customerSaveRow: $('fiscalCustomerSaveRow'),
     customerSave: $('fiscalCustomerSaveButton'),
@@ -604,6 +605,81 @@
     }
   }
 
+  // ---------- Inscrição estadual pela SEFAZ ----------
+  // CNPJ da base sem IE: consulta a SEFAZ e grava a IE no cadastro da Brasil NFe.
+  const ieChecked = new Set();
+
+  function needsIe(c) {
+    return c && c.document && c.document.length === 14 && Number(c.ieIndicator) !== 1 && !ieChecked.has(c.document);
+  }
+
+  function formatIe(ie) {
+    return /^\d{12}$/.test(ie) ? ie.replace(/^(\d{3})(\d{3})(\d{3})(\d{3})$/, '$1.$2.$3.$4') : ie;
+  }
+
+  function replaceCustomer(document, saved) {
+    const index = customers.findIndex(c => c.document === document);
+    if (index < 0) return;
+    // A resposta da edição pode vir sem endereço (a Brasil NFe manteve o atual): preserva o que já temos.
+    const previous = customers[index];
+    customers[index] = { ...previous, ...saved, address: saved.address && saved.address.street ? saved.address : previous.address };
+  }
+
+  async function lookupCustomerIe(c) {
+    ieChecked.add(c.document);
+    const result = await request('POST', '', { action: 'syncCustomerIe', document: c.document, uf: c.address && c.address.uf });
+    if (result.customer) replaceCustomer(c.document, result.customer);
+    return result;
+  }
+
+  async function syncSelectedIe(index) {
+    const c = customers[index];
+    if (!needsIe(c)) return;
+    customerNotice('Consultando a inscrição estadual na SEFAZ…');
+    try {
+      const result = await lookupCustomerIe(c);
+      if (el.customerSelect.value !== String(index)) return;
+      const registration = result.registration || {};
+      if (registration.active) {
+        fillCustomer(customers[index]);
+        customerNotice(`IE ${formatIe(registration.ie)} encontrada na SEFAZ${result.updated ? ' e gravada no cadastro do cliente' : ''}.`, 'ok');
+      } else {
+        customerNotice(registration.situation && registration.situation !== 'Habilitado'
+          ? `Na SEFAZ a inscrição deste CNPJ está "${registration.situation}". A nota vai como não contribuinte.`
+          : 'A SEFAZ não informou IE para este CNPJ. A nota vai como não contribuinte.');
+      }
+    } catch (error) {
+      ieChecked.delete(c.document);
+      if (el.customerSelect.value === String(index)) customerNotice(`${error.message} Se o cliente tiver IE, informe à mão.`, 'error');
+    }
+  }
+
+  async function syncAllIes() {
+    const pending = customers.filter(needsIe);
+    if (!pending.length) {
+      customerNotice('Todos os clientes com CNPJ já foram conferidos na SEFAZ.', 'ok');
+      return;
+    }
+    el.customerSyncIe.disabled = true;
+    let found = 0;
+    let failed = 0;
+    for (let i = 0; i < pending.length; i++) {
+      customerNotice(`Consultando IEs na SEFAZ… ${i + 1} de ${pending.length}`);
+      try {
+        const result = await lookupCustomerIe(pending[i]);
+        if (result.registration && result.registration.active) found++;
+      } catch {
+        ieChecked.delete(pending[i].document);
+        failed++;
+      }
+    }
+    const selected = el.customerSelect.value;
+    renderCustomerSelect(selected === '' ? undefined : Number(selected));
+    if (selected !== '' && customers[Number(selected)]) fillCustomer(customers[Number(selected)]);
+    el.customerSyncIe.disabled = false;
+    customerNotice(`${pending.length} cliente(s) conferido(s) na SEFAZ: ${found} com IE gravada no cadastro${failed ? `, ${failed} sem resposta (tente de novo depois)` : ''}.`, failed ? 'error' : 'ok');
+  }
+
   function selectCustomer() {
     const index = el.customerSelect.value === '' ? -1 : Number(el.customerSelect.value);
     if (newCustomerMode) setNewCustomerMode(false);
@@ -615,6 +691,7 @@
     const c = customers[index];
     const missing = [!c.email && 'e-mail', !c.address.street && 'endereço'].filter(Boolean);
     customerNotice(missing.length ? `Cadastro sem ${missing.join(' e ')}. Complete abaixo se precisar nesta nota.` : '');
+    if (needsIe(c)) syncSelectedIe(index);
   }
 
   // No cadastro de cliente novo: CNPJ completo já cadastrado seleciona o cliente; senão busca na Receita.
@@ -645,7 +722,26 @@
       if (!el.email.value.trim() && found.email) el.email.value = found.email;
       if (!el.phone.value.trim() && found.phone) el.phone.value = found.phone;
       if (!el.street.value.trim()) fillAddress(found.address);
-      customerNotice('Dados da Receita preenchidos. Confira, complete a IE se houver e salve.', 'ok');
+      customerNotice('Dados da Receita preenchidos. Consultando a inscrição estadual na SEFAZ…');
+      let ieMessage = 'A SEFAZ não informou IE para este CNPJ.';
+      try {
+        const uf = el.uf.value.trim().toUpperCase();
+        const lookup = await request('GET', `?view=registration&document=${doc}${uf ? `&uf=${encodeURIComponent(uf)}` : ''}`);
+        if (seq !== receitaLookup || !newCustomerMode) return;
+        const registration = lookup.registration || {};
+        if (registration.active) {
+          el.ieIndicator.value = '1';
+          syncIe();
+          el.ie.value = registration.ie;
+          if (!isNfce()) el.finalConsumer.checked = false;
+          applyAutoTax();
+          ieMessage = `IE ${formatIe(registration.ie)} preenchida pela SEFAZ.`;
+        }
+      } catch {
+        if (seq !== receitaLookup || !newCustomerMode) return;
+        ieMessage = 'Não consegui consultar a IE na SEFAZ; ao salvar, tento de novo.';
+      }
+      customerNotice(`Dados da Receita preenchidos. ${ieMessage} Confira e salve.`, 'ok');
     } catch (error) {
       if (seq === receitaLookup) customerNotice(error.message, 'error');
     }
@@ -675,7 +771,10 @@
       setNewCustomerMode(false);
       renderCustomerSelect(index);
       fillCustomer(saved);
-      customerNotice(`${saved.name} cadastrado na base e selecionado para esta nota.`, 'ok');
+      if (saved.document) ieChecked.add(saved.document);
+      const registration = result.registration;
+      const ieNote = registration && registration.active ? ` IE ${formatIe(registration.ie)} gravada pela SEFAZ.` : '';
+      customerNotice(`${saved.name} cadastrado na base e selecionado para esta nota.${ieNote}`, 'ok');
     } catch (error) {
       customerNotice(error.message, 'error');
     } finally {
@@ -892,6 +991,7 @@
   });
   el.customerSelect.addEventListener('change', selectCustomer);
   el.customerNew.addEventListener('click', () => setNewCustomerMode(true));
+  el.customerSyncIe.addEventListener('click', syncAllIes);
   el.customerCancelNew.addEventListener('click', () => { setNewCustomerMode(false); clearCustomer(); });
   el.customerSave.addEventListener('click', saveNewCustomer);
   el.document.addEventListener('input', checkNewDocument);

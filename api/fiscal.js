@@ -7,7 +7,10 @@
 // GET  ?view=taxes&model=55|65              grupos de tributação cadastrados na Brasil NFe
 // GET  ?view=customers&q=…                  clientes (cadastro da Brasil NFe e Receita, pelo CNPJ)
 // GET  ?view=cep&cep=…                      endereço e código IBGE pelo CEP
+// GET  ?view=registration&document=…&uf=…   inscrição estadual do CNPJ no cadastro da SEFAZ
 // POST { action: 'emit', … }                emite NF-e ou NFC-e
+// POST { action: 'createCustomer', … }      cadastra o cliente (com a IE da SEFAZ, se houver)
+// POST { action: 'syncCustomerIe', document, uf }  grava no cadastro a IE que a SEFAZ informar
 // POST { action: 'cancel', key, reason }    cancela uma nota autorizada
 const {
   PublicError,
@@ -27,6 +30,7 @@ const {
   collectWarnings,
   buildInvoice,
   buildCustomer,
+  lookupStateRegistration,
   parseCancel,
   publicNote,
   publicEmission,
@@ -132,6 +136,27 @@ function monthRange(month) {
   return { start: `${month}-01T00:00:00`, end: `${month}-${String(lastDay).padStart(2, '0')}T23:59:59` };
 }
 
+// IE do CNPJ na SEFAZ. Falha na consulta não bloqueia nada: devolve null e o painel segue sem a IE.
+async function stateRegistration(document, uf) {
+  const cnpj = String(document || '').toUpperCase().replace(/[^0-9A-Z]/g, '');
+  if (cnpj.length !== 14) return null;
+  const targetUf = normalizeUf(uf) || await emitterUf();
+  try {
+    return { ...(await lookupStateRegistration(cnpj, targetUf)), uf: targetUf };
+  } catch (error) {
+    console.warn('Brasil NFe: consulta de cadastro na SEFAZ falhou', { uf: targetUf, message: error.publicMessage || error.message });
+    return null;
+  }
+}
+
+async function findLocalCustomer(document) {
+  const result = await callBrasilNfe('Cadastro/ConsultarCliente', {
+    Termo: document, TipoBusca: 'cpfCnpj', Fontes: ['local'], IncluirInativas: false, Limite: 5, Offset: 0
+  });
+  const matches = result && Array.isArray(result.Matches) ? result.Matches : [];
+  return matches.find(item => digits(item.CpfCnpj) === digits(document) && (item.IdCliente || item.Id)) || null;
+}
+
 function searchTerm(value) {
   return text(typeof value === 'string' ? value : '', 80);
 }
@@ -175,7 +200,8 @@ const views = {
       DtInicio: start,
       DtFim: end
     });
-    const errors = collectErrors(result);
+    // "Não existe notas fiscais para o período" é mês vazio, não erro.
+    const errors = collectErrors(result).filter(message => !/n[aã]o exist\w* notas?/i.test(message));
     if (errors.length) throw new PublicError(502, `Brasil NFe: ${errors[0]}`);
     const notes = (result && Array.isArray(result.Notas) ? result.Notas : []).map(publicNote);
     notes.sort((a, b) => String(b.issuedAt).localeCompare(String(a.issuedAt)) || (b.number || 0) - (a.number || 0));
@@ -256,6 +282,14 @@ const views = {
     return { customers: matches.map(publicCustomer), warnings: collectWarnings(result) };
   },
 
+  async registration(request) {
+    const document = String(request.query.document || '').toUpperCase().replace(/[^0-9A-Z]/g, '');
+    if (document.length !== 14) throw new PublicError(400, 'Informe o CNPJ completo.');
+    const found = await stateRegistration(document, request.query.uf);
+    if (!found) throw new PublicError(502, 'Não consegui consultar a SEFAZ agora. Informe a IE à mão, se o cliente tiver.');
+    return { registration: found };
+  },
+
   async cep(request) {
     const cep = digits(request.query.cep);
     if (!/^\d{8}$/.test(cep)) throw new PublicError(400, 'CEP inválido.');
@@ -315,7 +349,16 @@ const actions = {
   async createCustomer(body, user) {
     const parsed = buildCustomer(body.customer);
     if (parsed.error) throw new PublicError(400, parsed.error);
-    console.info('Brasil NFe: novo cliente', { user: user.email });
+    // CNPJ sem IE informada: busca na SEFAZ e grava junto, para a nota já sair com a IE do destinatário.
+    let registration = null;
+    if (parsed.customer.CpfCnpj.length === 14 && parsed.customer.IndicadorIe !== 1) {
+      registration = await stateRegistration(parsed.customer.CpfCnpj, parsed.customer.Endereco && parsed.customer.Endereco.Uf);
+      if (registration && registration.active) {
+        parsed.customer.IndicadorIe = 1;
+        parsed.customer.Ie = registration.ie;
+      }
+    }
+    console.info('Brasil NFe: novo cliente', { user: user.email, ieFromSefaz: Boolean(registration && registration.active) });
     const result = await callBrasilNfe('Cadastro/CriarCliente', parsed.customer);
     if (!result || result.Ok !== true) {
       const detail = (result && (result.Erro || collectErrors(result)[0])) || 'a Brasil NFe não confirmou o cadastro.';
@@ -323,7 +366,40 @@ const actions = {
     }
     const saved = result.Cliente && typeof result.Cliente === 'object' ? result.Cliente : { ...parsed.customer, IdCliente: result.Id };
     if (!saved.IdCliente && result.Id) saved.IdCliente = result.Id;
-    return { status: 200, body: { customer: publicCustomer(saved) } };
+    return { status: 200, body: { customer: publicCustomer(saved), registration } };
+  },
+
+  // Cliente da base sem IE: consulta a SEFAZ e, se houver IE habilitada, atualiza o cadastro na Brasil NFe.
+  async syncCustomerIe(body, user) {
+    const document = String(body.document || '').toUpperCase().replace(/[^0-9A-Z]/g, '');
+    if (document.length !== 14) throw new PublicError(400, 'Só CNPJ tem inscrição estadual para consultar.');
+    const registration = await stateRegistration(document, body.uf);
+    if (!registration) throw new PublicError(502, 'Não consegui consultar a SEFAZ agora. Tente de novo em instantes.');
+    if (!registration.active) return { status: 200, body: { updated: false, registration } };
+    const current = await findLocalCustomer(document);
+    if (!current) return { status: 200, body: { updated: false, registration } };
+    if (Number(current.IndicadorIe) === 1 && digits(current.Ie) === digits(registration.ie)) {
+      return { status: 200, body: { updated: false, registration, customer: publicCustomer(current) } };
+    }
+    // Editar substitui o cadastro inteiro: reenvia os dados atuais. Endereço omitido é mantido pela Brasil NFe.
+    const result = await callBrasilNfe('Cadastro/EditarCliente', {
+      Id: current.IdCliente || current.Id,
+      CpfCnpj: current.CpfCnpj,
+      Nome: current.Nome || current.NmCliente,
+      IndicadorIe: 1,
+      Ie: registration.ie,
+      Telefone: current.Telefone || '',
+      Email: current.Email || ''
+    });
+    if (!result || result.Ok !== true) {
+      const detail = (result && (result.Erro || collectErrors(result)[0])) || 'a Brasil NFe não confirmou a alteração.';
+      throw new PublicError(400, `IE não gravada no cadastro: ${detail}`);
+    }
+    console.info('Brasil NFe: IE do cliente atualizada pela SEFAZ', { user: user.email, id: current.IdCliente || current.Id });
+    const saved = result.Cliente && typeof result.Cliente === 'object'
+      ? result.Cliente
+      : { ...current, IndicadorIe: 1, Ie: registration.ie };
+    return { status: 200, body: { updated: true, registration, customer: publicCustomer(saved) } };
   },
 
   async cancel(body, user) {
