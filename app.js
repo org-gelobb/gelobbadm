@@ -2225,13 +2225,54 @@
     return { text: `Vence em ${days} dias`, tone: days <= 7 ? 'soon' : 'later' };
   }
 
+  // Regra da série no formato do Google Agenda (RRULE), a partir do vencimento desta conta.
+  // Devolve null quando não dá para repetir lá: regra por dia útil (o Google não conhece feriados)
+  // ou quando esta é a última conta da série.
+  const RRULE_DAYS = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
+  function seriesRRule(series, bill) {
+    const rule = series && series.active ? series.rule : null;
+    if (!rule || rule.mode === 'business') return null;
+    // Dia 29, 30 ou 31: no mês que não tem esse dia, vale o último (como no painel).
+    const monthDay = day => day >= 29
+      ? `BYMONTHDAY=${Array.from({ length: day - 27 }, (_, index) => 28 + index).join(',')};BYSETPOS=-1`
+      : `BYMONTHDAY=${day}`;
+    const interval = Math.max(1, Math.floor(rule.interval || 1));
+    const parts = [`FREQ=${{ day: 'DAILY', week: 'WEEKLY', month: 'MONTHLY', year: 'YEARLY' }[rule.unit]}`];
+    if (interval > 1) parts.push(`INTERVAL=${interval}`);
+    if (rule.unit === 'week') {
+      const days = [...new Set(rule.weekdays && rule.weekdays.length ? rule.weekdays : [parseIsoDate(bill.due_date).getDay()])].sort((a, b) => a - b);
+      parts.push('WKST=SU', `BYDAY=${days.map(day => RRULE_DAYS[day]).join(',')}`);
+    }
+    if (rule.unit === 'year') parts.push(`BYMONTH=${rule.month}`);
+    if (rule.unit === 'month' || rule.unit === 'year') {
+      if (rule.mode === 'last') parts.push('BYMONTHDAY=-1');
+      else if (rule.mode === 'weekday') parts.push(`BYDAY=${rule.nth >= 5 ? -1 : rule.nth}${RRULE_DAYS[rule.weekday]}`);
+      else parts.push(monthDay(rule.day));
+    }
+    if (series.max_count && bill.occurrence) {
+      const left = series.max_count - bill.occurrence + 1;
+      if (left <= 1) return null;
+      parts.push(`COUNT=${left}`);
+    } else if (series.ends_on) {
+      if (series.ends_on <= bill.due_date) return null;
+      parts.push(`UNTIL=${series.ends_on.replace(/-/g, '')}`);
+    }
+    return `RRULE:${parts.join(';')}`;
+  }
+
   function googleCalendarUrl(bill) {
     const due = parseIsoDate(bill.due_date);
     const next = new Date(due);
     next.setDate(next.getDate() + 1);
     const compact = date => `${date.getFullYear()}${String(date.getMonth() + 1).padStart(2, '0')}${String(date.getDate()).padStart(2, '0')}`;
+    const series = bill.series_id ? seriesById(bill.series_id) : null;
+    const recur = seriesRRule(series, bill);
     const details = [
       bill.amount !== null && bill.amount !== undefined ? `Valor: ${money.format(Number(bill.amount))}` : '',
+      recur ? `Repete: ${describeRule(series.rule).toLocaleLowerCase('pt-BR')}. Confira o valor no painel a cada mês.` : '',
+      series && series.active && series.rule.mode === 'business'
+        ? 'Esta conta vence por dia útil, e o Google Agenda não conhece os feriados: adicione o lembrete de cada conta quando ela aparecer no painel.'
+        : '',
       'Aviso criado no Painel Gelo BB.'
     ].filter(Boolean).join('\n');
     const params = new URLSearchParams({
@@ -2240,6 +2281,7 @@
       dates: `${compact(due)}/${compact(next)}`,
       details
     });
+    if (recur) params.set('recur', recur);
     return `https://calendar.google.com/calendar/render?${params.toString()}`;
   }
 
@@ -2250,8 +2292,9 @@
     link.target = '_blank';
     link.rel = 'noopener noreferrer';
     link.textContent = 'Agenda';
-    link.title = 'Adicionar à Google Agenda';
-    link.setAttribute('aria-label', `Adicionar à Google Agenda: ${bill.title}`);
+    const repeats = Boolean(seriesRRule(bill.series_id ? seriesById(bill.series_id) : null, bill));
+    link.title = repeats ? 'Adicionar à Google Agenda (evento que se repete)' : 'Adicionar à Google Agenda';
+    link.setAttribute('aria-label', `${link.title}, abre em nova aba: ${bill.title}`);
     return link;
   }
 
@@ -2573,8 +2616,6 @@
       if (!bill.paid_at) {
         const agenda = calendarLink(bill, 'bills-row-icon bills-agenda-link');
         agenda.innerHTML = BILL_ICONS.calendar;
-        agenda.setAttribute('aria-label', `Adicionar à Google Agenda (abre em nova aba): ${bill.title}`);
-        agenda.title = 'Adicionar à Google Agenda';
         actionsCell.append(agenda);
       }
       const remove = billActionButton('Excluir', 'delete', bill, 'bills-row-icon bills-row-delete');
