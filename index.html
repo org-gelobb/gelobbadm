@@ -539,6 +539,17 @@
           <label class="filter-field"><span>Ano</span><select id="yearFilter" aria-label="Filtrar por ano" disabled><option value="">Ano</option></select></label>
           <label class="filter-field"><span>Mês</span><select id="monthFilter" aria-label="Filtrar por mês" disabled><option value="">Todos os meses</option></select></label>
           <label class="filter-field"><span>Categoria</span><select id="categoryFilter" aria-label="Filtrar por categoria" disabled><option value="">Todas as categorias</option></select></label>
+          <label class="filter-field" id="paymentFilterField" hidden><span>Pagamento</span>
+            <select id="paymentFilter" aria-label="Filtrar por forma de pagamento">
+              <option value="">Todas as formas</option>
+              <option value="DINHEIRO">DINHEIRO</option>
+              <option value="PIX">PIX</option>
+              <option value="CARTÃO">CARTÃO</option>
+              <option value="Á RECEBER">Á RECEBER (inadimplentes)</option>
+              <option value="BOLETO">BOLETO</option>
+              <option value="OUTROS">OUTROS</option>
+            </select>
+          </label>
         </div>
       </section>
 
@@ -547,6 +558,18 @@
         <article class="card kpi"><div class="kpi-top"><span>Média mensal</span><span class="kpi-icon green"><svg viewBox="0 0 24 24" fill="none"><path d="M4 18V6m0 12h16M7 14l4-4 3 2 5-6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span></div><div class="kpi-value" id="averageValue">—</div><div class="kpi-sub" id="averageSub">Nos meses com lançamentos</div></article>
         <article class="card kpi"><div class="kpi-top"><span id="topCategoryLabel">Categoria principal</span><span class="kpi-icon orange"><svg viewBox="0 0 24 24" fill="none"><path d="M12 3.5 14.6 9l6 .9-4.3 4.2 1 5.9-5.3-2.8-5.3 2.8 1-5.9-4.3-4.2 6-.9L12 3.5Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg></span></div><div class="kpi-value" id="topCategory">—</div><div class="kpi-sub" id="topCategorySub">Maior soma no período</div></article>
         <article class="card kpi"><div class="kpi-top"><span id="receiptLabel">Comprovantes vinculados</span><span class="kpi-icon"><svg viewBox="0 0 24 24" fill="none"><path d="M7 3.8h7l4 4V20a1 1 0 0 1-1 1H7a2 2 0 0 1-2-2V5.8a2 2 0 0 1 2-2Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M14 4v4h4M8 13h8m-8 4h6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></span></div><div class="kpi-value" id="receiptValue">—</div><div class="kpi-sub" id="receiptSub">Links ou nomes preenchidos</div></article>
+      </section>
+
+      <section class="card panel sales-debtors" id="salesDebtorsPanel" aria-labelledby="salesDebtorsTitle" hidden>
+        <div class="panel-heading">
+          <div><h2 id="salesDebtorsTitle">Inadimplentes (Á RECEBER)</h2><p class="panel-subtitle" id="salesDebtorsSubtitle">Vendas Á RECEBER agrupadas por endereço. Quando o cliente pagar, troque a forma de pagamento na planilha e a venda sai desta lista.</p></div>
+        </div>
+        <div class="table-scroll sales-app-table">
+          <table>
+            <thead><tr><th scope="col">Endereço</th><th scope="col">Vendas em aberto</th><th scope="col" class="amount">Total devido</th><th scope="col">Venda mais antiga</th><th scope="col">Dias em aberto</th></tr></thead>
+            <tbody id="salesDebtorsBody"></tbody>
+          </table>
+        </div>
       </section>
 
       <section class="card panel weekday-panel" id="salesWeekdayPanel" aria-labelledby="salesWeekdayTitle" hidden>
