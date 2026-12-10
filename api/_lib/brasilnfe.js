@@ -67,9 +67,12 @@ function collectWarnings(result) {
 async function callBrasilNfe(method, payload) {
   const token = String(process.env.BRASILNFE_TOKEN || '').trim();
   if (!token) throw new PublicError(503, 'A integração com a Brasil NFe não está configurada: falta BRASILNFE_TOKEN no Vercel.');
+  // Operações fiscais ficam em services/Fiscal/ (como no SDK oficial `brasilnfe`);
+  // nomes que já trazem a pasta (ex.: 'Cadastro/ConsultarCliente') seguem como estão.
+  const path = method.includes('/') ? method : `Fiscal/${method}`;
   let response;
   try {
-    response = await fetch(BASE_URL + method, {
+    response = await fetch(BASE_URL + path, {
       method: 'POST',
       headers: { Token: token, 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify(payload === undefined ? {} : payload),
