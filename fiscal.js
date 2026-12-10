@@ -60,6 +60,15 @@
     dueDate: $('fiscalDueDate'),
     total: $('fiscalTotal'),
     notes: $('fiscalNotes'),
+    correctionForm: $('fiscalCorrectionForm'),
+    correctionInfo: $('fiscalCorrectionInfo'),
+    correctionHistory: $('fiscalCorrectionHistory'),
+    correctionText: $('fiscalCorrectionText'),
+    correctionCount: $('fiscalCorrectionCount'),
+    correctionStatus: $('fiscalCorrectionStatus'),
+    correctionClose: $('fiscalCorrectionClose'),
+    correctionCopy: $('fiscalCorrectionCopy'),
+    correctionSubmit: $('fiscalCorrectionSubmit'),
     cancelForm: $('fiscalCancelForm'),
     cancelInfo: $('fiscalCancelInfo'),
     cancelReason: $('fiscalCancelReason'),
@@ -77,6 +86,8 @@
   let emitterUf = '';
   let internalId = null;
   let cancelling = null;
+  let correcting = null;
+  let corrections = [];
   let loadedOnce = false;
 
   // ---------- Comunicação ----------
@@ -253,6 +264,8 @@
       actions.className = 'sales-actions-group';
       if (note.key) {
         actions.append(actionButton('DANFE', 'pdf', note.key), actionButton('XML', 'xml', note.key));
+        // CC-e só existe para NF-e (modelo 55).
+        if (note.status === 1 && Number(note.model) === 55) actions.append(actionButton('Carta de correção', 'correction', note.key));
         if (note.status === 1) actions.append(actionButton('Cancelar', 'cancel', note.key, true));
       }
       actionsCell.append(actions);
@@ -282,9 +295,152 @@
     }
   }
 
+  // ---------- Carta de correção (CC-e) ----------
+  function correctionLength() {
+    return el.correctionText.value.replace(/\s+/g, ' ').trim().length;
+  }
+
+  function syncCorrectionCount() {
+    const length = correctionLength();
+    el.correctionCount.textContent = `${length} / 1000${length && length < 15 ? ' · mínimo 15' : ''}`;
+  }
+
+  function renderCorrections(message) {
+    el.correctionHistory.replaceChildren();
+    if (message) {
+      const p = document.createElement('p');
+      p.className = 'account-notice';
+      p.textContent = message;
+      el.correctionHistory.append(p);
+      return;
+    }
+    el.correctionCopy.hidden = !corrections.some(item => item.text);
+    if (!corrections.length) {
+      const p = document.createElement('p');
+      p.className = 'account-notice';
+      p.textContent = 'Esta nota ainda não tem carta de correção.';
+      el.correctionHistory.append(p);
+      return;
+    }
+    const list = document.createElement('ul');
+    list.className = 'fiscal-correction-history';
+    corrections.forEach((item, index) => {
+      const li = document.createElement('li');
+      const meta = document.createElement('span');
+      meta.className = 'meta';
+      meta.textContent = `${item.sequence ? `${item.sequence}ª carta` : 'Carta'}${item.at ? ` · ${formatDateTime(item.at)}` : ''}${item.protocol ? ` · protocolo ${item.protocol}` : ''}${index === 0 ? ' · em vigor' : ' · substituída'}`;
+      const text = document.createElement('span');
+      text.className = 'text';
+      text.textContent = item.text || '(texto não disponível)';
+      li.append(meta, text);
+      if (item.protocol) {
+        const group = document.createElement('div');
+        group.className = 'sales-actions-group';
+        [['PDF', 'pdf'], ['XML', 'xml']].forEach(([label, type]) => {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'contract-edit-button';
+          button.textContent = label;
+          button.addEventListener('click', () => downloadCorrection(item, type, button));
+          group.append(button);
+        });
+        li.append(group);
+      }
+      list.append(li);
+    });
+    el.correctionHistory.append(list);
+  }
+
+  async function loadCorrections(note) {
+    corrections = [];
+    renderCorrections('Buscando as cartas de correção desta nota…');
+    try {
+      const result = await request('GET', `?view=corrections&key=${encodeURIComponent(note.key)}`);
+      if (correcting !== note) return;
+      corrections = Array.isArray(result.corrections) ? result.corrections : [];
+      renderCorrections();
+    } catch (error) {
+      if (correcting === note) renderCorrections(`Não consegui ler as cartas anteriores: ${error.message}`);
+    }
+  }
+
+  function openCorrection(note) {
+    closeForm();
+    closeCancel();
+    correcting = note;
+    el.correctionInfo.textContent = `${modelNames[note.model] || 'Nota'} ${note.number ?? ''} de ${formatDateTime(note.issuedAt)} · ${note.customerName || 'sem destinatário'} · ${money.format(note.value)}.`;
+    el.correctionText.value = '';
+    el.correctionCopy.hidden = true;
+    syncCorrectionCount();
+    say(el.correctionStatus, '');
+    el.correctionForm.hidden = false;
+    el.correctionForm.scrollIntoView({ block: 'nearest' });
+    el.correctionText.focus();
+    loadCorrections(note);
+  }
+
+  function closeCorrection() {
+    correcting = null;
+    el.correctionForm.hidden = true;
+  }
+
+  async function downloadCorrection(item, type, button) {
+    if (!correcting) return;
+    button.disabled = true;
+    say(el.correctionStatus, type === 'xml' ? 'Baixando o XML da carta…' : 'Gerando o PDF da carta…');
+    try {
+      const blob = await request('GET', `?view=correctionFile&key=${encodeURIComponent(correcting.key)}&protocol=${encodeURIComponent(item.protocol)}&type=${type}`, null, true);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `CCe-${correcting.number ?? correcting.key}-${item.sequence || item.protocol}.${type}`;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      say(el.correctionStatus, '');
+    } catch (error) {
+      say(el.correctionStatus, error.message, 'error');
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  async function submitCorrection(event) {
+    event.preventDefault();
+    if (!correcting) return;
+    const text = el.correctionText.value.replace(/\s+/g, ' ').trim();
+    if (text.length < 15) {
+      say(el.correctionStatus, 'Escreva a correção com pelo menos 15 caracteres.', 'error');
+      el.correctionText.focus();
+      return;
+    }
+    const replaces = corrections.length
+      ? ` Ela substitui a ${corrections[0].sequence ? `${corrections[0].sequence}ª ` : ''}carta enviada antes: confira se o texto repete todas as correções.`
+      : '';
+    if (!window.confirm(`Enviar a carta de correção da ${modelNames[correcting.model] || 'nota'} ${correcting.number ?? ''} à SEFAZ?${replaces}`)) return;
+    el.correctionSubmit.disabled = true;
+    say(el.correctionStatus, 'Enviando a carta de correção para a SEFAZ…');
+    try {
+      const note = correcting;
+      const result = await request('POST', '', { action: 'correct', key: note.key, text });
+      if (correcting !== note) return;
+      corrections = [result.correction, ...corrections.filter(item => item.protocol !== result.correction.protocol)];
+      el.correctionText.value = '';
+      syncCorrectionCount();
+      renderCorrections();
+      say(el.correctionStatus, `Carta de correção registrada${result.correction.protocol ? ` (protocolo ${result.correction.protocol})` : ''}.`, 'ok');
+    } catch (error) {
+      say(el.correctionStatus, error.message, 'error');
+    } finally {
+      el.correctionSubmit.disabled = false;
+    }
+  }
+
   // ---------- Cancelamento ----------
   function openCancel(note) {
     closeForm();
+    closeCorrection();
     cancelling = note;
     el.cancelInfo.textContent = `${modelNames[note.model] || 'Nota'} ${note.number ?? ''} de ${formatDateTime(note.issuedAt)} · ${money.format(note.value)}. A SEFAZ aceita o cancelamento em até 24 horas para NF-e e 30 minutos para NFC-e.`;
     el.cancelReason.value = '';
@@ -834,6 +990,7 @@
 
   function openForm() {
     closeCancel();
+    closeCorrection();
     if (el.form.hidden) {
       internalId = newId();
       if (newCustomerMode) setNewCustomerMode(false);
@@ -1001,6 +1158,16 @@
   el.newButton.addEventListener('click', openForm);
   el.formCancel.addEventListener('click', closeForm);
   el.form.addEventListener('submit', submitForm);
+  el.correctionForm.addEventListener('submit', submitCorrection);
+  el.correctionClose.addEventListener('click', closeCorrection);
+  el.correctionText.addEventListener('input', syncCorrectionCount);
+  el.correctionCopy.addEventListener('click', () => {
+    const last = corrections.find(item => item.text);
+    if (!last) return;
+    el.correctionText.value = last.text;
+    syncCorrectionCount();
+    el.correctionText.focus();
+  });
   el.payment.addEventListener('change', syncDueDate);
   el.model.addEventListener('change', syncModel);
   el.uf.addEventListener('input', applyAutoTax);
@@ -1033,6 +1200,7 @@
     const note = notes.find(item => item.key === button.dataset.key);
     if (!note) return;
     if (button.dataset.fiscalAction === 'cancel') openCancel(note);
+    else if (button.dataset.fiscalAction === 'correction') openCorrection(note);
     else download(note.key, button.dataset.fiscalAction, button);
   });
 })();
