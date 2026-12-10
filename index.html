@@ -373,6 +373,7 @@
       <div class="contract-tabs" role="tablist" aria-label="Vendas">
         <button class="contract-tab" id="salesSummaryTab" type="button" role="tab" aria-selected="true" aria-controls="moduleView">Resumo</button>
         <button class="contract-tab" id="salesAppSalesTab" type="button" role="tab" aria-selected="false" aria-controls="salesAppSalesPanel" hidden>Lançamentos do app</button>
+        <button class="contract-tab" id="salesClosingTab" type="button" role="tab" aria-selected="false" aria-controls="salesClosingPanel">Fechamento do dia<span class="tab-count" id="salesClosingCount" hidden></span></button>
         <button class="contract-tab" id="salesAppEmployeesTab" type="button" role="tab" aria-selected="false" aria-controls="salesAppEmployeesPanel" hidden>Funcionários</button>
         <button class="contract-tab" id="salesSourcesTab" type="button" role="tab" aria-selected="false" aria-controls="salesSourcesPanel">Planilhas</button>
       </div>
@@ -386,6 +387,23 @@
         </div>
         <div class="account-users-list" id="salesSourcesList"></div>
         <p class="account-notice" id="salesRepeatedNote"></p>
+      </section>
+
+      <section class="card contract-panel" id="salesClosingPanel" role="tabpanel" aria-labelledby="salesClosingTab" hidden>
+        <div class="contract-panel-heading">
+          <div><h2>Fechamento do dia</h2><p id="salesClosingSummary">—</p></div>
+          <div class="contract-panel-actions">
+            <label class="filter-field"><span>Dia</span><input id="salesClosingDate" type="date"></label>
+            <button class="button" id="salesClosingRefresh" type="button">Atualizar</button>
+          </div>
+        </div>
+        <p class="account-notice closing-help">Confira o dinheiro que cada entregador entregou. PIX, cartão, boleto e á receber aparecem só para consulta. Depois de conferido, o entregador não consegue lançar venda nesse dia.</p>
+        <section class="closing-pending" id="salesClosingPending" aria-labelledby="salesClosingPendingHeading">
+          <h3 id="salesClosingPendingHeading">Dias pendentes <span>· últimos 30 dias</span></h3>
+          <div class="closing-pending-days" id="salesClosingPendingDays">Carregando…</div>
+        </section>
+        <p class="account-status" id="salesClosingStatus" role="status" aria-live="polite"></p>
+        <div class="closing-list" id="salesClosingList" aria-live="polite"></div>
       </section>
 
       <section class="card contract-panel" id="salesAppSalesPanel" role="tabpanel" aria-labelledby="salesAppSalesTab">

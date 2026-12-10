@@ -1395,7 +1395,16 @@
     employeePin: document.getElementById('salesEmployeePin'),
     employeeStatus: document.getElementById('salesEmployeeStatus'),
     employeeList: document.getElementById('salesEmployeeList'),
-    employeeCount: document.getElementById('salesEmployeesCount')
+    employeeCount: document.getElementById('salesEmployeesCount'),
+    closingTab: document.getElementById('salesClosingTab'),
+    closingPanel: document.getElementById('salesClosingPanel'),
+    closingDate: document.getElementById('salesClosingDate'),
+    closingRefresh: document.getElementById('salesClosingRefresh'),
+    closingSummary: document.getElementById('salesClosingSummary'),
+    closingStatus: document.getElementById('salesClosingStatus'),
+    closingList: document.getElementById('salesClosingList'),
+    closingCount: document.getElementById('salesClosingCount'),
+    pendingDays: document.getElementById('salesClosingPendingDays')
   };
   let salesAppSales = [];
   let salesAppEmployees = [];
@@ -1440,7 +1449,8 @@
     return `${day}/${month}/${year}`;
   }
 
-  // Área única de vendas. Abas: summary (painel), entries e employees (só administrador), sources (planilhas).
+  // Área única de vendas. Abas: summary (painel), entries e employees (só administrador),
+  // closing (fechamento do dia: administrador e Financeiro), sources (planilhas).
   function showSales(view) {
     if (!hasPermission('finance')) {
       showAccessDenied('Financeiro');
@@ -1467,6 +1477,7 @@
     [
       [salesApp.summaryTab, 'summary', null],
       [salesApp.salesTab, 'entries', salesApp.salesPanel],
+      [salesApp.closingTab, 'closing', salesApp.closingPanel],
       [salesApp.employeesTab, 'employees', salesApp.employeesPanel],
       [salesApp.sourcesTab, 'sources', salesApp.sourcesPanel]
     ].forEach(([tab, key, panel]) => {
@@ -1476,6 +1487,12 @@
     if (salesView === 'summary') syncModule();
     if (salesView === 'sources') renderSalesSources();
     if (salesView === 'employees') loadSalesEmployees();
+    if (salesView === 'closing') {
+      if (!salesApp.closingDate.value) salesApp.closingDate.value = saoPauloToday();
+      salesApp.closingDate.max = saoPauloToday();
+      loadSalesClosing();
+      loadPendingClosings();
+    }
     if (salesView === 'entries') {
       if (!salesApp.month.value) {
         const today = new Date();
@@ -1484,7 +1501,10 @@
       closeSaleEditor();
       loadSalesAppSales();
     }
-    if (entering) loadAppSheet();
+    if (entering) {
+      loadAppSheet();
+      if (salesView !== 'closing') loadPendingClosings();
+    }
   }
 
   async function loadSalesAppSales() {
@@ -1597,7 +1617,7 @@
       openSaleEditor(sale);
       return;
     }
-    if (action === 'delete' && !window.confirm(`Excluir a venda de ${formatIsoDate(sale.saleDate)} em “${sale.address}”? A linha também sai da planilha.`)) return;
+    if (action === 'delete' && !window.confirm(`Excluir a venda de ${formatIsoDate(sale.saleDate)} em “${sale.address}”? A linha também sai da planilha. Se o fechamento desse dia já foi conferido, ele volta para pendente.`)) return;
     button.disabled = true;
     salesApp.status.textContent = action === 'delete' ? 'Excluindo…' : 'Enviando para a planilha…';
     salesApp.status.style.color = '';
@@ -1613,6 +1633,7 @@
           : `A planilha recusou: ${result.sale.sheetError || 'erro desconhecido'}`, result.sale.sheetStatus === 'synced');
       }
       loadAppSheet();
+      loadPendingClosings();
       await loadSalesAppSales();
     } catch (error) {
       button.disabled = false;
@@ -1653,6 +1674,7 @@
         notes: field.notes.value
       });
       closeSaleEditor();
+      loadPendingClosings();
       salesStatusMessage(salesApp.status, result.sale.sheetStatus === 'synced'
         ? 'Venda corrigida no app e na planilha.'
         : `Venda corrigida no app, mas a planilha recusou: ${result.sale.sheetError || 'erro desconhecido'}. Use “Reenviar”.`, result.sale.sheetStatus === 'synced');
@@ -1663,6 +1685,275 @@
     } finally {
       submit.disabled = false;
     }
+  });
+
+  // ---------- Fechamento do dia (conferência do dinheiro de cada entregador) ----------
+  let salesClosing = null;
+
+  function saoPauloToday() {
+    return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+  }
+
+  const closingStatusLabel = closing => closing.status === 'conferido'
+    ? 'Conferido'
+    : closing.status === 'diferenca'
+      ? 'Com diferença'
+      : closing.reopened ? 'Reaberto' : 'Pendente';
+  const closingStatusClass = closing => closing.status === 'conferido' ? '' : closing.status === 'diferenca' ? 'ended' : 'suspended';
+  const signedMoney = value => `${value > 0 ? '+' : value < 0 ? '−' : ''}${money.format(Math.abs(value))}`;
+
+  async function loadSalesClosing() {
+    const date = salesApp.closingDate.value;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
+    salesApp.closingStatus.textContent = '';
+    salesApp.closingSummary.textContent = 'Carregando…';
+    salesApp.closingList.classList.add('is-loading');
+    try {
+      const result = await salesAdminRequest('GET', `?view=closing&date=${encodeURIComponent(date)}`);
+      if (result.date !== salesApp.closingDate.value) return;
+      salesClosing = result;
+      salesApp.closingList.classList.remove('is-loading');
+      renderSalesClosing();
+    } catch (error) {
+      salesApp.closingList.classList.remove('is-loading');
+      salesClosing = null;
+      salesApp.closingSummary.textContent = '—';
+      renderSalesClosing(error.message);
+    }
+  }
+
+  function closingElement(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  function closingFigure(label, value, note, className) {
+    const box = closingElement('div', className);
+    box.append(closingElement('dt', '', label));
+    const dd = closingElement('dd', '', value);
+    if (note) dd.append(closingElement('small', '', note));
+    box.append(dd);
+    return box;
+  }
+
+  function renderSalesClosing(errorMessage) {
+    const list = salesApp.closingList;
+    list.replaceChildren();
+    if (errorMessage || !salesClosing || !salesClosing.sellers.length) {
+      list.append(closingElement('p', 'contract-empty', errorMessage || 'Nenhuma venda registrada pelo app nesse dia.'));
+      if (!errorMessage && salesClosing) salesApp.closingSummary.textContent = `${formatIsoDate(salesClosing.date)} · nenhuma venda`;
+      return;
+    }
+    const sellers = salesClosing.sellers;
+    const pending = sellers.filter(seller => seller.employeeId && seller.closing.status === 'pendente').length;
+    salesApp.closingSummary.textContent = `${formatIsoDate(salesClosing.date)} · ${money.format(salesClosing.cash)} em dinheiro de ${plural(sellers.length, 'vendedor', 'vendedores')} · ${pending ? plural(pending, 'pendente', 'pendentes') : 'tudo conferido'}`;
+
+    sellers.forEach(seller => {
+      const closing = seller.closing;
+      const card = closingElement('article', `closing-card is-${closing.status}`);
+      const head = closingElement('header', 'closing-card-head');
+      const title = closingElement('div');
+      title.append(closingElement('h3', '', seller.name), closingElement('p', '', `${plural(seller.count, 'venda', 'vendas')} · ${money.format(seller.total)} no total`));
+      head.append(title, closingElement('span', `contract-status ${closingStatusClass(closing)}`.trim(), closingStatusLabel(closing)));
+      card.append(head);
+
+      const by = seller.byPayment;
+      const other = (code, label) => closingFigure(label, money.format(by[code].total), by[code].count ? plural(by[code].count, 'venda', 'vendas') : '');
+      const figures = closingElement('dl', 'closing-figures');
+      figures.append(
+        closingFigure('Dinheiro esperado', money.format(seller.cash), plural(by.dinheiro.count, 'venda', 'vendas'), 'closing-expected'),
+        other('pix', 'PIX'), other('cartao', 'Cartão'), other('boleto', 'Boleto'), other('a_receber', 'Á receber')
+      );
+      card.append(figures);
+
+      if (!seller.employeeId) {
+        card.append(closingElement('p', 'closing-meta', 'Vendas de um funcionário excluído do app: não dá para conferir por aqui.'));
+        list.append(card);
+        return;
+      }
+
+      const form = closingElement('form', 'closing-form');
+      form.noValidate = true;
+      form.dataset.employeeId = seller.employeeId;
+      const delivered = closingElement('label', 'contract-field', 'Entregue em dinheiro (R$)');
+      const deliveredInput = document.createElement('input');
+      Object.assign(deliveredInput, { type: 'number', min: '0', step: '0.01', inputMode: 'decimal', name: 'delivered', required: true });
+      if (closing.deliveredCash !== undefined) deliveredInput.value = closing.deliveredCash.toFixed(2);
+      delivered.append(deliveredInput);
+      const diff = closingElement('div', 'closing-diff');
+      const diffValue = closingElement('strong', '', '—');
+      diffValue.setAttribute('aria-live', 'polite');
+      diff.append(closingElement('span', '', 'Diferença'), diffValue);
+      const notes = closingElement('label', 'contract-field closing-notes', 'Observação (obrigatória se houver diferença)');
+      const notesInput = document.createElement('input');
+      Object.assign(notesInput, { type: 'text', maxLength: 300, name: 'notes', placeholder: 'Ex.: gastou R$ 5 de gasolina' });
+      // Dia reaberto: a observação antiga falava da diferença antiga; ela aparece na linha de baixo.
+      notesInput.value = closing.reopened ? '' : closing.notes || '';
+      notes.append(notesInput);
+      const actions = closingElement('div', 'closing-actions');
+      const confirmed = closing.status !== 'pendente' || closing.reopened;
+      const submit = closingElement('button', 'button button-primary', confirmed ? 'Salvar conferência' : 'Conferir');
+      submit.type = 'submit';
+      actions.append(submit);
+      if (closing.deliveredCash !== undefined) {
+        const undo = closingElement('button', 'contract-end-button', 'Desfazer conferência');
+        undo.type = 'button';
+        undo.dataset.closingReopen = seller.employeeId;
+        actions.append(undo);
+      }
+      form.append(delivered, diff, notes, actions);
+      const status = closingElement('p', 'account-status closing-form-status');
+      status.setAttribute('role', 'status');
+      status.id = `closingStatus-${seller.employeeId}`;
+      deliveredInput.setAttribute('aria-describedby', status.id);
+      notesInput.setAttribute('aria-describedby', status.id);
+      form.append(status);
+      form.addEventListener('input', () => {
+        if (!status.classList.contains('is-error')) return;
+        status.textContent = '';
+        status.classList.remove('is-error');
+        deliveredInput.removeAttribute('aria-invalid');
+        notesInput.removeAttribute('aria-invalid');
+      });
+
+      const updateDiff = () => {
+        const value = deliveredInput.value === '' ? NaN : Number(deliveredInput.value);
+        if (!Number.isFinite(value)) {
+          diffValue.textContent = '—';
+          diff.className = 'closing-diff';
+          return;
+        }
+        const difference = Math.round(value * 100 - seller.cash * 100) / 100;
+        diffValue.textContent = difference === 0 ? 'Sem diferença' : `${signedMoney(difference)} ${difference < 0 ? 'faltando' : 'sobrando'}`;
+        diff.className = `closing-diff ${difference === 0 ? 'is-ok' : 'is-off'}`;
+      };
+      deliveredInput.addEventListener('input', updateDiff);
+      updateDiff();
+      card.append(form);
+
+      if (closing.deliveredCash !== undefined) {
+        const when = closing.confirmedAt ? new Date(closing.confirmedAt).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+        const parts = [`Conferido${closing.confirmedByName ? ` por ${closing.confirmedByName}` : ''}${when ? ` em ${when}` : ''}`];
+        parts.push(`entregue ${money.format(closing.deliveredCash)} de ${money.format(closing.expectedCash)} esperados`);
+        if (closing.notes) parts.push(`observação: “${closing.notes}”`);
+        if (closing.reopened) parts.push(`uma venda foi corrigida ou excluída depois: o esperado agora é ${money.format(seller.cash)}. Confira de novo`);
+        card.append(closingElement('p', `closing-meta${closing.reopened ? ' is-warning' : ''}`, parts.join(' · ') + '.'));
+      }
+      list.append(card);
+    });
+  }
+
+  // Dias com venda ainda sem conferência (ou reabertos) nos últimos 30 dias, e o número na aba.
+  let salesPending = null;
+
+  async function loadPendingClosings() {
+    try {
+      salesPending = await salesAdminRequest('GET', '?view=pendingClosings');
+    } catch (error) {
+      salesPending = null;
+      salesApp.closingCount.hidden = true;
+      salesApp.pendingDays.textContent = error.message;
+      return;
+    }
+    renderPendingClosings();
+  }
+
+  function renderPendingClosings() {
+    if (!salesPending) return;
+    const { count, days } = salesPending;
+    salesApp.closingCount.hidden = count === 0;
+    salesApp.closingCount.replaceChildren(String(count), closingElement('span', 'sr-only', count === 1 ? ' pendente' : ' pendentes'));
+    const box = salesApp.pendingDays;
+    box.replaceChildren();
+    if (!days.length) {
+      box.append(closingElement('p', 'closing-pending-empty', 'Nenhum dia pendente. Tudo conferido.'));
+      return;
+    }
+    days.forEach(day => {
+      const button = closingElement('button', 'closing-pending-day');
+      button.type = 'button';
+      button.dataset.pendingDate = day.date;
+      button.setAttribute('aria-pressed', String(day.date === salesApp.closingDate.value));
+      const date = day.date === saoPauloToday() ? `Hoje (${formatIsoDate(day.date).slice(0, 5)})` : formatIsoDate(day.date).slice(0, 5);
+      button.append(
+        closingElement('strong', '', date),
+        closingElement('span', '', day.sellers.map(seller => seller.reopened ? `${seller.name} (reaberto)` : seller.name).join(', '))
+      );
+      box.append(button);
+    });
+  }
+
+  salesApp.pendingDays.addEventListener('click', event => {
+    const button = event.target.closest('[data-pending-date]');
+    if (!button) return;
+    salesApp.closingDate.value = button.dataset.pendingDate;
+    renderPendingClosings();
+    loadSalesClosing();
+  });
+
+  salesApp.closingList.addEventListener('submit', async event => {
+    const form = event.target.closest('.closing-form');
+    if (!form) return;
+    event.preventDefault();
+    const status = form.querySelector('.closing-form-status');
+    const submit = form.querySelector('[type="submit"]');
+    const raw = form.elements.delivered.value;
+    const delivered = Number(raw);
+    status.classList.add('is-error');
+    if (raw === '' || !Number.isFinite(delivered) || delivered < 0) {
+      status.textContent = 'Informe quanto foi entregue em dinheiro.';
+      form.elements.delivered.setAttribute('aria-invalid', 'true');
+      form.elements.delivered.focus();
+      return;
+    }
+    const seller = salesClosing.sellers.find(entry => entry.employeeId === form.dataset.employeeId);
+    const notes = form.elements.notes.value.trim();
+    if (seller && Math.round(delivered * 100) !== Math.round(seller.cash * 100) && !notes) {
+      status.textContent = 'Há diferença: explique na observação.';
+      form.elements.notes.setAttribute('aria-invalid', 'true');
+      form.elements.notes.focus();
+      return;
+    }
+    submit.disabled = true;
+    status.classList.remove('is-error');
+    status.textContent = 'Salvando…';
+    try {
+      await salesAdminRequest('POST', '', { action: 'confirmClosing', employeeId: form.dataset.employeeId, date: salesClosing.date, delivered: Math.round(delivered * 100) / 100, notes });
+      await Promise.all([loadSalesClosing(), loadPendingClosings()]);
+      salesStatusMessage(salesApp.closingStatus, `Conferência de ${seller ? seller.name : 'vendedor'} salva.`, true);
+    } catch (error) {
+      submit.disabled = false;
+      status.classList.add('is-error');
+      status.textContent = error.message;
+    }
+  });
+
+  salesApp.closingList.addEventListener('click', async event => {
+    const button = event.target.closest('[data-closing-reopen]');
+    if (!button) return;
+    const seller = salesClosing.sellers.find(entry => entry.employeeId === button.dataset.closingReopen);
+    if (!seller || !window.confirm(`Desfazer a conferência de ${seller.name} em ${formatIsoDate(salesClosing.date)}? O dia volta a ficar pendente e ${seller.name} volta a poder lançar vendas nesse dia.`)) return;
+    button.disabled = true;
+    try {
+      await salesAdminRequest('POST', '', { action: 'reopenClosing', employeeId: seller.employeeId, date: salesClosing.date });
+      await Promise.all([loadSalesClosing(), loadPendingClosings()]);
+      salesStatusMessage(salesApp.closingStatus, `Conferência de ${seller.name} desfeita.`, true);
+    } catch (error) {
+      button.disabled = false;
+      salesStatusMessage(salesApp.closingStatus, error.message);
+    }
+  });
+
+  salesApp.closingTab.addEventListener('click', () => showSales('closing'));
+  salesApp.closingDate.addEventListener('change', () => {
+    renderPendingClosings();
+    loadSalesClosing();
+  });
+  salesApp.closingRefresh.addEventListener('click', () => {
+    loadSalesClosing();
+    loadPendingClosings();
   });
 
   // Funcionários
@@ -1810,6 +2101,8 @@
   document.getElementById('salesRefreshButton').addEventListener('click', () => {
     loadAppSheet();
     if (salesView === 'entries') loadSalesAppSales();
+    if (salesView === 'closing') loadSalesClosing();
+    loadPendingClosings();
   });
   document.getElementById('salesSourcesList').addEventListener('click', event => {
     const button = event.target.closest('[data-remove-source]');
