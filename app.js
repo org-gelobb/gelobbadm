@@ -735,7 +735,21 @@
       tab.setAttribute('aria-selected', String(selected));
       panel.hidden = !selected;
     });
+    // fiscal.js (integração Brasil NFe) carrega as notas quando a aba Emitidas abre.
+    document.dispatchEvent(new CustomEvent('gelobb:invoice-tab', { detail: { view } }));
   }
+
+  // Ponte mínima para fiscal.js: só entrega o token da sessão atual e encerra a sessão expirada.
+  window.gelobbPanel = Object.freeze({
+    async accessToken() {
+      if (!supabaseClient) throw new Error('O Supabase ainda não foi configurado.');
+      const { data, error } = await supabaseClient.auth.getSession();
+      if (error) throw error;
+      if (!data.session) throw new Error('Sua sessão expirou. Entre novamente.');
+      return data.session.access_token;
+    },
+    endSession: message => endSession(message)
+  });
 
   async function renderAccountUsers() {
     elements.accountUsersList.replaceChildren();

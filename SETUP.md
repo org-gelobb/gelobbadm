@@ -129,3 +129,31 @@ Cada push na `main` de cada repositório publica o respectivo projeto. O painel 
 - Funcionários podem registrar vendas de hoje e dos últimos 7 dias. O administrador corrige qualquer data.
 - Depois de 5 PINs errados seguidos, o funcionário fica bloqueado por 10 minutos.
 - No celular, abra o endereço do site dos funcionários e use **Adicionar à tela de início** para ter um ícone de app.
+
+## 10. Notas fiscais pela Brasil NFe
+
+A aba **Notas Fiscais > Emitidas** do painel fala com a API da [Brasil NFe](https://www.brasilnfe.com.br/docs) pelo servidor do Vercel (`api/fiscal.js`). Ela mostra as notas emitidas no mês, o status da SEFAZ, baixa o DANFE (PDF) e o XML, cancela notas e emite **NF-e** e **NFC-e** avulsas. Quem tem acesso a **Notas Fiscais** (ou é administrador) usa tudo isso. O token da Brasil NFe fica só no Vercel: o navegador nunca o recebe.
+
+### 10.1 Na Brasil NFe (uma vez)
+
+1. **Certificado digital A1:** envie o certificado em **Configurações > Certificado** (ou pareie o Brasil NFe Agente). Sem ele a SEFAZ não autoriza nenhuma nota.
+2. **Serviços:** ative NF-e/NFC-e em **Configurações > Serviços**. Para NFC-e, cadastre também o CSC (token da NFC-e) da SEFAZ.
+3. **Tributação:** em **Cadastros > Tributação**, crie os grupos de tributação de NF-e e de NFC-e (CFOP, CST de ICMS, PIS, COFINS e IBS/CBS). O painel não calcula imposto: cada item da nota usa um desses grupos. Confirme os grupos com o contador.
+4. **Produtos (opcional):** cadastre gelo, água etc. em **Cadastros > Produtos** com NCM e preço; o formulário do painel busca esses produtos.
+5. **Numeração:** confira a série e o próximo número em **Configurações > Numeração**.
+6. Recomendado: ative **Verificar identificador interno antes de emitir** (Configurações > Geral). O painel manda um identificador único por nota, e essa opção impede nota em dobro se alguém clicar duas vezes ou a internet cair no meio da emissão.
+7. Copie o **token da empresa** no painel da Brasil NFe. Se a conta limitar os IPs que podem chamar a API (erro BR0009), libere o acesso do Vercel ou desative essa restrição.
+
+### 10.2 Variáveis no projeto do painel (gelobbadm)
+
+- `BRASILNFE_TOKEN`: o token da empresa. **Só no Vercel; nunca no GitHub ou no navegador.**
+- `BRASILNFE_AMBIENTE`: `homologacao` (padrão) ou `producao`. Em homologação as notas são de teste e não têm valor fiscal. Teste tudo em homologação e só depois troque para `producao` e faça um novo deploy.
+
+O painel mostra no topo da aba em qual ambiente está. Em produção, ele pede confirmação antes de cada emissão.
+
+### 10.3 Uso
+
+- **Emitir nota:** escolha NF-e ou NFC-e, busque o cliente (nome, CPF ou CNPJ; o CNPJ também é buscado na Receita) e o produto, informe quantidade, valor e tributação, e a forma de pagamento. Na NF-e o CPF/CNPJ e o endereço completo do cliente são obrigatórios; o botão **Buscar CEP** preenche o endereço e o código IBGE do município. Quando a nota é autorizada, o DANFE é baixado na hora e, se houver e-mail do cliente, a Brasil NFe envia a nota para ele.
+- **Rejeição:** a mensagem da SEFAZ aparece no formulário; corrija e emita de novo.
+- **Cancelar:** a SEFAZ aceita até 24 horas depois da autorização na NF-e e 30 minutos na NFC-e. O motivo precisa ter pelo menos 15 caracteres.
+- Teste visual sem a Brasil NFe: `docker compose --profile qa up --build` mostra a aba com notas fictícias em `http://localhost:3100`.
