@@ -90,9 +90,39 @@ async function callBrasilNfe(method, payload) {
   }
   if (!response.ok) {
     const detail = collectErrors(data)[0] || (data && (data.Message || data.message)) || text.slice(0, 200) || `HTTP ${response.status}`;
-    throw new PublicError(502, `Brasil NFe recusou a requisição: ${detail}`);
+    const failure = new PublicError(502, `Brasil NFe recusou a requisição: ${detail}`);
+    failure.httpStatus = response.status;
+    throw failure;
   }
   return data;
+}
+
+// ---------- Cadastro de contribuintes (SEFAZ) ----------
+// Consulta a inscrição estadual de um CNPJ na SEFAZ da UF informada (Brasil NFe: ConsultarCadastroSefaz).
+// Devolve { ie, active, situation, source, message }; ie vazio quando não há IE habilitada.
+const SEFAZ_SITUATIONS = { 1: 'Habilitado', 2: 'Suspenso', 3: 'Baixado', 4: 'Nulo', 5: 'Outros' };
+
+async function lookupStateRegistration(cnpj, uf) {
+  const payload = { uf, cpfCnpjIe: cnpj };
+  let result;
+  try {
+    result = await callBrasilNfe('ConsultarCadastroSefaz', payload);
+  } catch (error) {
+    // A documentação também publica o método em services/fiscal/.
+    if (error && error.httpStatus === 404) result = await callBrasilNfe('fiscal/ConsultarCadastroSefaz', payload);
+    else throw error;
+  }
+  const data = result && typeof result === 'object' ? result : {};
+  const situation = Number(data.situacao);
+  const ie = String(data.ieAtual || data.ie || '').toUpperCase().replace(/[^0-9A-Z]/g, '').slice(0, 14);
+  const usable = Number(data.status) === 1 && situation === 1 && Boolean(ie) && ie !== 'ISENTO';
+  return {
+    ie: usable ? ie : '',
+    active: usable,
+    situation: SEFAZ_SITUATIONS[situation] || '',
+    source: data.fonte || '',
+    message: data.mensagem || collectErrors(data)[0] || ''
+  };
 }
 
 // ---------- Validação ----------
@@ -435,6 +465,7 @@ module.exports = {
   collectWarnings,
   buildInvoice,
   buildCustomer,
+  lookupStateRegistration,
   parseCancel,
   publicNote,
   publicEmission,
