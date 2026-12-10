@@ -104,13 +104,13 @@ function fiscal(url, json) {
   if (view === 'config') return json({ configured: true, environment: 2, environmentLabel: 'Homologação', paymentMethods: [['01', 'Dinheiro'], ['03', 'Cartão de crédito'], ['04', 'Cartão de débito'], ['15', 'Boleto'], ['17', 'PIX dinâmico'], ['20', 'PIX estático'], ['90', 'Sem pagamento'], ['99', 'Outros']].map(([code, label]) => ({ code, label })) });
   if (view === 'sefaz') return json({ environmentLabel: 'Homologação', services: [{ model: 55, ok: true, code: 107, message: 'Serviço em Operação', state: 'SP' }, { model: 65, ok: true, code: 107, message: 'Serviço em Operação', state: 'SP' }] });
   if (view === 'notes') return json({ environmentLabel: 'Homologação', notes: fiscalNotes, total: fiscalNotes.filter(n => n.status === 1).reduce((s, n) => s + n.value, 0), warnings: [] });
-  if (view === 'taxes') return json({ taxes: [{ code: 'trib-venda', cfop: 5102, description: 'Venda de mercadoria - Simples Nacional', cstIcms: '102' }, { code: 'trib-st', cfop: 5405, description: 'Venda com ST', cstIcms: '500' }] });
+  if (view === 'taxes') return json({ emitterUf: 'SP', taxes: url.searchParams.get('model') === '65' ? [] : [{ code: '66471edd11', cfop: 5102, description: 'Venda de mercadoria - Estadual', cstIcms: '00' }, { code: '467df3c382', cfop: 6102, description: 'Venda de mercadoria - Interestadual', cstIcms: '00' }, { code: '0b57b39665', cfop: 6108, description: 'Venda interestadual - Nao contribuinte', cstIcms: '00' }] });
   if (view === 'products') return json({ products: [{ code: 'GELO5', description: 'GELO EM CUBOS 5KG', ncm: '22019000', unit: 'PCT', price: 10 }, { code: 'AGUA20', description: 'ÁGUA MINERAL 20L', ncm: '22011000', unit: 'UN', price: 15 }] });
   if (view === 'customers') {
     const addr = city => ({ cep: '01001000', street: 'Rua das Flores', number: '123', complement: '', district: 'Centro', cityCode: '3550308', city, uf: 'SP' });
     const all = [
       { document: '11222333000181', name: 'Comercial Exemplo Ltda', tradeName: 'Exemplo', ie: '110042490114', ieIndicator: 1, email: 'email@exemplo.com.br', phone: '11999990000', status: 'ATIVA', source: 'local', address: addr('São Paulo') },
-      { document: '44555666000199', name: 'Bar Demonstração Ltda', tradeName: 'Bar Demo', ie: '', ieIndicator: 9, email: '', phone: '', status: 'ATIVA', source: 'local', address: addr('Campinas') },
+      { document: '44555666000199', name: 'Bar Demonstração Ltda', tradeName: 'Bar Demo', ie: '', ieIndicator: 9, email: '', phone: '', status: 'ATIVA', source: 'local', address: { ...addr('Rio de Janeiro'), uf: 'RJ', cityCode: '3304557' } },
       { document: '12345678909', name: 'Cliente Pessoa Física Teste', tradeName: '', ie: '', ieIndicator: 9, email: 'pf@exemplo.com.br', phone: '', status: '', source: 'local', address: addr('São Paulo') }
     ];
     if (url.searchParams.get('all') === '1') return json({ customers: all });
