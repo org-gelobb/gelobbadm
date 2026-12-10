@@ -76,7 +76,7 @@ Se usar um domínio próprio no Supabase (em vez de `*.supabase.co`), ajuste o `
 
 ## 9. App de vendas dos funcionários
 
-O app dos funcionários é **um site separado do painel**: fica na pasta `vendas-app/` e é publicado como outro projeto no Vercel, com endereço próprio (ex.: `https://gelobb-vendas.vercel.app`). Ele não tem nenhuma página do painel e o painel não tem nenhuma página dele. O que liga os dois é o banco (Supabase) e a planilha: o administrador gerencia tudo pelo painel.
+O app dos funcionários é **um site separado do painel**: fica no repositório [`org-gelobb/gelobb-vendas`](https://github.com/org-gelobb/gelobb-vendas) e é publicado como outro projeto no Vercel, com endereço próprio (ex.: `https://gelobb-vendas.vercel.app`). Ele não tem nenhuma página do painel e o painel não tem nenhuma página dele. O que liga os dois é o banco (Supabase) e a planilha: o administrador gerencia tudo pelo painel.
 
 O funcionário toca no próprio nome, digita o PIN (4 a 6 números) e registra a venda em três passos: endereço, produto e pagamento. Ele fica conectado no celular por 30 dias, até o administrador redefinir o PIN ou desativá-lo.
 
@@ -100,9 +100,9 @@ Se trocar o código do script depois, use **Implantar > Gerenciar implantações
 
 ### 9.2 Criar o site dos funcionários no Vercel (uma vez)
 
-1. No Vercel: **Add New > Project** > importe o repositório `samandadias/gelobbadm` (o mesmo do painel).
+1. No Vercel: **Add New > Project** > importe o repositório `org-gelobb/gelobb-vendas`.
 2. **Project Name:** `gelobb-vendas` (vira `gelobb-vendas.vercel.app`).
-3. **Root Directory:** clique em **Edit** e escolha `vendas-app`. Framework: **Other**.
+3. **Root Directory:** deixe vazio (raiz do repositório). Framework: **Other**.
 4. **Environment Variables:**
    - `SUPABASE_URL`: o mesmo do painel.
    - `SUPABASE_SERVICE_ROLE_KEY`: a mesma chave secreta do painel.
@@ -117,7 +117,7 @@ Para o painel corrigir e excluir vendas na planilha, adicione também no projeto
 - `SHEETS_WEBHOOK_URL` e `SHEETS_WEBHOOK_SECRET`: os mesmos valores do passo 9.2.
 - `SALES_APP_URL` (opcional): o endereço do site dos funcionários, para o painel mostrar o link (ex.: `https://gelobb-vendas.vercel.app`).
 
-Cada push no GitHub publica os dois projetos. O painel redireciona qualquer endereço `/vendas-app/...` para a página inicial (`redirects` no `vercel.json`), e o site dos funcionários só enxerga essa pasta. O arquivo `api/_lib/sales.js` existe nas duas pastas: ao alterar um, copie para o outro.
+Cada push na `main` de cada repositório publica o respectivo projeto. O painel ainda redireciona endereços antigos `/vendas-app/...` para a página inicial (`redirects` no `vercel.json`). O arquivo `api/_lib/sales.js` existe igual nos dois repositórios: ao alterar um, copie para o outro.
 
 ### 9.4 Uso no dia a dia
 

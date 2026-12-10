@@ -1,6 +1,6 @@
-// Funções do app de vendas, usadas pelo painel (api/sales-admin.js) e pelo site dos
-// funcionários (vendas-app/api/sales.js). Os dois sites são projetos separados no Vercel,
-// então este arquivo existe nos dois lugares: api/_lib/sales.js e vendas-app/api/_lib/sales.js.
+// Funções do app de vendas, usadas pelo painel (repositório gelobbadm, api/sales-admin.js)
+// e pelo site dos funcionários (repositório gelobb-vendas, api/sales.js). Os dois sites são
+// repositórios e projetos separados no Vercel, então este arquivo existe nos dois: api/_lib/sales.js.
 // Ao alterar um, copie para o outro. Arquivos em api/_lib não viram rotas no Vercel.
 const crypto = require('crypto');
 const { createClient } = require('@supabase/supabase-js');

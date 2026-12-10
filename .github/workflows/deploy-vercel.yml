@@ -16,19 +16,11 @@ permissions:
 
 jobs:
   deploy:
-    name: Deploy ${{ matrix.nome }}
+    name: Deploy painel (gelobbadm)
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - nome: painel (gelobbadm)
-            project_secret: VERCEL_PROJECT_ID_PAINEL
-          - nome: app de vendas (gelobb-vendas)
-            project_secret: VERCEL_PROJECT_ID_VENDAS
     env:
       VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
-      VERCEL_PROJECT_ID: ${{ secrets[matrix.project_secret] }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID_PAINEL }}
     steps:
       - uses: actions/checkout@v4
 
@@ -45,7 +37,6 @@ jobs:
         run: npm install --global vercel@latest
 
       # Baixa as configurações e variáveis de ambiente de produção do projeto.
-      # O "Root Directory" (ex.: vendas-app) vem das configurações do projeto na Vercel.
       - name: Baixar configuração do projeto
         run: vercel pull --yes --environment=production --token=${{ secrets.VERCEL_TOKEN }}
 
