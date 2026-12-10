@@ -1507,10 +1507,17 @@
   function salesActionButton(label, action, id, danger) {
     const button = document.createElement('button');
     button.type = 'button';
-    button.className = danger ? 'contract-end-button' : 'contract-edit-button';
+    button.className = danger ? 'bills-row-icon bills-row-delete' : 'contract-edit-button';
     button.dataset.saleAction = action;
     button.dataset.saleId = id;
-    button.textContent = label;
+    if (danger) {
+      // Ação destrutiva como ícone, para a coluna caber sem rolagem lateral.
+      button.innerHTML = '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 7h14M10 11v6m4-6v6M9 7l1-3h4l1 3M7 7l1 13h8l1-13" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+      button.setAttribute('aria-label', `${label} venda`);
+      button.title = `${label} venda`;
+    } else {
+      button.textContent = label;
+    }
     return button;
   }
 
@@ -1540,11 +1547,15 @@
       if (sale.sheetTab) sheetCell.title = sale.sheetTab;
       sheetCell.append(badge);
       row.append(sheetCell);
-      const actions = document.createElement('td');
-      actions.className = 'sales-actions';
+      // Botões num grupo dentro da célula, para a célula continuar sendo célula de tabela.
+      const actionsCell = document.createElement('td');
+      actionsCell.className = 'sales-actions';
+      const actions = document.createElement('div');
+      actions.className = 'sales-actions-group';
       if (sale.sheetStatus !== 'synced') actions.append(salesActionButton('Reenviar', 'resync', sale.id));
       actions.append(salesActionButton('Corrigir', 'edit', sale.id), salesActionButton('Excluir', 'delete', sale.id, true));
-      row.append(actions);
+      actionsCell.append(actions);
+      row.append(actionsCell);
       salesApp.body.append(row);
     });
   }

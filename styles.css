@@ -561,10 +561,17 @@ footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8p
 .sales-edit-form h3 { font-size: 16px; }
 .sales-edit-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
 .sales-app-table { border: 1px solid var(--line); border-radius: var(--r-md); }
-.sales-app-table th, .sales-app-table td { padding: 12px 16px; }
-.sales-address { max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+.sales-app-table th, .sales-app-table td { padding: 12px; }
+.sales-address { min-width: 120px; max-width: 260px; overflow-wrap: anywhere; }
+/* Sem rolagem lateral: o texto quebra linha; data, valores e ações ficam numa linha só. */
+.sales-app-table td { white-space: normal; }
+.sales-app-table td:first-child, .sales-app-table td.sales-number { white-space: nowrap; }
+.sales-app-table td.sales-actions { min-width: 172px; }
+.sales-app-table .sales-actions-group { flex-wrap: wrap; }
+.sales-app-table .sales-actions-group .contract-edit-button { display: inline-flex; min-height: 36px; align-items: center; padding: 5px 12px; font-size: 13px; white-space: nowrap; }
 .sales-number { color: var(--ink); font-weight: 700; }
-.sales-actions { display: flex; justify-content: flex-end; gap: 6px; }
+.sales-actions { width: 1%; white-space: nowrap; }
+.sales-actions-group { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
 .sales-employee-list { margin-top: 18px; }
 
 /* ---------- Desktop: menu fixo e recolhível ---------- */
@@ -665,7 +672,9 @@ footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8p
   table.stack td.empty-row::before, table.stack td:not([data-label])::before { content: none; }
   table.stack tbody tr:hover td { background: transparent; }
   table.stack .sales-address { max-width: none; }
-  table.stack td.sales-actions { justify-content: flex-end; padding-top: 10px; flex-wrap: wrap; }
+  table.stack td.sales-actions { display: block; width: auto; padding-top: 10px; }
+  table.stack td.sales-actions::before { content: none; }
+  table.stack td.sales-actions .sales-actions-group { flex-wrap: wrap; }
   table.stack td:has(.payroll-schedule-select) { flex-direction: column; align-items: stretch; text-align: left; gap: 6px; }
   table.stack .payroll-schedule-select { min-width: 0; width: 100%; max-width: none; }
   .payroll-table { min-width: 0; }
@@ -806,6 +815,7 @@ footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8p
 }
 @media (pointer: coarse) {
   .bills-row-actions .contract-edit-button, .bills-row-actions .contract-end-button { min-height: 44px; }
+  .sales-app-table .sales-actions-group .contract-edit-button { min-height: 44px; }
   .bills-row-icon { width: 44px; height: 44px; }
 }
 @media (max-width: 700px) {
