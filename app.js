@@ -3,6 +3,16 @@
   const shortMonthNames = monthNames.map(name => name.slice(0, 3));
   const money = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
   const number = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 0 });
+  // Forma de pagamento como na planilha de vendas (igual a api/_lib/sales.js): tudo em maiúsculas,
+  // "Á RECEBER" com acento agudo. Escritas antigas ("Pix", "A receber", "a_receber"…) viram a mesma,
+  // para filtros e totais não se dividirem.
+  const SALE_PAYMENTS = { dinheiro: 'DINHEIRO', pix: 'PIX', cartao: 'CARTÃO', a_receber: 'Á RECEBER', boleto: 'BOLETO' };
+  const SALE_PAYMENT_KEYS = { DINHEIRO: 'dinheiro', PIX: 'pix', CARTAO: 'cartao', ARECEBER: 'a_receber', BOLETO: 'boleto' };
+  function salePaymentText(value) {
+    const key = String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z]/g, '');
+    const code = SALE_PAYMENT_KEYS[key];
+    return code ? SALE_PAYMENTS[code] : String(value || '').trim().toLocaleUpperCase('pt-BR');
+  }
   const paymentScheduleOptions = [
     { value: 'monthly', label: 'Pagamento mensal' },
     { value: 'advance-20-5', label: 'Adiantamento quinzenal' }
@@ -419,7 +429,7 @@
         name: source.name,
         addedAt: source.addedAt,
         entries: source.rows.map(([date, address, amount, payment, region, receipt]) => ({
-          date: restoreDashboardDate(date), address, amount, payment, region, receipt
+          date: restoreDashboardDate(date), address, amount, payment: salePaymentText(payment), region, receipt
         }))
       }));
       // Vendas importadas antes de existirem várias planilhas.
@@ -432,7 +442,7 @@
             date: restoreDashboardDate(entry.date),
             address: entry.address || entry.description || 'Endereço não informado',
             amount: entry.amount,
-            payment: entry.payment || '',
+            payment: salePaymentText(entry.payment),
             region: entry.region || entry.category || '',
             receipt: entry.receipt || ''
           }))
@@ -1387,7 +1397,6 @@
     employeeList: document.getElementById('salesEmployeeList'),
     employeeCount: document.getElementById('salesEmployeesCount')
   };
-  const salesPaymentLabels = { dinheiro: 'Dinheiro', pix: 'PIX', cartao: 'Cartão', a_receber: 'A receber', boleto: 'Boleto' };
   let salesAppSales = [];
   let salesAppEmployees = [];
   let editingSaleId = null;
@@ -1538,7 +1547,7 @@
       salesCell(row, sale.iceQty ? `${sale.iceQty} × ${money.format(sale.iceUnit)}` : '—');
       salesCell(row, sale.waterQty ? `${sale.waterQty} × ${money.format(sale.waterUnit)}` : '—');
       salesCell(row, money.format(sale.total), 'sales-number');
-      salesCell(row, salesPaymentLabels[sale.payment] || sale.payment);
+      salesCell(row, salePaymentText(sale.payment));
       const sheetCell = document.createElement('td');
       const badge = document.createElement('span');
       badge.className = `contract-status ${sale.sheetStatus === 'synced' ? '' : sale.sheetStatus === 'error' ? 'ended' : 'suspended'}`.trim();
@@ -5084,7 +5093,7 @@
         region: valueAt(row, indexes.region) ||
           [valueAt(row, indexes.city), valueAt(row, indexes.state)].filter(Boolean).join(', ') ||
           'Centro de São Paulo (aproximado)',
-        payment: valueAt(row, indexes.payment),
+        payment: salePaymentText(valueAt(row, indexes.payment)),
         amount,
         receipt: valueAt(row, indexes.receipt)
       });
@@ -5209,7 +5218,7 @@
           date,
           address: String(address || '').trim() || 'Endereço não informado',
           region: 'Centro de São Paulo (aproximado)',
-          payment: String(payment || ''),
+          payment: salePaymentText(payment),
           amount,
           receipt: ''
         });
