@@ -64,12 +64,18 @@ function collectWarnings(result) {
   return list.filter(item => typeof item === 'string' && item.trim()).map(item => item.trim());
 }
 
+// Métodos fiscais ficam em services/fiscal/ (a Brasil NFe desativou o caminho antigo services/<Método>,
+// que passou a responder 404); os de cadastro continuam em services/Cadastro/.
+function methodPath(method) {
+  return method.includes('/') ? method : `fiscal/${method}`;
+}
+
 async function callBrasilNfe(method, payload) {
   const token = String(process.env.BRASILNFE_TOKEN || '').trim();
   if (!token) throw new PublicError(503, 'A integração com a Brasil NFe não está configurada: falta BRASILNFE_TOKEN no Vercel.');
   let response;
   try {
-    response = await fetch(BASE_URL + method, {
+    response = await fetch(BASE_URL + methodPath(method), {
       method: 'POST',
       headers: { Token: token, 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify(payload === undefined ? {} : payload),
@@ -104,14 +110,7 @@ const SEFAZ_SITUATIONS = { 1: 'Habilitado', 2: 'Suspenso', 3: 'Baixado', 4: 'Nul
 
 async function lookupStateRegistration(cnpj, uf) {
   const payload = { uf, cpfCnpjIe: cnpj };
-  let result;
-  try {
-    result = await callBrasilNfe('ConsultarCadastroSefaz', payload);
-  } catch (error) {
-    // A documentação também publica o método em services/fiscal/.
-    if (error && error.httpStatus === 404) result = await callBrasilNfe('fiscal/ConsultarCadastroSefaz', payload);
-    else throw error;
-  }
+  const result = await callBrasilNfe('ConsultarCadastroSefaz', payload);
   const data = result && typeof result === 'object' ? result : {};
   const situation = Number(data.situacao);
   const ie = String(data.ieAtual || data.ie || '').toUpperCase().replace(/[^0-9A-Z]/g, '').slice(0, 14);
