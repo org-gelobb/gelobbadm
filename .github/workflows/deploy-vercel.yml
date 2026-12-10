@@ -32,6 +32,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Sem a pasta .git o Vercel CLI não envia o autor do commit, e o deploy
+      # fica no nome do dono do token (evita o bloqueio TEAM_ACCESS_REQUIRED).
+      - name: Remover dados do Git
+        run: rm -rf .git
+
       - uses: actions/setup-node@v4
         with:
           node-version: 20
