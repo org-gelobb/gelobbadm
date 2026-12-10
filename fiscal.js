@@ -24,6 +24,7 @@
     presence: $('fiscalPresence'),
     operation: $('fiscalOperation'),
     freight: $('fiscalFreight'),
+    freightValue: $('fiscalFreightValue'),
     customerHint: $('fiscalCustomerHint'),
     customerSearch: $('fiscalCustomerSearch'),
     customerSearchButton: $('fiscalCustomerSearchButton'),
@@ -447,6 +448,8 @@
       total += line;
       item.row.querySelector('[data-line-total]').textContent = line ? money.format(line) : '';
     });
+    const freightValue = parseDecimal(el.freightValue.value);
+    if (Number.isFinite(freightValue) && freightValue > 0) total += Math.round(freightValue * 100) / 100;
     el.total.textContent = money.format(Math.round(total * 100) / 100);
   }
 
@@ -674,6 +677,7 @@
       clearCustomer();
       el.items.replaceChildren();
       el.notes.value = '';
+      el.freightValue.value = '';
       el.productResults.hidden = true;
       el.productSearch.value = '';
       say(el.formStatus, '');
@@ -702,7 +706,17 @@
       if (!(item.unitPrice > 0)) { focus('unitPrice'); return { error: `${label}: valor unitário inválido.` }; }
       if (!item.taxCode) { focus('taxCode'); return { error: `${label}: escolha a tributação.` }; }
     }
+    const freightText = el.freightValue.value.trim();
+    const freightValue = freightText ? parseDecimal(freightText) : 0;
+    if (!Number.isFinite(freightValue) || freightValue < 0) {
+      el.freightValue.focus();
+      return { error: 'Valor do frete inválido.' };
+    }
     const model = Number(el.model.value);
+    if (model === 55 && freightValue > 0 && el.freight.value === '9') {
+      el.freight.focus();
+      return { error: 'Há valor de frete: escolha no campo Frete quem faz o transporte.' };
+    }
     if (model === 55 && !el.document.value.trim()) {
       el.document.focus();
       return { error: 'Na NF-e o CPF ou CNPJ do cliente é obrigatório.' };
@@ -714,6 +728,7 @@
         model,
         presence: Number(el.presence.value),
         freight: Number(el.freight.value),
+        freightValue: Math.round(freightValue * 100) / 100,
         operation: el.operation.value.trim(),
         finalConsumer: el.finalConsumer.checked,
         paymentMethod: el.payment.value,
@@ -829,6 +844,7 @@
     if (event.key === 'Enter') { event.preventDefault(); searchProducts(); }
   });
   el.addItem.addEventListener('click', () => addItem(null));
+  el.freightValue.addEventListener('input', updateTotal);
   el.cancelForm.addEventListener('submit', submitCancel);
   el.cancelClose.addEventListener('click', closeCancel);
   el.body.addEventListener('click', event => {

@@ -280,7 +280,16 @@ function buildInvoice(input, ambiente = environment()) {
       CodTributacao: taxCode
     });
   }
-  const total = money(products.reduce((sum, product) => sum + product.ValorTotal, 0));
+  const productsTotal = money(products.reduce((sum, product) => sum + product.ValorTotal, 0));
+
+  // Frete cobrado do cliente: vai no total da nota (a Brasil NFe divide entre os itens).
+  let freightValue = 0;
+  if (body.freightValue !== undefined && body.freightValue !== null && body.freightValue !== '' && body.freightValue !== 0) {
+    freightValue = positiveNumber(body.freightValue, 2, 99999999);
+    if (freightValue === null) return { error: 'Valor do frete inválido.' };
+  }
+  if (freightValue > 0 && !isNfce && freight === 9) return { error: 'Há valor de frete: escolha no campo Frete quem faz o transporte.' };
+  const total = money(productsTotal + freightValue);
 
   // Pagamento
   const paymentMethod = typeof body.paymentMethod === 'string' ? body.paymentMethod : '';
@@ -305,6 +314,7 @@ function buildInvoice(input, ambiente = environment()) {
     Pagamentos: [payment],
     Transporte: { ModalidadeFrete: freight }
   };
+  if (freightValue > 0) invoice.ValorFrete = freightValue;
   if (customer) invoice.Cliente = customer;
   if (notes) invoice.Observacao = notes;
   return { invoice, total };
