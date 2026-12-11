@@ -187,7 +187,8 @@ function upsertInTable(ss, table, sale) {
   return { ok: true, tab: table.getName(), row: row };
 }
 
-// Vendas da aba "Entradas" para o painel: [data, endereço, total gelo, total água, pagamento].
+// Vendas da aba "Entradas" para o painel: [data, endereço, total gelo, total água, pagamento, qtd gelo].
+// A qtd de gelo (sacos de 5 kg) vai no fim para o painel antigo continuar lendo as cinco primeiras.
 function listSales(ss) {
   var table = ss.getSheetByName(TABLE_TAB);
   if (!table) throw new Error('A planilha não tem a aba "' + TABLE_TAB + '".');
@@ -198,7 +199,7 @@ function listSales(ss) {
     return String(row[0]).trim() !== '' || String(row[1]).trim() !== '';
   }).map(function (row) {
     var isDate = Object.prototype.toString.call(row[0]) === '[object Date]';
-    return [isDate ? Utilities.formatDate(row[0], timeZone, 'yyyy-MM-dd') : String(row[0]), String(row[1]), row[4], row[7], String(row[9])];
+    return [isDate ? Utilities.formatDate(row[0], timeZone, 'yyyy-MM-dd') : String(row[0]), String(row[1]), row[4], row[7], String(row[9]), row[2]];
   });
   return { ok: true, name: ss.getName(), url: ss.getUrl(), rows: rows };
 }

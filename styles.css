@@ -768,6 +768,38 @@ footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8p
 .bills-form-error { margin: 0; color: var(--red); font-size: 13px; font-weight: 600; }
 .bills-form-error:empty { display: none; }
 .field-hint { color: var(--muted); font-size: 12px; font-weight: 500; }
+
+/* ---------- Lucro mensal ---------- */
+.profit-page .sales-area-actions .filter-field select { min-width: 210px; }
+.profit-notice { display: grid; gap: 4px; margin: 0; padding: 12px 16px; border: 1px solid #e4cf9d; border-radius: var(--r-md); background: var(--amber-soft); color: var(--amber); font-size: 13px; font-weight: 600; }
+.profit-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.profit-kpis .kpi-value.profit-negative { color: var(--red); }
+.profit-kpis .kpi:first-child .kpi-value.profit-negative { color: #ffb4ab; }
+.profit-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.profit-panel { display: flex; flex-direction: column; gap: 14px; }
+.profit-lines { display: grid; margin: 0; }
+.profit-lines > div { display: flex; justify-content: space-between; gap: 16px; padding: 9px 0; border-top: 1px solid var(--line-soft); font-size: 14px; }
+.profit-lines > div:first-child { border-top: 0; }
+.profit-lines dt { color: var(--muted); }
+.profit-lines dd { margin: 0; color: var(--ink); font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; }
+.profit-lines .profit-line-total { border-top: 1.5px solid var(--marinho); }
+.profit-lines .profit-line-total dt { color: var(--ink); font-weight: 700; }
+.profit-result { display: grid; gap: 2px; margin-top: auto; padding: 14px 16px; border-radius: var(--r-md); background: var(--sunken); }
+.profit-result span { color: var(--muted); font-size: 12px; font-weight: 700; }
+.profit-result strong { color: var(--ink); font-size: clamp(1.4rem, 2.6vw, 1.9rem); font-weight: 800; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.profit-result strong.profit-negative { color: var(--red); }
+.profit-result small { color: var(--muted); font-size: 13px; }
+.profit-footnote { margin: 0; color: var(--subtle); font-size: 12px; line-height: 1.5; }
+.profit-meter { display: grid; gap: 8px; }
+.profit-meter-track { height: 10px; overflow: hidden; border-radius: var(--r-pill); background: var(--line-soft); }
+.profit-meter-fill { height: 100%; border-radius: inherit; background: var(--amber); transition: width .4s var(--ease); }
+.profit-meter.reached .profit-meter-fill { background: var(--green); }
+.profit-meter .profit-footnote { color: var(--muted); font-size: 13px; font-weight: 600; }
+.profit-table td.profit-negative { color: var(--red); }
+.profit-table tr.profit-row-selected td { background: var(--gelo); font-weight: 700; }
+@media (max-width: 1120px) { .profit-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 760px) { .profit-grid { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 420px) { .profit-kpis { grid-template-columns: minmax(0, 1fr); } }
 .bills-page input:focus-visible, .bills-page select:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
 .bills-page [aria-invalid="true"] { border-color: var(--red); background-color: var(--red-soft); }
 .account-status.is-error { color: var(--red); }

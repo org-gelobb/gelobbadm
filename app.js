@@ -378,7 +378,7 @@
           id,
           name,
           addedAt,
-          rows: entries.map(entry => [serializeDateOnly(entry.date), entry.address, entry.amount, entry.payment, entry.region, entry.receipt])
+          rows: entries.map(entry => [serializeDateOnly(entry.date), entry.address, entry.amount, entry.payment, entry.region, entry.receipt, entry.iceQty ?? null, entry.iceAmount ?? null])
         }))
       };
     }
@@ -467,8 +467,10 @@
         id: source.id,
         name: source.name,
         addedAt: source.addedAt,
-        entries: source.rows.map(([date, address, amount, payment, region, receipt]) => ({
-          date: restoreDashboardDate(date), address, amount, payment: salePaymentText(payment), region, receipt
+        entries: source.rows.map(([date, address, amount, payment, region, receipt, iceQty = null, iceAmount = null]) => ({
+          date: restoreDashboardDate(date), address, amount, payment: salePaymentText(payment), region, receipt,
+          iceQty: Number.isFinite(iceQty) ? iceQty : null,
+          iceAmount: Number.isFinite(iceAmount) ? iceAmount : null
         }))
       }));
       // Vendas importadas antes de existirem várias planilhas.
@@ -754,6 +756,8 @@
     salesApp.employeesTab.hidden = !isAdmin;
     elements.sidebarCompras.hidden = !canFinance;
     elements.sidebarVendas.hidden = !canFinance;
+    document.getElementById('sidebarLucro').hidden = !canFinance;
+    document.getElementById('homeProfitButton').hidden = !canFinance;
     elements.sidebarNotasFiscais.hidden = !canInvoice;
     billElements.bell.hidden = !canFinance;
     billElements.sidebarLink.hidden = !canFinance;
@@ -1213,7 +1217,7 @@
     elements.home.hidden = false;
     setSidebarSelection('finance');
     setError('');
-    if (focusFirstCard) [elements.homeSales, elements.homePurchases, elements.homeInvoice].find(card => !card.hidden)?.focus();
+    if (focusFirstCard) [document.getElementById('homeProfitButton'), elements.homeSales, elements.homePurchases, elements.homeInvoice].find(card => !card.hidden)?.focus();
   }
 
   function showPeopleHome(focusFirstCard = true) {
@@ -1360,6 +1364,7 @@
     purchases: ['Financeiro', 'Compras'],
     sales: ['Financeiro', 'Vendas'],
     bills: ['Financeiro', 'Contas a pagar'],
+    profit: ['Financeiro', 'Lucro mensal'],
     invoice: ['Financeiro', 'Notas fiscais'],
     people: ['Gestão de pessoas'],
     timesheet: ['Gestão de pessoas', 'Folha de ponto'],
@@ -3889,6 +3894,7 @@
     const links = [
       [elements.sidebarHome, 'main'],
       [elements.sidebarFinanceiro, 'finance'],
+      [document.getElementById('sidebarLucro'), 'profit'],
       [elements.sidebarCompras, 'purchases'],
       [elements.sidebarVendas, 'sales'],
       [elements.sidebarNotasFiscais, 'invoice'],
@@ -3907,13 +3913,14 @@
       if (active) button.setAttribute('aria-current', 'page');
       else button.removeAttribute('aria-current');
     });
-    elements.sidebarFinanceiro.classList.toggle('group-active', ['purchases', 'sales', 'invoice', 'bills'].includes(section));
+    elements.sidebarFinanceiro.classList.toggle('group-active', ['profit', 'purchases', 'sales', 'invoice', 'bills'].includes(section));
     document.getElementById('billsPage').hidden = section !== 'bills';
+    document.getElementById('profitPage').hidden = section !== 'profit';
     salesApp.header.hidden = section !== 'sales';
     salesApp.page.hidden = section !== 'sales' || salesView === 'summary';
     elements.sidebarGestaoPessoas.classList.toggle('group-active', section === 'timesheet' || section === 'payroll' || section === 'collaboratorContracts');
     elements.sidebarContratos.classList.toggle('group-active', section === 'supplierManagement' || section === 'supplierContracts');
-    const openGroup = ['purchases', 'sales', 'invoice', 'bills'].includes(section) ? elements.sidebarFinanceGroup
+    const openGroup = ['profit', 'purchases', 'sales', 'invoice', 'bills'].includes(section) ? elements.sidebarFinanceGroup
       : ['timesheet', 'payroll', 'collaboratorContracts'].includes(section) ? elements.sidebarPeopleGroup
         : section === 'supplierContracts' ? elements.sidebarSupplierGroup : null;
     if (openGroup) {
@@ -5010,6 +5017,9 @@
     showSupplierHome(false);
   });
   elements.sidebarCompras.addEventListener('click', () => showModule('expenses'));
+  document.getElementById('sidebarLucro').addEventListener('click', showProfit);
+  document.getElementById('homeProfitButton').addEventListener('click', showProfit);
+  document.getElementById('profitMonth').addEventListener('change', renderProfit);
   elements.sidebarVendas.addEventListener('click', () => showModule('sales'));
   elements.sidebarNotasFiscais.addEventListener('click', () => showPlaceholder('invoice'));
   elements.invoiceIssuedTab.addEventListener('click', () => setInvoiceTab('issued'));
@@ -5401,6 +5411,14 @@
 
   // ---------- Vendas: planilha do app + planilhas anexadas ----------
   // <sales-parser>
+  // Quantidade de sacos de gelo: célula vazia é 0; texto que não é número fica desconhecido (null).
+  function parseSaleQty(value) {
+    if (value === undefined || value === null) return null;
+    if (String(value).trim() === '') return 0;
+    const qty = typeof value === 'number' ? value : Number(String(value).trim().replace(/\./g, '').replace(',', '.'));
+    return Number.isFinite(qty) && qty >= 0 ? Math.round(qty) : null;
+  }
+
   function isPlausibleSaleDate(date) {
     return Boolean(date) && date.getFullYear() >= 2000 && date.getFullYear() <= new Date().getFullYear() + 1;
   }
@@ -5427,7 +5445,8 @@
       state: findHeader(headers, ['estado', 'uf', 'state']),
       region: findHeader(headers, ['bairro', 'regiao', 'region']),
       payment: findHeader(headers, ['forma de pagamento', 'pagamento']),
-      receipt: findHeader(headers, ['comprovante'])
+      receipt: findHeader(headers, ['comprovante']),
+      iceQty: findHeader(headers, ['quantidade gelo', 'gelo qtd', 'qtd gelo', 'quantidade de gelo'])
     };
     const totals = totalColumns(headers);
     const amountIndexes = totals.length
@@ -5445,6 +5464,10 @@
         if (address) skipped += 1;
         continue;
       }
+      // Gelo: quantidade de sacos e, se houver colunas de gelo e de água, o valor total do gelo.
+      const iceQty = indexes.iceQty >= 0 ? parseSaleQty(row[indexes.iceQty]) : null;
+      const iceAmount = iceQty === null ? null
+        : totals.length >= 2 ? Math.round(parseAmount(row[totals[0]]) * 100) / 100 : amount;
       entries.push({
         date,
         address: address || 'Endereço não informado',
@@ -5453,7 +5476,9 @@
           'Centro de São Paulo (aproximado)',
         payment: salePaymentText(valueAt(row, indexes.payment)),
         amount,
-        receipt: valueAt(row, indexes.receipt)
+        receipt: valueAt(row, indexes.receipt),
+        iceQty,
+        iceAmount
       });
     }
     return { entries, skipped };
@@ -5530,6 +5555,7 @@
 
   function refreshSalesView() {
     rebuildSales();
+    refreshProfitView();
     if (activeModule !== 'sales' || moduleView.hidden) return;
     const showingAllYears = elements.year.value === '' && elements.year.options.length > 1;
     const page = currentPage;
@@ -5565,8 +5591,9 @@
       if (!result.ok) throw new Error(`Planilha do app com problema: ${result.error}${result.diagnostic ? ` (${result.diagnostic})` : ''}`);
       const entries = [];
       let skipped = 0;
-      for (const [rawDate, address, iceTotal, waterTotal, payment] of result.rows) {
-        const amount = Math.round((parseAmount(iceTotal) + parseAmount(waterTotal)) * 100) / 100;
+      for (const [rawDate, address, iceTotal, waterTotal, payment, iceQty] of result.rows) {
+        const iceAmount = Math.round(parseAmount(iceTotal) * 100) / 100;
+        const amount = Math.round((iceAmount + parseAmount(waterTotal)) * 100) / 100;
         const date = parseDate(rawDate);
         if (!(amount > 0)) continue;
         if (!isPlausibleSaleDate(date)) {
@@ -5579,7 +5606,10 @@
           region: 'Centro de São Paulo (aproximado)',
           payment: salePaymentText(payment),
           amount,
-          receipt: ''
+          receipt: '',
+          // Sacos de 5 kg. Sem a 6ª coluna (Apps Script antigo) a quantidade fica desconhecida.
+          iceQty: parseSaleQty(iceQty),
+          iceAmount
         });
       }
       const firstLoad = !appSheet.loaded;
@@ -6247,6 +6277,305 @@
     elements.category.disabled = true;
   }
 
+  // ---------- Lucro mensal ----------
+  // Junta as vendas (planilha do app + planilhas anexadas, as mesmas da tela Vendas) e as despesas
+  // (as mesmas de Compras: lançadas, avisos pagos e parcelas das notas de entrada).
+  // Custo do saco = matéria-prima + embalagem + energia; todo o resto é despesa fixa.
+  const profitState = { loading: false };
+
+  const PROFIT_COST_GROUPS = [
+    { key: 'raw', label: 'Matéria-prima' },
+    { key: 'packaging', label: 'Embalagem' },
+    { key: 'energy', label: 'Energia' }
+  ];
+
+  function profitCostGroup(entry) {
+    const category = normalize(entry.category);
+    if (category.startsWith('materia')) return 'raw';
+    if (category.startsWith('embalage')) return 'packaging';
+    if (/energia|eletric/.test(category)) return 'energy';
+    // Conta de luz lançada como "Contas" (o padrão dos avisos pagos) também é energia.
+    if (/\b(energia|luz|eletrica|enel|eletropaulo)\b/.test(normalize(entry.description))) return 'energy';
+    return 'fixed';
+  }
+
+  function profitMonthKey(date) {
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+  }
+
+  function profitMonthLabel(key, short = false) {
+    const [year, month] = key.split('-').map(Number);
+    return short ? `${shortMonthNames[month - 1]}/${String(year).slice(-2)}` : `${monthNames[month - 1]} de ${year}`;
+  }
+
+  function shiftMonthKey(key, delta) {
+    const [year, month] = key.split('-').map(Number);
+    const date = new Date(year, month - 1 + delta, 1);
+    return profitMonthKey(date);
+  }
+
+  const roundMoney = value => Math.round(value * 100) / 100;
+
+  // Totais por mês: { 'AAAA-MM': {...} }.
+  function profitMonths() {
+    const months = new Map();
+    const month = key => {
+      if (!months.has(key)) {
+        months.set(key, {
+          key, sales: 0, saleCount: 0, bags: 0, bagSales: 0, unknownQty: 0,
+          expenses: 0, expenseCount: 0, raw: 0, packaging: 0, energy: 0, fixed: 0
+        });
+      }
+      return months.get(key);
+    };
+    datasets.sales.forEach(entry => {
+      if (!(entry.date instanceof Date) || Number.isNaN(entry.date.getTime())) return;
+      const item = month(profitMonthKey(entry.date));
+      item.sales += entry.amount;
+      item.saleCount += 1;
+      if (Number.isFinite(entry.iceQty)) {
+        item.bags += entry.iceQty;
+        item.bagSales += Number.isFinite(entry.iceAmount) ? entry.iceAmount : entry.amount;
+      } else {
+        item.unknownQty += 1;
+      }
+    });
+    [...datasets.expenses, ...derivedExpenses()].forEach(entry => {
+      if (!(entry.date instanceof Date) || Number.isNaN(entry.date.getTime())) return;
+      const amount = Number(entry.amount) || 0;
+      const item = month(profitMonthKey(entry.date));
+      item.expenses += amount;
+      item.expenseCount += 1;
+      item[profitCostGroup(entry)] += amount;
+    });
+    months.forEach(item => {
+      ['sales', 'bagSales', 'expenses', 'raw', 'packaging', 'energy', 'fixed'].forEach(field => { item[field] = roundMoney(item[field]); });
+      item.profit = roundMoney(item.sales - item.expenses);
+      item.margin = item.sales > 0 ? item.profit / item.sales : null;
+      item.variable = roundMoney(item.raw + item.packaging + item.energy);
+      item.costPerBag = item.bags > 0 ? item.variable / item.bags : null;
+      item.pricePerBag = item.bags > 0 ? item.bagSales / item.bags : null;
+      item.spread = item.costPerBag === null ? null : item.pricePerBag - item.costPerBag;
+      // Sem sobra por saco nenhuma quantidade dá lucro; sem despesa fixa, o equilíbrio é zero.
+      item.breakEven = item.spread === null ? null
+        : item.spread <= 0 ? Infinity
+          : item.fixed <= 0 ? 0 : Math.ceil(item.fixed / item.spread);
+    });
+    return months;
+  }
+
+  const percent = new Intl.NumberFormat('pt-BR', { style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  const bagText = count => `${number.format(count)} ${count === 1 ? 'saco' : 'sacos'}`;
+
+  function emptyProfitMonth(key) {
+    return { key, sales: 0, saleCount: 0, bags: 0, bagSales: 0, unknownQty: 0, expenses: 0, expenseCount: 0, raw: 0, packaging: 0, energy: 0, fixed: 0, profit: 0, margin: null, variable: 0, costPerBag: null, pricePerBag: null, spread: null, breakEven: null };
+  }
+
+  function renderProfitMonthOptions(months) {
+    const select = document.getElementById('profitMonth');
+    const current = profitMonthKey(new Date());
+    const keys = [...new Set([current, ...months.keys()])].sort().reverse();
+    const kept = select.value || current;
+    select.replaceChildren(...keys.map(key => new Option(profitMonthLabel(key), key)));
+    select.value = keys.includes(kept) ? kept : current;
+    return select.value;
+  }
+
+  function profitLines(container, lines) {
+    container.replaceChildren();
+    lines.forEach(([label, value, className]) => {
+      const row = document.createElement('div');
+      if (className) row.className = className;
+      const term = document.createElement('dt');
+      term.textContent = label;
+      const detail = document.createElement('dd');
+      detail.textContent = value;
+      row.append(term, detail);
+      container.append(row);
+    });
+  }
+
+  function renderProfit() {
+    const page = document.getElementById('profitPage');
+    if (page.hidden) return;
+    const months = profitMonths();
+    const key = renderProfitMonthOptions(months);
+    const item = months.get(key) || emptyProfitMonth(key);
+    const isCurrent = key === profitMonthKey(new Date());
+    const set = (id, text) => { document.getElementById(id).textContent = text; };
+
+    // Avisos: planilha ainda carregando, com erro, ou vendas sem quantidade de gelo.
+    const notices = [];
+    if (profitState.loading) notices.push('Lendo a planilha do app de vendas… os números podem mudar em instantes.');
+    else if (!appSheet.loaded && salesApp.sheetStatus.textContent) notices.push(`As vendas do app não entraram: ${salesApp.sheetStatus.textContent}`);
+    if (isCurrent) notices.push('Mês em andamento: o resultado ainda vai mudar até o fim do mês.');
+    if (item.unknownQty) {
+      notices.push(`${number.format(item.unknownQty)} ${item.unknownQty === 1 ? 'venda está' : 'vendas estão'} sem a quantidade de sacos (planilha anexada sem a coluna “Quantidade Gelo”, ou Apps Script da planilha ainda na versão antiga). O custo por saco e o equilíbrio usam só as vendas com quantidade.`);
+    }
+    const notice = document.getElementById('profitNotice');
+    notice.hidden = !notices.length;
+    notice.replaceChildren(...notices.map(text => {
+      const line = document.createElement('span');
+      line.textContent = text;
+      return line;
+    }));
+
+    // Resultado do mês.
+    const profitNode = document.getElementById('profitValue');
+    profitNode.textContent = item.saleCount || item.expenseCount ? money.format(item.profit) : '—';
+    profitNode.classList.toggle('profit-negative', item.profit < 0);
+    set('profitValueSub', item.saleCount || item.expenseCount
+      ? `${money.format(item.sales)} − ${money.format(item.expenses)}`
+      : `Sem vendas nem despesas em ${profitMonthLabel(key)}`);
+    const marginNode = document.getElementById('profitMargin');
+    marginNode.textContent = item.margin === null ? '—' : percent.format(item.margin);
+    marginNode.classList.toggle('profit-negative', item.margin !== null && item.margin < 0);
+    set('profitSales', money.format(item.sales));
+    set('profitSalesSub', `${number.format(item.saleCount)} ${item.saleCount === 1 ? 'venda' : 'vendas'}${item.bags ? ` · ${bagText(item.bags)}` : ''}`);
+    set('profitExpenses', money.format(item.expenses));
+    set('profitExpensesSub', `${number.format(item.expenseCount)} ${item.expenseCount === 1 ? 'lançamento' : 'lançamentos'}`);
+
+    // Custo por saco.
+    profitLines(document.getElementById('profitCostLines'), [
+      ...PROFIT_COST_GROUPS.map(group => [group.label, money.format(item[group.key])]),
+      ['Custo do saco no mês', money.format(item.variable), 'profit-line-total'],
+      ['Sacos vendidos', item.bags ? bagText(item.bags) : '—']
+    ]);
+    set('profitCostPerBag', item.costPerBag === null ? '—' : money.format(item.costPerBag));
+    set('profitCostPerBagSub', item.costPerBag === null
+      ? 'Sem sacos vendidos com quantidade no mês.'
+      : `${money.format(item.variable)} ÷ ${bagText(item.bags)}`);
+    set('profitCostNote', 'Energia: categoria com “energia” no nome ou despesa com “energia” ou “luz” na descrição (ex.: o aviso da conta de luz). Matéria-prima e embalagem: pelas categorias de mesmo nome.');
+
+    // Ponto de equilíbrio.
+    profitLines(document.getElementById('profitBreakEvenLines'), [
+      ['Despesas fixas (todas as outras)', money.format(item.fixed)],
+      ['Preço médio do saco', item.pricePerBag === null ? '—' : money.format(item.pricePerBag)],
+      ['Custo por saco', item.costPerBag === null ? '—' : money.format(item.costPerBag)],
+      ['Sobra por saco', item.spread === null ? '—' : money.format(item.spread), 'profit-line-total']
+    ]);
+    const breakEvenNode = document.getElementById('profitBreakEven');
+    breakEvenNode.classList.toggle('profit-negative', item.breakEven === Infinity);
+    breakEvenNode.textContent = item.breakEven === null ? '—'
+      : item.breakEven === Infinity ? 'Não fecha'
+        : `${bagText(item.breakEven)}/mês`;
+    set('profitBreakEvenSub', item.breakEven === null
+      ? 'Precisa de sacos vendidos com quantidade no mês.'
+      : item.breakEven === Infinity
+        ? 'Cada saco custa mais do que vende: nenhuma quantidade paga as despesas fixas.'
+        : `${money.format(item.fixed)} ÷ ${money.format(item.spread)} por saco. Água não entra nesta conta.`);
+    const meter = document.getElementById('profitMeter');
+    meter.hidden = !(Number.isFinite(item.breakEven) && item.breakEven > 0);
+    if (!meter.hidden) {
+      const share = item.bags / item.breakEven;
+      document.getElementById('profitMeterFill').style.width = `${Math.min(100, share * 100)}%`;
+      meter.classList.toggle('reached', share >= 1);
+      set('profitMeterText', share >= 1
+        ? `${bagText(item.bags)} vendidos: ${bagText(item.bags - item.breakEven)} acima do equilíbrio.`
+        : `${bagText(item.bags)} vendidos: faltam ${bagText(item.breakEven - item.bags)} para o equilíbrio.`);
+    }
+
+    renderProfitHistory(months, key);
+  }
+
+  function renderProfitHistory(months, key) {
+    const keys = Array.from({ length: 12 }, (_, index) => shiftMonthKey(key, index - 11));
+    const items = keys.map(monthKey => months.get(monthKey) || emptyProfitMonth(monthKey));
+    const container = document.getElementById('profitChart');
+    const withData = items.filter(item => item.saleCount || item.expenseCount);
+    if (!withData.length) {
+      clearChart(container);
+      showChartEmpty(container, 'Sem vendas nem despesas nos últimos 12 meses.');
+    } else {
+      const labels = items.map(item => profitMonthLabel(item.key, true));
+      mountChart(container, {
+        grid: { left: 12, right: 12, top: 36, bottom: 4, containLabel: true },
+        legend: { top: 0, left: 0, itemWidth: 12, itemHeight: 12, textStyle: { color: chartTheme.text, fontSize: 12 } },
+        tooltip: chartTooltip(params => `${escapeChartText(params[0].axisValueLabel)}<br>${params.map(point => `${escapeChartText(point.seriesName)}: <b>${money.format(point.value)}</b>`).join('<br>')}`),
+        xAxis: {
+          type: 'category', data: labels, axisTick: { show: false },
+          axisLine: { lineStyle: { color: chartTheme.axis } },
+          axisLabel: { color: chartTheme.text, fontSize: 11, hideOverlap: true }
+        },
+        yAxis: {
+          type: 'value', splitNumber: 4,
+          axisLabel: { color: chartTheme.text, fontSize: 11, formatter: value => value < 0 ? `−${compactMoney(-value)}` : compactMoney(value) },
+          splitLine: { lineStyle: { color: chartTheme.grid } }
+        },
+        series: [
+          { name: 'Vendas', type: 'bar', data: items.map(item => item.sales), barMaxWidth: 22, itemStyle: { color: chartTheme.navy, borderRadius: [4, 4, 0, 0] } },
+          { name: 'Despesas', type: 'bar', data: items.map(item => item.expenses), barMaxWidth: 22, itemStyle: { color: chartTheme.mist, borderRadius: [4, 4, 0, 0] } },
+          { name: 'Lucro', type: 'line', data: items.map(item => item.profit), symbol: 'circle', symbolSize: 7, lineStyle: { color: '#17704a', width: 2.5 }, itemStyle: { color: '#17704a' } }
+        ]
+      }, `Vendas, despesas e lucro por mês: ${items.map(item => `${profitMonthLabel(item.key, true)} lucro ${money.format(item.profit)}`).join('; ')}`);
+    }
+
+    const body = document.getElementById('profitHistoryBody');
+    body.replaceChildren();
+    const rows = [...withData].reverse();
+    if (!rows.length) {
+      const row = body.insertRow();
+      const cell = row.insertCell();
+      cell.colSpan = 8;
+      cell.className = 'empty-row';
+      cell.textContent = 'Sem vendas nem despesas nos últimos 12 meses.';
+      return;
+    }
+    rows.forEach(item => {
+      const row = body.insertRow();
+      if (item.key === key) row.className = 'profit-row-selected';
+      const cell = (text, className) => {
+        const node = row.insertCell();
+        node.textContent = text;
+        if (className) node.className = className;
+      };
+      cell(profitMonthLabel(item.key));
+      cell(money.format(item.sales), 'amount');
+      cell(money.format(item.expenses), 'amount');
+      cell(money.format(item.profit), `amount${item.profit < 0 ? ' profit-negative' : ''}`);
+      cell(item.margin === null ? '—' : percent.format(item.margin), `amount${item.margin !== null && item.margin < 0 ? ' profit-negative' : ''}`);
+      cell(item.bags ? number.format(item.bags) : '—', 'amount');
+      cell(item.costPerBag === null ? '—' : money.format(item.costPerBag), 'amount');
+      cell(item.breakEven === null ? '—' : item.breakEven === Infinity ? 'Não fecha' : number.format(item.breakEven), 'amount');
+    });
+  }
+
+  function refreshProfitView() {
+    if (!document.getElementById('profitPage').hidden) renderProfit();
+  }
+
+  async function showProfit() {
+    if (!hasPermission('finance')) {
+      showAccessDenied('Financeiro');
+      return;
+    }
+    closeSidebar();
+    homePage.hidden = true;
+    financePage.hidden = true;
+    elements.peoplePage.hidden = true;
+    elements.supplierPage.hidden = true;
+    moduleView.hidden = true;
+    elements.invoicePage.hidden = true;
+    elements.timesheetPage.hidden = true;
+    elements.payrollPage.hidden = true;
+    elements.contractsPage.hidden = true;
+    elements.accountPage.hidden = true;
+    elements.home.hidden = false;
+    setSidebarSelection('profit');
+    setError('');
+    document.getElementById('profitMonth').value = '';
+    profitState.loading = true;
+    renderProfit();
+    document.getElementById('profitHeading').focus();
+    // Sempre relê a planilha do app: é ela que traz as vendas e os sacos do mês.
+    try {
+      await loadAppSheet();
+    } finally {
+      profitState.loading = false;
+      refreshProfitView();
+    }
+  }
+
   // ---------- Compras: despesas lançadas no painel ----------
   // Três origens na mesma lista: despesas digitadas ou importadas (guardadas em datasets.expenses),
   // avisos de contas pagos (bill_reminders) e parcelas das notas de entrada lançadas (Notas fiscais > Lançadas).
@@ -6450,6 +6779,7 @@
   }
 
   function refreshExpensesView() {
+    refreshProfitView();
     if (activeModule !== 'expenses' || moduleView.hidden) return;
     repopulateExpenseFilters();
     render();
