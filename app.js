@@ -1497,7 +1497,8 @@
   }
 
   // Área única de vendas. Abas: summary (painel), entries e employees (só administrador),
-  // closing (fechamento do dia: administrador e Financeiro), sources (planilhas).
+  // closing (fechamento do dia) e receivables (baixa das vendas á receber): administrador e Financeiro;
+  // sources (planilhas).
   function showSales(view) {
     if (!hasPermission('finance')) {
       showAccessDenied('Financeiro');
@@ -1525,6 +1526,7 @@
       [salesApp.summaryTab, 'summary', null],
       [salesApp.salesTab, 'entries', salesApp.salesPanel],
       [salesApp.closingTab, 'closing', salesApp.closingPanel],
+      [receivables.tab, 'receivables', receivables.panel],
       [salesApp.employeesTab, 'employees', salesApp.employeesPanel],
       [salesApp.sourcesTab, 'sources', salesApp.sourcesPanel]
     ].forEach(([tab, key, panel]) => {
@@ -1534,6 +1536,10 @@
     if (salesView === 'summary') syncModule();
     if (salesView === 'sources') renderSalesSources();
     if (salesView === 'employees') loadSalesEmployees();
+    if (salesView === 'receivables') {
+      closeReceivableForm();
+      loadReceivables();
+    }
     if (salesView === 'closing') {
       if (!salesApp.closingDate.value) salesApp.closingDate.value = saoPauloToday();
       salesApp.closingDate.max = saoPauloToday();
@@ -1551,6 +1557,7 @@
     if (entering) {
       loadAppSheet();
       if (salesView !== 'closing') loadPendingClosings();
+      if (salesView !== 'receivables') loadReceivables();
     }
   }
 
@@ -2001,6 +2008,209 @@
   salesApp.closingRefresh.addEventListener('click', () => {
     loadSalesClosing();
     loadPendingClosings();
+  });
+
+  // ---------- A receber: baixa das vendas á receber ----------
+  // A venda continua com pagamento á receber; a baixa (data, forma e quem deu) é um registro à parte,
+  // guardado só no Supabase. Desfazer a baixa devolve a venda para a lista em aberto.
+  const receivables = {
+    tab: document.getElementById('salesReceivablesTab'),
+    panel: document.getElementById('salesReceivablesPanel'),
+    count: document.getElementById('salesReceivablesCount'),
+    summary: document.getElementById('receivablesSummary'),
+    status: document.getElementById('receivablesStatus'),
+    refresh: document.getElementById('receivablesRefresh'),
+    openBody: document.getElementById('receivablesOpenBody'),
+    settledBody: document.getElementById('receivablesSettledBody'),
+    settledNote: document.getElementById('receivablesSettledNote'),
+    form: document.getElementById('receivableForm'),
+    formSale: document.getElementById('receivableFormSale'),
+    date: document.getElementById('receivableDate'),
+    method: document.getElementById('receivableMethod'),
+    formStatus: document.getElementById('receivableFormStatus'),
+    cancel: document.getElementById('receivableCancel'),
+    save: document.getElementById('receivableSave'),
+    data: null,
+    saleId: null,
+    request: 0
+  };
+  const RECEIVED_METHODS = { dinheiro: 'DINHEIRO', pix: 'PIX', cartao: 'CARTÃO', boleto: 'BOLETO' };
+
+  function receivableEmptyRow(body, text, columns) {
+    body.replaceChildren();
+    const row = body.insertRow();
+    const cell = row.insertCell();
+    cell.colSpan = columns;
+    cell.className = 'empty-row';
+    cell.textContent = text;
+  }
+
+  function daysOpenText(days) {
+    return days === 0 ? 'Hoje' : days === 1 ? '1 dia' : `${number.format(days)} dias`;
+  }
+
+  async function loadReceivables() {
+    const request = ++receivables.request;
+    receivables.refresh.disabled = true;
+    try {
+      const result = await salesAdminRequest('GET', '?view=receivables');
+      if (request !== receivables.request) return;
+      receivables.data = result;
+      renderReceivables();
+    } catch (error) {
+      if (request !== receivables.request) return;
+      receivables.data = null;
+      receivables.count.hidden = true;
+      receivables.summary.textContent = '—';
+      receivableEmptyRow(receivables.openBody, error.message, 6);
+      receivableEmptyRow(receivables.settledBody, '—', 8);
+    } finally {
+      if (request === receivables.request) receivables.refresh.disabled = false;
+    }
+  }
+
+  function renderReceivables() {
+    const data = receivables.data;
+    if (!data) return;
+    const { open, openTotal, settled } = data;
+    receivables.count.hidden = open.length === 0;
+    receivables.count.replaceChildren(String(open.length), closingElement('span', 'sr-only', open.length === 1 ? ' em aberto' : ' em aberto'));
+    receivables.summary.textContent = open.length
+      ? `${number.format(open.length)} ${open.length === 1 ? 'venda' : 'vendas'} em aberto · ${money.format(openTotal)}`
+      : 'Nenhuma venda á receber em aberto.';
+    receivables.settledNote.textContent = `· recebidas nos últimos ${data.settledDays} dias`;
+
+    if (!open.length) receivableEmptyRow(receivables.openBody, 'Nada a receber. Todas as vendas á receber já tiveram baixa.', 6);
+    else {
+      receivables.openBody.replaceChildren();
+      open.forEach(sale => {
+        const row = receivables.openBody.insertRow();
+        if (sale.id === receivables.saleId) row.className = 'is-selected';
+        salesCell(row, formatIsoDate(sale.saleDate));
+        salesCell(row, sale.sellerName);
+        salesCell(row, sale.address);
+        salesCell(row, money.format(sale.total), 'amount');
+        const daysCell = row.insertCell();
+        const badge = closingElement('span', `receivable-days${sale.daysOpen > 30 ? ' is-very-late' : sale.daysOpen > 7 ? ' is-late' : ''}`, daysOpenText(sale.daysOpen));
+        daysCell.append(badge);
+        const actionsCell = row.insertCell();
+        actionsCell.className = 'sales-actions';
+        const button = closingElement('button', 'contract-edit-button', 'Dar baixa');
+        button.type = 'button';
+        button.dataset.receivableSettle = sale.id;
+        button.setAttribute('aria-label', `Dar baixa na venda de ${formatIsoDate(sale.saleDate)}, ${sale.address}, ${money.format(sale.total)}`);
+        actionsCell.append(button);
+      });
+    }
+
+    if (!settled.length) receivableEmptyRow(receivables.settledBody, `Nenhuma baixa nos últimos ${data.settledDays} dias.`, 8);
+    else {
+      receivables.settledBody.replaceChildren();
+      settled.forEach(sale => {
+        const row = receivables.settledBody.insertRow();
+        salesCell(row, formatIsoDate(sale.saleDate));
+        salesCell(row, sale.sellerName);
+        salesCell(row, sale.address);
+        salesCell(row, money.format(sale.total), 'amount');
+        salesCell(row, `${formatIsoDate(sale.settlement.receivedOn)} · ${daysOpenText(sale.daysOpen)} depois`);
+        salesCell(row, RECEIVED_METHODS[sale.settlement.method] || sale.settlement.method);
+        const byCell = row.insertCell();
+        byCell.className = 'receivable-by';
+        const when = new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' }).format(new Date(sale.settlement.settledAt));
+        byCell.append(sale.settlement.settledByName || '—', closingElement('small', '', `em ${when}`));
+        const actionsCell = row.insertCell();
+        actionsCell.className = 'sales-actions';
+        const button = closingElement('button', 'contract-edit-button', 'Desfazer');
+        button.type = 'button';
+        button.dataset.receivableUndo = sale.settlement.id;
+        button.setAttribute('aria-label', `Desfazer a baixa da venda de ${formatIsoDate(sale.saleDate)}, ${sale.address}`);
+        actionsCell.append(button);
+      });
+    }
+  }
+
+  function openReceivableForm(sale) {
+    receivables.saleId = sale.id;
+    receivables.formSale.textContent = `${formatIsoDate(sale.saleDate)} · ${sale.sellerName} · ${sale.address} · ${money.format(sale.total)}`;
+    receivables.date.value = saoPauloToday();
+    receivables.date.min = sale.saleDate;
+    receivables.date.max = saoPauloToday();
+    receivables.method.value = '';
+    receivables.formStatus.textContent = '';
+    receivables.save.disabled = false;
+    [receivables.date, receivables.method].forEach(field => field.removeAttribute('aria-invalid'));
+    receivables.form.hidden = false;
+    renderReceivables();
+    receivables.form.scrollIntoView({ block: 'nearest' });
+    receivables.method.focus();
+  }
+
+  function closeReceivableForm() {
+    receivables.saleId = null;
+    receivables.form.hidden = true;
+  }
+
+  receivables.openBody.addEventListener('click', event => {
+    const button = event.target.closest('[data-receivable-settle]');
+    if (!button || !receivables.data) return;
+    const sale = receivables.data.open.find(item => item.id === button.dataset.receivableSettle);
+    if (sale) openReceivableForm(sale);
+  });
+
+  receivables.cancel.addEventListener('click', () => {
+    closeReceivableForm();
+    renderReceivables();
+  });
+
+  receivables.form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const sale = receivables.data && receivables.data.open.find(item => item.id === receivables.saleId);
+    if (!sale) return;
+    const receivedOn = receivables.date.value;
+    const method = receivables.method.value;
+    [receivables.date, receivables.method].forEach(field => field.removeAttribute('aria-invalid'));
+    const invalid = (field, message) => {
+      field.setAttribute('aria-invalid', 'true');
+      salesStatusMessage(receivables.formStatus, message);
+      field.focus();
+    };
+    if (!receivedOn) return invalid(receivables.date, 'Informe a data do recebimento.');
+    if (receivedOn > saoPauloToday()) return invalid(receivables.date, 'A data do recebimento não pode ser depois de hoje.');
+    if (receivedOn < sale.saleDate) return invalid(receivables.date, 'A data do recebimento não pode ser antes da venda.');
+    if (!method) return invalid(receivables.method, 'Escolha a forma do recebimento.');
+    receivables.save.disabled = true;
+    salesStatusMessage(receivables.formStatus, 'Salvando…', true);
+    try {
+      await salesAdminRequest('POST', '', { action: 'settleSale', saleId: sale.id, receivedOn, method });
+      closeReceivableForm();
+      await loadReceivables();
+      salesStatusMessage(receivables.status, `Baixa dada: ${sale.address}, ${money.format(sale.total)}, recebido em ${formatIsoDate(receivedOn)} (${RECEIVED_METHODS[method]}).`, true);
+    } catch (error) {
+      receivables.save.disabled = false;
+      salesStatusMessage(receivables.formStatus, error.message);
+    }
+  });
+
+  receivables.settledBody.addEventListener('click', async event => {
+    const button = event.target.closest('[data-receivable-undo]');
+    if (!button || !receivables.data) return;
+    const sale = receivables.data.settled.find(item => item.settlement.id === button.dataset.receivableUndo);
+    if (!sale || !window.confirm(`Desfazer a baixa da venda de ${formatIsoDate(sale.saleDate)} (${sale.address}, ${money.format(sale.total)})? Ela volta para a lista em aberto.`)) return;
+    button.disabled = true;
+    try {
+      await salesAdminRequest('POST', '', { action: 'undoSettlement', id: sale.settlement.id });
+      await loadReceivables();
+      salesStatusMessage(receivables.status, `Baixa desfeita: ${sale.address} voltou para em aberto.`, true);
+    } catch (error) {
+      button.disabled = false;
+      salesStatusMessage(receivables.status, error.message);
+    }
+  });
+
+  receivables.tab.addEventListener('click', () => showSales('receivables'));
+  receivables.refresh.addEventListener('click', () => {
+    receivables.status.textContent = '';
+    loadReceivables();
   });
 
   // Funcionários
