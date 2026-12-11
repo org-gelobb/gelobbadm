@@ -382,7 +382,6 @@
         <button class="contract-tab" id="salesSummaryTab" type="button" role="tab" aria-selected="true" aria-controls="moduleView">Resumo</button>
         <button class="contract-tab" id="salesAppSalesTab" type="button" role="tab" aria-selected="false" aria-controls="salesAppSalesPanel" hidden>Lançamentos do app</button>
         <button class="contract-tab" id="salesClosingTab" type="button" role="tab" aria-selected="false" aria-controls="salesClosingPanel">Fechamento do dia<span class="tab-count" id="salesClosingCount" hidden></span></button>
-        <button class="contract-tab" id="salesReceivablesTab" type="button" role="tab" aria-selected="false" aria-controls="salesReceivablesPanel">A receber<span class="tab-count" id="salesReceivablesCount" hidden></span></button>
         <button class="contract-tab" id="salesAppEmployeesTab" type="button" role="tab" aria-selected="false" aria-controls="salesAppEmployeesPanel" hidden>Funcionários</button>
         <button class="contract-tab" id="salesSourcesTab" type="button" role="tab" aria-selected="false" aria-controls="salesSourcesPanel">Planilhas</button>
       </div>
@@ -413,51 +412,6 @@
         </section>
         <p class="account-status" id="salesClosingStatus" role="status" aria-live="polite"></p>
         <div class="closing-list" id="salesClosingList" aria-live="polite"></div>
-      </section>
-
-      <section class="card contract-panel" id="salesReceivablesPanel" role="tabpanel" aria-labelledby="salesReceivablesTab" hidden>
-        <div class="contract-panel-heading">
-          <div><h2>A receber em aberto</h2><p id="receivablesSummary">—</p></div>
-          <div class="contract-panel-actions">
-            <button class="button" id="receivablesRefresh" type="button">Atualizar</button>
-          </div>
-        </div>
-        <p class="account-notice closing-help">Vendas do app com pagamento á receber, de todos os dias. Quando o cliente pagar, dê baixa com a data e a forma do recebimento. A venda continua á receber no histórico e na planilha; a baixa fica só no painel.</p>
-        <p class="account-status" id="receivablesStatus" role="status" aria-live="polite"></p>
-        <form class="card sales-edit-form receivable-form" id="receivableForm" aria-labelledby="receivableFormHeading" novalidate hidden>
-          <h3 id="receivableFormHeading">Dar baixa</h3>
-          <p class="receivable-form-sale" id="receivableFormSale"></p>
-          <div class="contract-form-grid">
-            <label class="contract-field" for="receivableDate">Data do recebimento<input id="receivableDate" type="date" required></label>
-            <label class="contract-field" for="receivableMethod">Forma do recebimento
-              <select id="receivableMethod" required>
-                <option value="">Escolha…</option>
-                <option value="dinheiro">DINHEIRO</option>
-                <option value="pix">PIX</option>
-                <option value="cartao">CARTÃO</option>
-                <option value="boleto">BOLETO</option>
-              </select>
-            </label>
-          </div>
-          <p class="account-status" id="receivableFormStatus" role="status" aria-live="polite"></p>
-          <div class="sales-edit-actions">
-            <button class="button" id="receivableCancel" type="button">Cancelar</button>
-            <button class="button button-primary" id="receivableSave" type="submit">Dar baixa</button>
-          </div>
-        </form>
-        <div class="table-scroll sales-app-table">
-          <table>
-            <thead><tr><th scope="col">Data</th><th scope="col">Vendedor</th><th scope="col">Endereço</th><th scope="col" class="amount">Valor</th><th scope="col">Dias em aberto</th><th scope="col"><span class="sr-only">Ações</span></th></tr></thead>
-            <tbody id="receivablesOpenBody"><tr><td class="empty-row" colspan="6">Carregando…</td></tr></tbody>
-          </table>
-        </div>
-        <h3 class="receivables-subheading">Baixas recentes <span id="receivablesSettledNote">· recebidas nos últimos 60 dias</span></h3>
-        <div class="table-scroll sales-app-table">
-          <table>
-            <thead><tr><th scope="col">Venda</th><th scope="col">Vendedor</th><th scope="col">Endereço</th><th scope="col" class="amount">Valor</th><th scope="col">Recebido em</th><th scope="col">Forma</th><th scope="col">Baixa por</th><th scope="col"><span class="sr-only">Ações</span></th></tr></thead>
-            <tbody id="receivablesSettledBody"><tr><td class="empty-row" colspan="8">Carregando…</td></tr></tbody>
-          </table>
-        </div>
       </section>
 
       <section class="card contract-panel" id="salesAppSalesPanel" role="tabpanel" aria-labelledby="salesAppSalesTab">
@@ -618,7 +572,7 @@
               <option value="DINHEIRO">DINHEIRO</option>
               <option value="PIX">PIX</option>
               <option value="CARTÃO">CARTÃO</option>
-              <option value="Á RECEBER">Á RECEBER (inadimplentes)</option>
+              <option value="Á RECEBER">Á RECEBER</option>
               <option value="BOLETO">BOLETO</option>
               <option value="OUTROS">OUTROS</option>
             </select>
@@ -633,14 +587,47 @@
         <article class="card kpi"><div class="kpi-top"><span id="receiptLabel">Comprovantes vinculados</span><span class="kpi-icon"><svg viewBox="0 0 24 24" fill="none"><path d="M7 3.8h7l4 4V20a1 1 0 0 1-1 1H7a2 2 0 0 1-2-2V5.8a2 2 0 0 1 2-2Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M14 4v4h4M8 13h8m-8 4h6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></span></div><div class="kpi-value" id="receiptValue">—</div><div class="kpi-sub" id="receiptSub">Links ou nomes preenchidos</div></article>
       </section>
 
-      <section class="card panel sales-debtors" id="salesDebtorsPanel" aria-labelledby="salesDebtorsTitle" hidden>
-        <div class="panel-heading">
-          <div><h2 id="salesDebtorsTitle">Inadimplentes (Á RECEBER)</h2><p class="panel-subtitle" id="salesDebtorsSubtitle">Vendas Á RECEBER agrupadas por endereço. Quando o cliente pagar, troque a forma de pagamento na planilha e a venda sai desta lista.</p></div>
+      <section class="card contract-panel receivables-panel" id="salesReceivablesPanel" aria-labelledby="receivablesHeading" hidden>
+        <div class="contract-panel-heading">
+          <div><h2 id="receivablesHeading">A receber em aberto</h2><p id="receivablesSummary">—</p></div>
+          <div class="contract-panel-actions">
+            <button class="button" id="receivablesRefresh" type="button">Atualizar</button>
+          </div>
         </div>
+        <p class="account-notice closing-help">Vendas do app com pagamento á receber, de todos os dias (os filtros de ano e mês acima não valem aqui). Quando o cliente pagar, dê baixa com a data e a forma do recebimento. A venda continua á receber no histórico e na planilha; a baixa fica só no painel.</p>
+        <p class="account-status" id="receivablesStatus" role="status" aria-live="polite"></p>
+        <form class="card sales-edit-form receivable-form" id="receivableForm" aria-labelledby="receivableFormHeading" novalidate hidden>
+          <h3 id="receivableFormHeading">Dar baixa</h3>
+          <p class="receivable-form-sale" id="receivableFormSale"></p>
+          <div class="contract-form-grid">
+            <label class="contract-field" for="receivableDate">Data do recebimento<input id="receivableDate" type="date" required></label>
+            <label class="contract-field" for="receivableMethod">Forma do recebimento
+              <select id="receivableMethod" required>
+                <option value="">Escolha…</option>
+                <option value="dinheiro">DINHEIRO</option>
+                <option value="pix">PIX</option>
+                <option value="cartao">CARTÃO</option>
+                <option value="boleto">BOLETO</option>
+              </select>
+            </label>
+          </div>
+          <p class="account-status" id="receivableFormStatus" role="status" aria-live="polite"></p>
+          <div class="sales-edit-actions">
+            <button class="button" id="receivableCancel" type="button">Cancelar</button>
+            <button class="button button-primary" id="receivableSave" type="submit">Dar baixa</button>
+          </div>
+        </form>
         <div class="table-scroll sales-app-table">
           <table>
-            <thead><tr><th scope="col">Endereço</th><th scope="col">Vendas em aberto</th><th scope="col" class="amount">Total devido</th><th scope="col">Venda mais antiga</th><th scope="col">Dias em aberto</th></tr></thead>
-            <tbody id="salesDebtorsBody"></tbody>
+            <thead><tr><th scope="col">Data</th><th scope="col">Vendedor</th><th scope="col">Endereço</th><th scope="col" class="amount">Valor</th><th scope="col">Dias em aberto</th><th scope="col"><span class="sr-only">Ações</span></th></tr></thead>
+            <tbody id="receivablesOpenBody"><tr><td class="empty-row" colspan="6">Carregando…</td></tr></tbody>
+          </table>
+        </div>
+        <h3 class="receivables-subheading">Baixas recentes <span id="receivablesSettledNote">· recebidas nos últimos 60 dias</span></h3>
+        <div class="table-scroll sales-app-table">
+          <table>
+            <thead><tr><th scope="col">Venda</th><th scope="col">Vendedor</th><th scope="col">Endereço</th><th scope="col" class="amount">Valor</th><th scope="col">Recebido em</th><th scope="col">Forma</th><th scope="col">Baixa por</th><th scope="col"><span class="sr-only">Ações</span></th></tr></thead>
+            <tbody id="receivablesSettledBody"><tr><td class="empty-row" colspan="8">Carregando…</td></tr></tbody>
           </table>
         </div>
       </section>
