@@ -16,7 +16,8 @@ for (let i = 0; i < 160; i++) {
 }
 const addresses = ['R. Conselheiro Nébias, 219', 'Av. Rio Branco, 120', 'R. Santa Ifigênia, 88', 'Al. Barão de Limeira, 410', 'R. Vitória, 32', 'Av. Ipiranga, 900'];
 const rows = [];
-for (let i = 0; i < 140; i++) rows.push([iso(2026, (i % 12) + 1, (i * 5) % 27 + 1), pick(addresses, i * 7), Math.round((30 + (i * 13) % 220) * 100) / 100, i % 4 ? 0 : 15, pick(['pix', 'dinheiro', 'cartao', 'a_receber'], i)]);
+// 6ª coluna: sacos de gelo (5 kg, R$ 10 cada), como o Apps Script atual devolve.
+for (let i = 0; i < 140; i++) { const bags = 3 + (i * 13) % 22; rows.push([iso(2026, (i % 12) + 1, (i * 5) % 27 + 1), pick(addresses, i * 7), bags * 10, i % 4 ? 0 : 15, pick(['pix', 'dinheiro', 'cartao', 'a_receber'], i), bags]); }
 const sources = [{ id: 'planilha-2025', name: 'Vendas 2025.xlsx', addedAt: '2026-01-05', rows: rows.slice(0, 60).map(r => [r[0].replace('2026', '2025'), r[1], r[2] + r[3], 'PIX', 'Centro de São Paulo (aproximado)', '']) }];
 const person = (name, role, birth) => ({ name, document: '000.000.000-00', role, department: 'Operação', email: 'nome@example.invalid', phone: '(11) 90000-0000', birthDate: birth });
 const wk = (i, status, nature, party, amount, comp) => ({ id: `c${i}`, status, natureLabel: nature, startDate: '2026-01-01', endDate: status === 'ended' ? '2026-06-30' : '', amount, compensationType: comp, paymentSchedule: 'monthly', workload: '44 horas semanais', paymentFrequencyLabel: '', notes: i === 1 ? 'Motorista da rota centro.' : '', party, files: [] });
