@@ -33,10 +33,10 @@ function fiscalConfigured() {
   return Boolean(String(process.env.BRASILNFE_TOKEN || '').trim());
 }
 
-// Homologação por padrão; produção só com BRASILNFE_AMBIENTE=producao.
+// Produção por padrão (notas com valor fiscal); homologação (notas de teste) só com BRASILNFE_AMBIENTE=homologacao.
 function environment() {
   const value = String(process.env.BRASILNFE_AMBIENTE || '').trim().toLowerCase();
-  return value === 'producao' || value === 'produção' || value === '1' ? 1 : 2;
+  return value === 'homologacao' || value === 'homologação' || value === '2' ? 2 : 1;
 }
 
 function environmentLabel(code = environment()) {
