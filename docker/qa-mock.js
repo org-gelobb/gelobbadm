@@ -121,6 +121,47 @@ const stub = `(() => {
   }) };
 })();`;
 
+// A receber: vendas á receber de vários dias (algumas antigas) e baixas fictícias, em memória.
+const daysAgo = n => day(-n);
+const receivableSales = [3, 0, 1, 5, 9, 12, 20, 33, 45, 2].map((n, i) => ({
+  id: `ar${i}`, saleDate: daysAgo(n), sellerName: pick(['Pedro', 'Ana Clara', 'Lucas'], i), address: pick(addresses, i * 5) + (i > 5 ? ' (bar)' : ''),
+  total: [130, 260, 65, 390, 104, 520, 78, 156, 208, 91][i]
+}));
+const settlements = [
+  { id: 'st1', saleId: 'ar4', receivedOn: daysAgo(2), method: 'pix', settledByName: 'Amanda Dias de Souza', settledAt: new Date(today.getTime() - 2 * 864e5).toISOString() },
+  { id: 'st2', saleId: 'ar8', receivedOn: daysAgo(6), method: 'dinheiro', settledByName: 'Financeiro', settledAt: new Date(today.getTime() - 6 * 864e5).toISOString() }
+];
+const dayDiff = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
+function receivablesView() {
+  const now = day(0);
+  const active = new Map(settlements.filter(row => !row.undoneAt).map(row => [row.saleId, row]));
+  const open = receivableSales.filter(sale => !active.has(sale.id)).map(sale => ({ ...sale, daysOpen: dayDiff(sale.saleDate, now) })).sort((a, b) => (a.saleDate < b.saleDate ? -1 : 1));
+  const settled = receivableSales.filter(sale => active.has(sale.id)).map(sale => {
+    const settlement = active.get(sale.id);
+    return { ...sale, daysOpen: dayDiff(sale.saleDate, settlement.receivedOn), settlement };
+  }).sort((a, b) => (a.settlement.settledAt < b.settlement.settledAt ? 1 : -1));
+  return { today: now, open, openTotal: open.reduce((sum, sale) => sum + sale.total, 0), settled, settledDays: 60 };
+}
+function receivablesAction(body) {
+  if (body.action === 'settleSale') {
+    const sale = receivableSales.find(item => item.id === body.saleId);
+    if (!sale) return [404, { error: 'Venda não encontrada. Atualize a lista.' }];
+    if (settlements.some(row => row.saleId === sale.id && !row.undoneAt)) return [409, { error: 'Essa venda já teve baixa. Atualize a lista.' }];
+    if (!body.receivedOn || body.receivedOn > day(0) || body.receivedOn < sale.saleDate) return [400, { error: 'Data do recebimento inválida.' }];
+    if (!['dinheiro', 'pix', 'cartao', 'boleto'].includes(body.method)) return [400, { error: 'Escolha a forma do recebimento.' }];
+    const row = { id: `st${Date.now()}`, saleId: sale.id, receivedOn: body.receivedOn, method: body.method, settledByName: profile.full_name, settledAt: new Date().toISOString() };
+    settlements.push(row);
+    return [201, { settlement: row }];
+  }
+  if (body.action === 'undoSettlement') {
+    const row = settlements.find(item => item.id === body.id && !item.undoneAt);
+    if (!row) return [404, { error: 'Essa baixa já foi desfeita. Atualize a lista.' }];
+    row.undoneAt = new Date().toISOString();
+    return [200, { undone: true }];
+  }
+  return [200, {}];
+}
+
 function handle(req, res, url) {
   const send = (type, body, code = 200) => { res.statusCode = code; res.setHeader('Content-Type', type); res.end(body); return true; };
   const json = body => send('application/json', JSON.stringify(body));
@@ -134,6 +175,18 @@ function handle(req, res, url) {
     if (view === 'rows') return json({ configured: true, ok: true, name: 'Controle de vendas (fictício)', url: 'https://docs.google.com/spreadsheets/d/mock', salesAppUrl: 'http://localhost:3001', rows });
     if (view === 'sales') return json({ sales, total: sales.reduce((s, x) => s + x.total, 0) });
     if (view === 'employees') return json({ employees });
+    if (view === 'receivables') return json(receivablesView());
+    if (req.method === 'POST') {
+      let raw = '';
+      req.on('data', chunk => { raw += chunk; });
+      req.on('end', () => {
+        let body = {};
+        try { body = JSON.parse(raw || '{}'); } catch {}
+        const [code, result] = receivablesAction(body);
+        send('application/json', JSON.stringify(result), code);
+      });
+      return true;
+    }
     return json({});
   }
   if (url.pathname === '/api/fiscal' && req.method === 'POST') {

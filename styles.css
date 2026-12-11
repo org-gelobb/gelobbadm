@@ -593,6 +593,16 @@ footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8p
 .closing-pending-day:hover { border-color: var(--amber); }
 .closing-pending-day[aria-pressed="true"] { border-color: var(--marinho); background: var(--surface); box-shadow: 0 0 0 1px var(--marinho); }
 .closing-pending-empty { margin: 0; color: var(--green); font-weight: 600; }
+.receivable-form h3 { margin: 0; font-size: 17px; }
+.receivable-form-sale { margin: -6px 0 0; color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
+.receivables-subheading { margin: 26px 0 10px; color: var(--ink); font-size: 16px; }
+.receivables-subheading span { color: var(--muted); font-size: 13px; font-weight: 600; }
+.receivable-days { display: inline-block; padding: 3px 10px; border-radius: var(--r-pill); background: var(--sunken); color: var(--muted); font-size: 12px; font-weight: 700; }
+.receivable-days.is-late { background: var(--amber-soft); color: var(--amber); }
+.receivable-days.is-very-late { background: var(--red-soft); color: var(--red); }
+.receivable-by small { display: block; color: var(--muted); font-size: 12px; }
+#receivablesOpenBody td:nth-child(3), #receivablesSettledBody td:nth-child(3) { min-width: 200px; white-space: normal; }
+#receivablesOpenBody tr.is-selected td { background: var(--gelo); }
 .closing-card { display: grid; gap: 16px; padding: 18px; border: 1px solid var(--line); border-left: 4px solid var(--amber); border-radius: var(--r-md); background: var(--surface); }
 .closing-card.is-conferido { border-left-color: var(--green); }
 .closing-card.is-diferenca { border-left-color: var(--red); }

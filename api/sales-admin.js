@@ -1,6 +1,7 @@
 // Vendas do painel (login Google). Acesso master do app: só administradores.
 // A leitura da planilha do app (view=rows) e o fechamento do dia (view=closing, confirmClosing,
-// pendingClosings, reopenClosing) valem também para quem tem acesso ao Financeiro.
+// pendingClosings, reopenClosing) e a baixa das vendas á receber (view=receivables, settleSale,
+// undoSettlement) valem também para quem tem acesso ao Financeiro.
 const {
   SALE_COLUMNS,
   PublicError,
@@ -188,6 +189,75 @@ async function listPendingClosings(client) {
   return { from, today, days: list, count: list.reduce((sum, day) => sum + day.sellers.length, 0) };
 }
 
+// ---------- Baixa das vendas á receber ----------
+const SETTLEMENT_COLUMNS = 'id, sale_id, received_on, method, settled_by_name, settled_at';
+const SETTLEMENT_METHODS = new Set(['dinheiro', 'pix', 'cartao', 'boleto']);
+const RECENT_SETTLEMENT_DAYS = 60;
+
+async function settlementTable(client) {
+  const { error } = await client.from('sale_settlements').select('id').limit(1);
+  if (missingTable(error)) throw new PublicError(503, 'Falta rodar a migração da baixa no Supabase (20261211160000_sale_settlements.sql).');
+  if (error) throw error;
+}
+
+function daysBetween(fromIso, toIso) {
+  const [a, b] = [fromIso, toIso].map(iso => {
+    const [year, month, day] = iso.split('-').map(Number);
+    return Date.UTC(year, month - 1, day);
+  });
+  return Math.max(0, Math.round((b - a) / 86400000));
+}
+
+function receivableSale(sale, today) {
+  return {
+    id: sale.id,
+    saleDate: sale.sale_date,
+    sellerName: sale.seller_name,
+    address: sale.address,
+    total: saleTotal(sale),
+    daysOpen: daysBetween(sale.sale_date, today)
+  };
+}
+
+// Vendas á receber sem baixa (todas, da mais antiga para a mais nova) e as baixas recebidas
+// nos últimos RECENT_SETTLEMENT_DAYS dias, para conferir ou desfazer.
+async function listReceivables(client) {
+  await settlementTable(client);
+  const today = todayInSaoPaulo();
+  const [salesResult, settlementsResult] = await Promise.all([
+    client.from('sales').select(SALE_COLUMNS).eq('payment', 'a_receber')
+      .order('sale_date', { ascending: true }).order('created_at', { ascending: true }).limit(20000),
+    client.from('sale_settlements').select(SETTLEMENT_COLUMNS).is('undone_at', null).limit(20000)
+  ]);
+  for (const result of [salesResult, settlementsResult]) if (result.error) throw result.error;
+  const settlements = new Map(settlementsResult.data.map(row => [row.sale_id, row]));
+  const open = [];
+  const settled = [];
+  const since = addDays(today, -(RECENT_SETTLEMENT_DAYS - 1));
+  salesResult.data.forEach(sale => {
+    const settlement = settlements.get(sale.id);
+    if (!settlement) {
+      open.push(receivableSale(sale, today));
+      return;
+    }
+    if (settlement.received_on < since) return;
+    settled.push({
+      ...receivableSale(sale, today),
+      daysOpen: daysBetween(sale.sale_date, settlement.received_on),
+      settlement: {
+        id: settlement.id,
+        receivedOn: settlement.received_on,
+        method: settlement.method,
+        settledByName: settlement.settled_by_name,
+        settledAt: settlement.settled_at
+      }
+    });
+  });
+  settled.sort((a, b) => (a.settlement.settledAt < b.settlement.settledAt ? 1 : -1));
+  const cents = list => list.reduce((sum, sale) => sum + Math.round(sale.total * 100), 0) / 100;
+  return { today, open, openTotal: cents(open), settled, settledDays: RECENT_SETTLEMENT_DAYS };
+}
+
 function duplicateName(error) {
   return error && error.code === '23505';
 }
@@ -337,6 +407,48 @@ const actions = {
     return { status: 200, body: { closing: publicClosing(data, true) } };
   },
 
+  // Baixa de uma venda á receber: data e forma do recebimento e quem deu a baixa.
+  // A forma de pagamento da venda continua a_receber.
+  async settleSale(client, body, user) {
+    const sale = await getSale(client, body.saleId);
+    if (sale.payment !== 'a_receber') throw new PublicError(400, 'Essa venda não é á receber. Atualize a lista.');
+    const receivedOn = body.receivedOn;
+    if (!isValidIsoDate(receivedOn)) throw new PublicError(400, 'Informe a data do recebimento.');
+    if (receivedOn > todayInSaoPaulo()) throw new PublicError(400, 'A data do recebimento não pode ser depois de hoje.');
+    if (receivedOn < sale.sale_date) throw new PublicError(400, 'A data do recebimento não pode ser antes da venda.');
+    if (!SETTLEMENT_METHODS.has(body.method)) throw new PublicError(400, 'Escolha a forma do recebimento.');
+    await settlementTable(client);
+    const { data, error } = await client
+      .from('sale_settlements')
+      .insert({
+        sale_id: sale.id,
+        received_on: receivedOn,
+        method: body.method,
+        settled_by: user.id,
+        settled_by_name: user.name
+      })
+      .select(SETTLEMENT_COLUMNS)
+      .single();
+    if (error && error.code === '23505') throw new PublicError(409, 'Essa venda já teve baixa. Atualize a lista.');
+    if (error) throw error;
+    return { status: 201, body: { settlement: { id: data.id, saleId: data.sale_id, receivedOn: data.received_on, method: data.method, settledByName: data.settled_by_name, settledAt: data.settled_at } } };
+  },
+
+  // Desfaz uma baixa dada por engano. A linha fica guardada, com quem desfez e quando.
+  async undoSettlement(client, body, user) {
+    if (typeof body.id !== 'string' || !uuidPattern.test(body.id)) throw new PublicError(400, 'Baixa inválida.');
+    await settlementTable(client);
+    const { data, error } = await client
+      .from('sale_settlements')
+      .update({ undone_at: new Date().toISOString(), undone_by: user.id, undone_by_name: user.name })
+      .eq('id', body.id)
+      .is('undone_at', null)
+      .select('id');
+    if (error) throw error;
+    if (!data.length) throw new PublicError(404, 'Essa baixa já foi desfeita. Atualize a lista.');
+    return { status: 200, body: { undone: true } };
+  },
+
   // Desfaz a conferência (ex.: conferiu o vendedor errado). O vendedor volta a poder lançar vendas nesse dia.
   async reopenClosing(client, body) {
     if (typeof body.employeeId !== 'string' || !uuidPattern.test(body.employeeId)) throw new PublicError(400, 'Funcionário inválido.');
@@ -348,7 +460,7 @@ const actions = {
   }
 };
 
-const FINANCE_ACTIONS = new Set(['confirmClosing', 'reopenClosing']);
+const FINANCE_ACTIONS = new Set(['confirmClosing', 'reopenClosing', 'settleSale', 'undoSettlement']);
 
 async function listSales(client, month) {
   if (!/^\d{4}-\d{2}$/.test(month || '')) throw new PublicError(400, 'Mês inválido.');
@@ -388,7 +500,7 @@ module.exports = async function handler(request, response) {
     const view = request.query && typeof request.query.view === 'string' ? request.query.view : '';
     const body = request.body && typeof request.body === 'object' && !Array.isArray(request.body) ? request.body : {};
     const allowFinance = request.method === 'GET'
-      ? view === 'rows' || view === 'closing' || view === 'pendingClosings'
+      ? view === 'rows' || view === 'closing' || view === 'pendingClosings' || view === 'receivables'
       : FINANCE_ACTIONS.has(body.action);
     const user = await requireUser(request, client, allowFinance);
 
@@ -397,6 +509,10 @@ module.exports = async function handler(request, response) {
         const { data, error } = await client.from('sales_employees').select(EMPLOYEE_COLUMNS).order('name');
         if (error) throw error;
         response.status(200).json({ employees: data.map(publicEmployee) });
+        return;
+      }
+      if (view === 'receivables') {
+        response.status(200).json(await listReceivables(client));
         return;
       }
       if (view === 'pendingClosings') {
