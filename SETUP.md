@@ -151,7 +151,7 @@ A aba **Notas Fiscais > Emitidas** do painel fala com a API da [Brasil NFe](http
 ### 10.2 Variáveis no projeto do painel (gelobbadm)
 
 - `BRASILNFE_TOKEN`: o token da empresa. **Só no Vercel; nunca no GitHub ou no navegador.**
-- `BRASILNFE_AMBIENTE`: `homologacao` (padrão) ou `producao`. Em homologação as notas são de teste e não têm valor fiscal. Teste tudo em homologação e só depois troque para `producao` e faça um novo deploy.
+- `BRASILNFE_AMBIENTE`: `producao` (padrão, se a variável não existir) ou `homologacao`. Em produção as notas têm valor fiscal; em homologação são de teste, sem valor fiscal. Para testar, crie a variável com `homologacao` (no Vercel, só em Preview/Development) e faça um novo deploy.
 
 O painel mostra no topo da aba em qual ambiente está. Em produção, ele pede confirmação antes de cada emissão.
 
