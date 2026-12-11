@@ -236,9 +236,6 @@
     category: document.getElementById('categoryFilter'),
     paymentFilter: document.getElementById('paymentFilter'),
     paymentFilterField: document.getElementById('paymentFilterField'),
-    debtorsPanel: document.getElementById('salesDebtorsPanel'),
-    debtorsBody: document.getElementById('salesDebtorsBody'),
-    debtorsSubtitle: document.getElementById('salesDebtorsSubtitle'),
     search: document.getElementById('searchInput'),
     rows: document.getElementById('entriesBody'),
     count: document.getElementById('entriesCount'),
@@ -1497,8 +1494,8 @@
   }
 
   // Área única de vendas. Abas: summary (painel), entries e employees (só administrador),
-  // closing (fechamento do dia) e receivables (baixa das vendas á receber): administrador e Financeiro;
-  // sources (planilhas).
+  // closing (fechamento do dia): administrador e Financeiro; sources (planilhas).
+  // O A receber (baixa das vendas á receber) fica dentro do Resumo.
   function showSales(view) {
     if (!hasPermission('finance')) {
       showAccessDenied('Financeiro');
@@ -1526,7 +1523,6 @@
       [salesApp.summaryTab, 'summary', null],
       [salesApp.salesTab, 'entries', salesApp.salesPanel],
       [salesApp.closingTab, 'closing', salesApp.closingPanel],
-      [receivables.tab, 'receivables', receivables.panel],
       [salesApp.employeesTab, 'employees', salesApp.employeesPanel],
       [salesApp.sourcesTab, 'sources', salesApp.sourcesPanel]
     ].forEach(([tab, key, panel]) => {
@@ -1536,10 +1532,7 @@
     if (salesView === 'summary') syncModule();
     if (salesView === 'sources') renderSalesSources();
     if (salesView === 'employees') loadSalesEmployees();
-    if (salesView === 'receivables') {
-      closeReceivableForm();
-      loadReceivables();
-    }
+    if (salesView === 'summary' && !entering) loadReceivables();
     if (salesView === 'closing') {
       if (!salesApp.closingDate.value) salesApp.closingDate.value = saoPauloToday();
       salesApp.closingDate.max = saoPauloToday();
@@ -1557,7 +1550,8 @@
     if (entering) {
       loadAppSheet();
       if (salesView !== 'closing') loadPendingClosings();
-      if (salesView !== 'receivables') loadReceivables();
+      closeReceivableForm();
+      loadReceivables();
     }
   }
 
@@ -2014,9 +2008,7 @@
   // A venda continua com pagamento á receber; a baixa (data, forma e quem deu) é um registro à parte,
   // guardado só no Supabase. Desfazer a baixa devolve a venda para a lista em aberto.
   const receivables = {
-    tab: document.getElementById('salesReceivablesTab'),
     panel: document.getElementById('salesReceivablesPanel'),
-    count: document.getElementById('salesReceivablesCount'),
     summary: document.getElementById('receivablesSummary'),
     status: document.getElementById('receivablesStatus'),
     refresh: document.getElementById('receivablesRefresh'),
@@ -2060,8 +2052,7 @@
     } catch (error) {
       if (request !== receivables.request) return;
       receivables.data = null;
-      receivables.count.hidden = true;
-      receivables.summary.textContent = '—';
+        receivables.summary.textContent = '—';
       receivableEmptyRow(receivables.openBody, error.message, 6);
       receivableEmptyRow(receivables.settledBody, '—', 8);
     } finally {
@@ -2073,8 +2064,6 @@
     const data = receivables.data;
     if (!data) return;
     const { open, openTotal, settled } = data;
-    receivables.count.hidden = open.length === 0;
-    receivables.count.replaceChildren(String(open.length), closingElement('span', 'sr-only', open.length === 1 ? ' em aberto' : ' em aberto'));
     receivables.summary.textContent = open.length
       ? `${number.format(open.length)} ${open.length === 1 ? 'venda' : 'vendas'} em aberto · ${money.format(openTotal)}`
       : 'Nenhuma venda á receber em aberto.';
@@ -2112,7 +2101,9 @@
         salesCell(row, sale.sellerName);
         salesCell(row, sale.address);
         salesCell(row, money.format(sale.total), 'amount');
-        salesCell(row, `${formatIsoDate(sale.settlement.receivedOn)} · ${daysOpenText(sale.daysOpen)} depois`);
+        const receivedCell = row.insertCell();
+        receivedCell.className = 'receivable-by';
+        receivedCell.append(formatIsoDate(sale.settlement.receivedOn), closingElement('small', '', sale.daysOpen ? `${daysOpenText(sale.daysOpen)} depois da venda` : 'no dia da venda'));
         salesCell(row, RECEIVED_METHODS[sale.settlement.method] || sale.settlement.method);
         const byCell = row.insertCell();
         byCell.className = 'receivable-by';
@@ -2207,7 +2198,6 @@
     }
   });
 
-  receivables.tab.addEventListener('click', () => showSales('receivables'));
   receivables.refresh.addEventListener('click', () => {
     receivables.status.textContent = '';
     loadReceivables();
@@ -6264,52 +6254,6 @@
   }
 
   // Inadimplentes: vendas Á RECEBER agrupadas por endereço, com total e há quantos dias a mais antiga está em aberto.
-  function renderSalesDebtors(entries) {
-    const show = activeModule === 'sales' && elements.paymentFilter.value === 'Á RECEBER';
-    elements.debtorsPanel.hidden = !show;
-    if (!show) return;
-    const groups = new Map();
-    entries.forEach(entry => {
-      const key = normalize(entry.address) || 'sem endereço';
-      const group = groups.get(key) || { label: entry.address || 'Endereço não informado', count: 0, amount: 0, oldest: entry.date };
-      group.count += 1;
-      group.amount += entry.amount;
-      if (entry.date < group.oldest) group.oldest = entry.date;
-      groups.set(key, group);
-    });
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const list = [...groups.values()].sort((a, b) => b.amount - a.amount || a.oldest - b.oldest);
-    const total = list.reduce((sum, group) => sum + group.amount, 0);
-    elements.debtorsSubtitle.textContent = list.length
-      ? `${number.format(list.length)} endereço(s) devendo ${money.format(total)} no período. Quando o cliente pagar, troque a forma de pagamento na planilha e a venda sai desta lista.`
-      : 'Nenhuma venda Á RECEBER no período escolhido.';
-    elements.debtorsBody.replaceChildren();
-    if (!list.length) {
-      const row = elements.debtorsBody.insertRow();
-      const cell = row.insertCell();
-      cell.colSpan = 5;
-      cell.className = 'empty-row';
-      cell.textContent = 'Ninguém devendo nos filtros escolhidos.';
-      return;
-    }
-    list.forEach(group => {
-      const row = elements.debtorsBody.insertRow();
-      row.insertCell().textContent = group.label;
-      row.insertCell().textContent = number.format(group.count);
-      const amount = row.insertCell();
-      amount.className = 'amount';
-      amount.textContent = money.format(group.amount);
-      row.insertCell().textContent = group.oldest.toLocaleDateString('pt-BR');
-      const start = new Date(group.oldest);
-      start.setHours(0, 0, 0, 0);
-      const days = Math.max(0, Math.round((today - start) / 86400000));
-      const daysCell = row.insertCell();
-      daysCell.textContent = `${number.format(days)} ${days === 1 ? 'dia' : 'dias'}`;
-      if (days > 30) daysCell.className = 'sales-debtor-late';
-    });
-  }
-
   function joinWeekdayNames(days) {
     if (days.length < 2) return days[0] || '—';
     return `${days.slice(0, -1).join(', ')} e ${days[days.length - 1]}`;
@@ -6439,7 +6383,6 @@
         ? `Despesas lançadas, avisos pagos e notas de entrada. ${expenseParcelsError}`
         : 'Despesas lançadas aqui, avisos de contas pagos e parcelas das notas de entrada.';
     if (activeModule === 'expenses') renderExpenseReceipts(entries);
-    renderSalesDebtors(entries);
     renderSalesWeekdayAnalysis(entries);
     drawMonthly(entries);
     drawCategories(entries);
@@ -6457,6 +6400,7 @@
     document.getElementById('welcome').hidden = isSales;
     expense.subbar.hidden = isSales;
     elements.paymentFilterField.hidden = !isSales;
+    document.getElementById('salesReceivablesPanel').hidden = !isSales;
     if (!isSales) elements.paymentFilter.value = '';
     if (isSales) {
       expense.form.hidden = true;

@@ -601,6 +601,7 @@ footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8p
 .receivable-days.is-late { background: var(--amber-soft); color: var(--amber); }
 .receivable-days.is-very-late { background: var(--red-soft); color: var(--red); }
 .receivable-by small { display: block; color: var(--muted); font-size: 12px; }
+#receivablesSettledBody td.receivable-by { white-space: nowrap; }
 #receivablesOpenBody td:nth-child(3), #receivablesSettledBody td:nth-child(3) { min-width: 200px; white-space: normal; }
 #receivablesOpenBody tr.is-selected td { background: var(--gelo); }
 .closing-card { display: grid; gap: 16px; padding: 18px; border: 1px solid var(--line); border-left: 4px solid var(--amber); border-radius: var(--r-md); background: var(--surface); }
@@ -1070,8 +1071,6 @@ label.button:focus-within { outline: 2px solid var(--marinho); outline-offset: 2
 .expense-receipts-heading { margin: 6px 0 0; font-size: 16px; }
 
 /* Vendas: inadimplentes (Á RECEBER) */
-.sales-debtors { display: grid; gap: 12px; }
-.sales-debtor-late { color: #b42318; font-weight: 700; }
 /* Notas Fiscais > Emitidas: carta de correção */
 .fiscal-correction-rules { border: 1px solid var(--gelo); border-radius: 12px; padding: 10px 14px; margin-bottom: 12px; }
 .fiscal-correction-rules summary { cursor: pointer; font-weight: 700; }
