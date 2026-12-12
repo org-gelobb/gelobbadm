@@ -1086,3 +1086,36 @@ label.button:focus-within { outline: 2px solid var(--marinho); outline-offset: 2
 .fiscal-correction-history .text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .fiscal-correction-history .sales-actions-group { justify-content: flex-start; }
 .fiscal-correction-count { margin: -4px 0 0; text-align: right; font-size: 12px; color: var(--muted); }
+
+/* Pessoas: ficha única (dados, contratos e acesso ao app) */
+.account-form-grid > .full-width { grid-column: 1 / -1; }
+.persons-toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 12px 20px; margin: 0 0 12px; }
+.persons-toolbar .filter-field { flex: 1 1 260px; max-width: 420px; }
+.persons-check { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; color: var(--ink); font-size: 14px; font-weight: 600; }
+.person-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.person-access-state { margin: 0 0 12px; }
+#personDetailPanel .contract-subtabs { margin: 16px 0; }
+#personDetailPanel .contract-panel-heading h2 { margin-top: 12px; }
+
+.person-badges .contract-status { white-space: normal; }
+#personAccessBody > .account-user-actions, #appAccessPanel .account-notice + div { margin-top: 12px; }
+#personAccessBody .account-notice { margin-bottom: 12px; }
+@media (max-width: 700px) {
+  #personsList .account-user-heading h3 { flex: 1 1 100%; }
+  #personsList .person-badges { flex-basis: 100%; }
+  #personDetailPanel .contract-subtabs { flex-wrap: wrap; overflow-x: visible; }
+}
+
+/* Pessoas > Folha de ponto (somente consulta) */
+.person-timesheet { display: grid; gap: 12px; margin: 0 0 24px; }
+.person-timesheet h3 { font-size: 15px; }
+.person-timesheet-summary { margin: 0; color: var(--muted); font-size: 14px; font-weight: 600; }
+.person-ts-days { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 8px; }
+.person-ts-day { display: grid; gap: 2px; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface); }
+.person-ts-day strong { font-size: 13px; text-transform: capitalize; }
+.person-ts-day span { font-size: 12px; font-weight: 700; color: var(--muted); }
+.person-ts-day.present { background: #e3f4ec; border-color: #b9e2cd; }
+.person-ts-day.present span { color: #17704a; }
+.person-ts-day.absent { background: #fdecea; border-color: #f4c7c1; }
+.person-ts-day.absent span { color: #b42318; }
+#personPanelTimesheet .timesheet-controls { margin-bottom: 16px; }

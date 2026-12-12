@@ -114,7 +114,6 @@
     homePeople: document.getElementById('homePeopleButton'),
     peopleTimesheet: document.getElementById('peopleTimesheetButton'),
     homeSuppliers: document.getElementById('homeSuppliersButton'),
-    peopleContracts: document.getElementById('peopleContractsButton'),
     peopleAppAccess: document.getElementById('peopleAppAccessButton'),
     appAccessPage: document.getElementById('appAccessPage'),
     sidebarAppAccess: document.getElementById('sidebarAppAccess'),
@@ -133,7 +132,6 @@
     sidebarPeopleGroup: document.getElementById('sidebarPeopleGroup'),
     sidebarGestaoPessoas: document.getElementById('sidebarGestaoPessoas'),
     sidebarPonto: document.getElementById('sidebarPonto'),
-    sidebarCollaboratorContracts: document.getElementById('sidebarCollaboratorContracts'),
     sidebarSupplierGroup: document.getElementById('sidebarSupplierGroup'),
     sidebarSupplierContracts: document.getElementById('sidebarSupplierContracts'),
     sidebarContratos: document.getElementById('sidebarContratos'),
@@ -180,7 +178,6 @@
     contractsPage: document.getElementById('contractsPage'),
     contractsHeading: document.getElementById('contractsHeading'),
     contractsDescription: document.getElementById('contractsDescription'),
-    collaboratorContractsTab: document.getElementById('collaboratorContractsTab'),
     supplierContractsTab: document.getElementById('supplierContractsTab'),
     collaboratorContractsPanel: document.getElementById('collaboratorContractsPanel'),
     supplierContractsPanel: document.getElementById('supplierContractsPanel'),
@@ -217,7 +214,10 @@
     paymentFrequencyField: document.getElementById('paymentFrequencyField'),
     contractNotes: document.getElementById('contractNotes'),
     collaboratorFields: document.getElementById('collaboratorFields'),
-    collaboratorBirthDate: document.getElementById('collaboratorBirthDate'),
+    collaboratorPerson: document.getElementById('collaboratorPerson'),
+    sidebarPersons: document.getElementById('sidebarPersons'),
+    peoplePersons: document.getElementById('peoplePersonsButton'),
+    personsPage: document.getElementById('personsPage'),
     supplierFields: document.getElementById('supplierFields'),
     contractFiles: document.getElementById('contractFiles'),
     contractFileList: document.getElementById('contractFileList'),
@@ -266,29 +266,7 @@
   let expenseLinkedBills = new Set();
   let expenseParcelsError = '';
   const contractRecords = {
-    collaborators: [{
-      id: 'demo-collaborator-timesheet',
-      isDemo: true,
-      status: 'active',
-      natureLabel: 'CLT (teste)',
-      startDate: '2026-01-01',
-      endDate: '',
-      amount: 0,
-      compensationType: 'monthly',
-      paymentSchedule: 'monthly',
-      workload: '40 horas semanais',
-      paymentFrequencyLabel: '',
-      notes: 'Registro de demonstração com dados fictícios; não representa um contrato real.',
-      party: {
-        name: 'Colaborador de teste',
-        document: '000.000.000-00',
-        role: 'Assistente de demonstração',
-        department: 'Teste',
-        email: 'colaborador.teste@example.invalid',
-        phone: ''
-      },
-      files: []
-    }],
+    collaborators: [],
     suppliers: []
   };
   const contractDrafts = { collaborators: null, suppliers: null };
@@ -494,7 +472,7 @@
     }
 
     if (area === 'people') {
-      contractRecords.collaborators = await Promise.all((data.payload.contracts || []).map(hydrateContract));
+      contractRecords.collaborators = (await Promise.all((data.payload.contracts || []).map(hydrateContract))).map(attachParty);
       monthlyTimesheets.clear();
       for (const [key, timesheet] of data.payload.timesheets || []) {
         monthlyTimesheets.set(key, {
@@ -514,7 +492,7 @@
 
   async function loadDashboardData() {
     const areas = ['finance', 'people', 'suppliers'].filter(hasPermission);
-    await Promise.all(areas.map(loadDashboardArea));
+    await Promise.all([...areas.map(loadDashboardArea), loadPeople()]);
     if (hasPermission('finance')) {
       await loadBills();
       loadExpenseParcels();
@@ -1294,7 +1272,7 @@
   function showPlaceholder(section) {
     const requiredArea = section === 'invoice'
       ? 'invoice'
-      : ['timesheet', 'payroll', 'collaboratorContracts'].includes(section)
+      : ['timesheet', 'payroll'].includes(section)
         ? 'people'
         : ['supplierContracts', 'contracts'].includes(section)
           ? 'suppliers'
@@ -1313,27 +1291,17 @@
     if (section === 'invoice') setInvoiceTab('issued');
     elements.timesheetPage.hidden = section !== 'timesheet';
     elements.payrollPage.hidden = section !== 'payroll';
-    const contractCategory = section === 'collaboratorContracts'
-      ? 'collaborators'
-      : section === 'supplierContracts' || section === 'contracts'
-        ? 'suppliers'
-        : null;
+    const contractCategory = section === 'supplierContracts' || section === 'contracts'
+      ? 'suppliers'
+      : null;
     elements.contractsPage.hidden = !contractCategory;
     elements.home.hidden = false;
     setSidebarSelection(section);
     setError('');
     if (contractCategory) {
       setContractCategory(contractCategory);
-      const isCollaborator = contractCategory === 'collaborators';
-      elements.contractsHeading.textContent = isCollaborator
-        ? 'Contratos de colaboradores'
-        : 'Gestão de fornecedores';
-      elements.contractsDescription.textContent = isCollaborator
-        ? 'Consulte e gerencie contratos de colaboradores.'
-        : 'Consulte e gerencie contratos de fornecedores.';
-      elements.collaboratorContractsTab.hidden = !isCollaborator;
-      elements.supplierContractsTab.hidden = isCollaborator;
-      elements.collaboratorContractsTab.textContent = 'Contratos';
+      elements.contractsHeading.textContent = 'Gestão de fornecedores';
+      elements.contractsDescription.textContent = 'Consulte e gerencie contratos de fornecedores.';
       elements.supplierContractsTab.textContent = 'Contratos';
       renderContractRecords();
     }
@@ -1370,7 +1338,7 @@
     people: ['Gestão de pessoas'],
     timesheet: ['Gestão de pessoas', 'Folha de ponto'],
     payroll: ['Gestão de pessoas', 'Folha de pagamentos'],
-    collaboratorContracts: ['Gestão de pessoas', 'Contratos de colaboradores'],
+    persons: ['Gestão de pessoas', 'Pessoas'],
     appAccess: ['Gestão de pessoas', 'Acessos ao app'],
     supplierManagement: ['Gestão de fornecedores'],
     supplierContracts: ['Gestão de fornecedores', 'Contratos'],
@@ -1437,10 +1405,34 @@
       payment: document.getElementById('salesEditPayment'),
       notes: document.getElementById('salesEditNotes')
     },
-    employeeForm: document.getElementById('salesEmployeeForm'),
-    employeeName: document.getElementById('salesEmployeeName'),
-    employeePin: document.getElementById('salesEmployeePin'),
     employeeStatus: document.getElementById('salesEmployeeStatus'),
+    personsStatus: document.getElementById('personsStatus'),
+    personsList: document.getElementById('personsList'),
+    personsSearch: document.getElementById('personsSearch'),
+    personsShowArchived: document.getElementById('personsShowArchived'),
+    personsCount: document.getElementById('personsCount'),
+    personsListPanel: document.getElementById('personsListPanel'),
+    personDetail: document.getElementById('personDetailPanel'),
+    personNewButton: document.getElementById('personNewButton'),
+    personActionStatus: document.getElementById('personActionStatus'),
+    personFormStatus: document.getElementById('personFormStatus'),
+    personForm: document.getElementById('personForm'),
+    personSaveButton: document.getElementById('personSaveButton'),
+    personFields: {
+      name: document.getElementById('personName'),
+      document: document.getElementById('personDocument'),
+      birthDate: document.getElementById('personBirthDate'),
+      phone: document.getElementById('personPhone'),
+      email: document.getElementById('personEmail')
+    },
+    personTabContracts: document.getElementById('personTabContracts'),
+    personTabAccess: document.getElementById('personTabAccess'),
+    personTabTimesheet: document.getElementById('personTabTimesheet'),
+    personTimesheetMonth: document.getElementById('personTimesheetMonth'),
+    personTimesheetBody: document.getElementById('personTimesheetBody'),
+    personArchiveButton: document.getElementById('personArchiveButton'),
+    personDeleteButton: document.getElementById('personDeleteButton'),
+    personAccessBody: document.getElementById('personAccessBody'),
     employeeList: document.getElementById('salesEmployeeList'),
     employeeCount: document.getElementById('salesEmployeesCount'),
     closingTab: document.getElementById('salesClosingTab'),
@@ -1454,7 +1446,6 @@
     pendingDays: document.getElementById('salesClosingPendingDays')
   };
   let salesAppSales = [];
-  let salesAppEmployees = [];
   let editingSaleId = null;
 
   async function salesAdminRequest(method, query, payload) {
@@ -1643,6 +1634,7 @@
     const field = salesApp.edit;
     field.date.value = sale.saleDate;
     field.seller.value = sale.sellerName;
+    field.seller.readOnly = Boolean(sale.employeeId);
     field.address.value = sale.address;
     field.iceQty.value = sale.iceQty || '';
     field.iceUnit.value = sale.iceQty ? sale.iceUnit : '';
@@ -2204,65 +2196,487 @@
     loadReceivables();
   });
 
-  // Funcionários
-  async function loadSalesEmployees() {
-    salesApp.employeeList.replaceChildren();
-    const loading = document.createElement('p');
-    loading.className = 'contract-empty';
-    loading.textContent = 'Carregando…';
-    salesApp.employeeList.append(loading);
-    try {
-      const result = await salesAdminRequest('GET', '?view=employees');
-      salesAppEmployees = result.employees;
-      renderSalesEmployees();
-    } catch (error) {
-      salesAppEmployees = [];
-      salesApp.employeeCount.textContent = '—';
-      loading.textContent = error.message;
-    }
+  // ---------- Pessoas: cadastro único (dados, contratos e acesso ao app) ----------
+  let peopleRecords = [];
+  const peopleById = new Map();
+  let selectedPersonId = null;
+  let creatingPerson = false;
+  let personTab = 'data';
+
+  function formatDocument(value) {
+    const digits = String(value || '').replace(/\D/g, '');
+    if (digits.length === 11) return digits.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, '$1.$2.$3-$4');
+    if (digits.length === 14) return digits.replace(/(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})/, '$1.$2.$3/$4-$5');
+    return digits;
   }
 
-  function renderSalesEmployees() {
-    const active = salesAppEmployees.filter(employee => employee.active).length;
-    salesApp.employeeCount.textContent = `${active} ${active === 1 ? 'ativo' : 'ativos'}`;
-    salesApp.employeeList.replaceChildren();
-    if (salesAppEmployees.length === 0) {
+  function plainText(value) {
+    return String(value || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLocaleLowerCase('pt-BR');
+  }
+
+  // O contrato de colaborador guarda só personId, cargo e departamento. "party" é lido da Pessoa,
+  // não é gravado (não enumerável) e mantém o resto da tela funcionando sem copiar dados.
+  function attachParty(contract) {
+    Object.defineProperty(contract, 'party', {
+      configurable: true,
+      enumerable: false,
+      get() {
+        const person = peopleById.get(contract.personId);
+        return {
+          name: person ? person.name : 'Pessoa não encontrada',
+          document: person ? formatDocument(person.document) : '',
+          email: person ? person.email : '',
+          phone: person ? person.phone : '',
+          birthDate: person && person.birthDate ? person.birthDate : '',
+          role: contract.role || '',
+          department: contract.department || ''
+        };
+      }
+    });
+    return contract;
+  }
+
+  async function loadPeople() {
+    if (!hasPermission('people')) return;
+    try {
+      const result = await salesAdminRequest('GET', '?view=people');
+      peopleRecords = Array.isArray(result.people) ? result.people : [];
+      peopleById.clear();
+      peopleRecords.forEach(person => peopleById.set(person.id, person));
+    } catch (error) {
+      salesStatusMessage(salesApp.personsStatus, error instanceof Error ? error.message : 'Não foi possível carregar as pessoas.');
+    }
+    fillPersonSelect();
+    renderPersons();
+    renderSalesEmployees();
+    if (selectedPersonId && !salesApp.personDetail.hidden) renderPersonContracts();
+  }
+
+  // Lista de pessoas do formulário de contrato (arquivadas só se for a do contrato aberto).
+  function fillPersonSelect(selectedId) {
+    const select = elements.collaboratorPerson;
+    const keep = selectedId !== undefined ? selectedId : select.value;
+    select.replaceChildren();
+    const placeholder = document.createElement('option');
+    placeholder.value = '';
+    placeholder.textContent = 'Selecione a pessoa';
+    select.append(placeholder);
+    peopleRecords
+      .filter(person => !person.archived || person.id === keep)
+      .forEach(person => {
+        const option = document.createElement('option');
+        option.value = person.id;
+        option.textContent = `${person.name} — ${formatDocument(person.document)}`;
+        select.append(option);
+      });
+    select.value = [...select.options].some(option => option.value === keep) ? keep : '';
+  }
+
+  function personContracts(personId) {
+    return contractRecords.collaborators.filter(contract => contract.personId === personId);
+  }
+
+  function personBadge(text, kind = '') {
+    const badge = document.createElement('span');
+    badge.className = `contract-status ${kind}`.trim();
+    badge.textContent = text;
+    return badge;
+  }
+
+  function personBadges(person) {
+    const today = todayDateValue();
+    const contracts = personContracts(person.id);
+    const hasActive = contracts.some(contract => getContractState(contract, today) === 'active');
+    const badges = [];
+    if (person.archived) badges.push(personBadge('Arquivada', 'ended'));
+    else if (hasActive) badges.push(personBadge('Contrato vigente'));
+    else badges.push(personBadge(contracts.length ? 'Sem contrato vigente' : 'Sem contrato', 'scheduled'));
+    if (person.access) {
+      badges.push(person.access.locked ? personBadge('Acesso bloqueado', 'suspended')
+        : person.access.active ? personBadge('Tem acesso ao app') : personBadge('Acesso desativado', 'ended'));
+      // Contrato vencido ou encerrado: o acesso nunca é desativado sozinho, então avisamos.
+      if (person.access.active && !person.archived && contracts.length && !hasActive) {
+        badges.push(personBadge('Acesso ativo sem contrato vigente', 'suspended'));
+      }
+    }
+    return badges;
+  }
+
+  function renderPersons() {
+    if (!salesApp.personsList) return;
+    const query = plainText(salesApp.personsSearch.value).trim();
+    const queryDigits = query.replace(/\D/g, '');
+    const showArchived = salesApp.personsShowArchived.checked;
+    const list = peopleRecords.filter(person => {
+      if (person.archived && !showArchived) return false;
+      if (!query) return true;
+      return plainText(person.name).includes(query) || (queryDigits.length >= 3 && person.document.includes(queryDigits));
+    });
+    const activeCount = peopleRecords.filter(person => !person.archived).length;
+    salesApp.personsCount.textContent = `${activeCount} ${activeCount === 1 ? 'pessoa' : 'pessoas'}`;
+    salesApp.personsList.replaceChildren();
+    if (!list.length) {
       const empty = document.createElement('p');
       empty.className = 'contract-empty';
-      empty.textContent = 'Nenhum funcionário cadastrado ainda.';
-      salesApp.employeeList.append(empty);
+      empty.textContent = peopleRecords.length ? 'Nenhuma pessoa encontrada. Limpe a busca ou marque "Mostrar arquivadas".' : 'Nenhuma pessoa cadastrada ainda. Use "Nova pessoa".';
+      salesApp.personsList.append(empty);
       return;
     }
-    salesAppEmployees.forEach(employee => {
+    list.forEach(person => {
       const item = document.createElement('div');
       item.className = 'account-user';
       const heading = document.createElement('div');
       heading.className = 'account-user-heading';
       const title = document.createElement('h3');
-      title.textContent = employee.name;
-      const state = document.createElement('span');
-      state.className = `contract-status ${employee.active ? '' : 'ended'}`.trim();
-      state.textContent = employee.locked ? 'Bloqueado (PIN errado)' : employee.active ? 'Ativo' : 'Desativado';
-      if (employee.locked) state.className = 'contract-status suspended';
+      title.textContent = person.name;
+      const documentLabel = document.createElement('span');
+      documentLabel.textContent = formatDocument(person.document);
+      const badges = document.createElement('div');
+      badges.className = 'person-badges';
+      badges.append(...personBadges(person));
+      const open = document.createElement('button');
+      open.type = 'button';
+      open.className = 'contract-edit-button';
+      open.dataset.personOpen = person.id;
+      open.textContent = 'Abrir ficha';
+      open.setAttribute('aria-label', `Abrir ficha de ${person.name}`);
+      heading.append(title, documentLabel, badges, open);
+      item.append(heading);
+      salesApp.personsList.append(item);
+    });
+  }
+
+  function setPersonTab(tab) {
+    personTab = tab;
+    document.querySelectorAll('[data-person-tab]').forEach(button => {
+      button.setAttribute('aria-selected', String(button.dataset.personTab === tab));
+    });
+    document.querySelectorAll('[data-person-panel]').forEach(panel => {
+      panel.hidden = panel.dataset.personPanel !== tab;
+    });
+    if (tab === 'contracts' && selectedPersonId) {
+      setContractCategory('collaborators');
+      renderPersonContracts();
+    }
+    if (tab === 'timesheet') renderPersonTimesheet();
+  }
+
+  function showPersonList() {
+    if (activeContractCategory === 'collaborators' && !elements.contractFormCard.hidden) closeContractForm();
+    selectedPersonId = null;
+    creatingPerson = false;
+    salesApp.personDetail.hidden = true;
+    salesApp.personsListPanel.hidden = false;
+    salesApp.personNewButton.hidden = false;
+    renderPersons();
+  }
+
+  function openPerson(id, tab = 'data') {
+    if (activeContractCategory === 'collaborators' && !elements.contractFormCard.hidden) closeContractForm();
+    selectedPersonId = id;
+    creatingPerson = false;
+    salesApp.personsListPanel.hidden = true;
+    salesApp.personNewButton.hidden = true;
+    salesApp.personDetail.hidden = false;
+    salesApp.personActionStatus.textContent = '';
+    salesApp.personFormStatus.textContent = '';
+    renderPersonDetail();
+    setPersonTab(tab);
+    document.getElementById('personDetailHeading').focus();
+  }
+
+  function openNewPerson() {
+    selectedPersonId = null;
+    creatingPerson = true;
+    salesApp.personsListPanel.hidden = true;
+    salesApp.personNewButton.hidden = true;
+    salesApp.personDetail.hidden = false;
+    salesApp.personActionStatus.textContent = '';
+    salesApp.personFormStatus.textContent = '';
+    renderPersonDetail();
+    setPersonTab('data');
+    salesApp.personFields.name.focus();
+  }
+
+  function renderPersonDetail() {
+    const person = creatingPerson ? null : peopleById.get(selectedPersonId);
+    if (!creatingPerson && !person) {
+      showPersonList();
+      return;
+    }
+    const fields = salesApp.personFields;
+    document.getElementById('personDetailHeading').textContent = person ? person.name : 'Nova pessoa';
+    document.getElementById('personDetailSub').textContent = person
+      ? `${formatDocument(person.document)}${person.archived ? ' · Arquivada' : ''}`
+      : 'Preencha os dados. Depois de salvar você poderá cadastrar contratos e liberar o acesso ao app.';
+    if (document.activeElement !== fields.name || !person) {
+      fields.name.value = person ? person.name : '';
+      fields.document.value = person ? formatDocument(person.document) : '';
+      fields.birthDate.value = person && person.birthDate ? person.birthDate : '';
+      fields.phone.value = person ? person.phone : '';
+      fields.email.value = person ? person.email : '';
+    }
+    document.querySelector('#personDetailPanel .contract-subtabs').hidden = creatingPerson;
+    salesApp.personTabContracts.hidden = creatingPerson;
+    salesApp.personTabTimesheet.hidden = creatingPerson;
+    salesApp.personTabAccess.hidden = creatingPerson;
+    salesApp.personArchiveButton.hidden = creatingPerson;
+    salesApp.personDeleteButton.hidden = creatingPerson;
+    if (person) {
+      salesApp.personArchiveButton.textContent = person.archived ? 'Desarquivar' : 'Arquivar';
+      renderPersonAccess(person);
+      renderPersonContracts();
+      renderPersonTimesheet();
+    }
+  }
+
+  // Contratos da pessoa: o painel de contratos de colaboradores mora dentro da ficha.
+  function renderPersonContracts() {
+    const person = peopleById.get(selectedPersonId);
+    elements.addCollaboratorContract.disabled = !person || person.archived;
+    elements.addCollaboratorContract.title = person && person.archived ? 'Desarquive a pessoa para cadastrar contratos.' : '';
+    renderContractRecords();
+  }
+
+  function personTimesheetKey(contractId, month) {
+    return `${contractId}|${month}`;
+  }
+
+  // Folha de ponto da pessoa no mês (somente consulta). Marcar o ponto continua na aba Folha de ponto.
+  function renderPersonTimesheet() {
+    const body = salesApp.personTimesheetBody;
+    body.replaceChildren();
+    const person = peopleById.get(selectedPersonId);
+    if (!person) return;
+    if (!salesApp.personTimesheetMonth.value) salesApp.personTimesheetMonth.value = todayDateValue().slice(0, 7);
+    const month = salesApp.personTimesheetMonth.value;
+    const note = text => {
+      const element = document.createElement('p');
+      element.className = 'contract-empty';
+      element.textContent = text;
+      return element;
+    };
+    if (!/^\d{4}-\d{2}$/.test(month)) {
+      body.append(note('Escolha o mês de referência.'));
+      return;
+    }
+    const contracts = getCollaboratorsForMonth(month).filter(contract => contract.personId === person.id);
+    if (!contracts.length) {
+      body.append(note(`${person.name} não tem contrato vigente neste mês, então não há folha de ponto.`));
+      return;
+    }
+    const [year, monthNumber] = month.split('-').map(Number);
+    const lastDay = new Date(year, monthNumber, 0).getDate();
+    const statusLabels = { present: 'Presente', absent: 'Ausente', none: 'Sem marcação' };
+    contracts.forEach(contract => {
+      const section = document.createElement('section');
+      section.className = 'person-timesheet';
+      const heading = document.createElement('h3');
+      heading.textContent = `${contract.role || 'Sem cargo'} · ${contract.natureLabel}`;
+      const counts = getPayrollAttendance(contract, month);
+      const summary = document.createElement('p');
+      summary.className = 'person-timesheet-summary';
+      summary.textContent = `Presenças: ${counts.present} · Faltas: ${counts.absent} · Sem marcação: ${counts.unmarked}`;
+      const attendance = (monthlyTimesheets.get(personTimesheetKey(contract.id, month)) || { attendance: {} }).attendance;
+      const contractEnd = contract.termination?.date || contract.endDate || '9999-12-31';
+      const days = document.createElement('div');
+      days.className = 'person-ts-days';
+      for (let day = 1; day <= lastDay; day += 1) {
+        const date = `${month}-${String(day).padStart(2, '0')}`;
+        if (date < contract.startDate || date > contractEnd) continue;
+        const status = attendance[date] === 'present' || attendance[date] === 'absent' ? attendance[date] : 'none';
+        const weekday = new Intl.DateTimeFormat('pt-BR', { weekday: 'short' }).format(new Date(year, monthNumber - 1, day));
+        const tile = document.createElement('div');
+        tile.className = `person-ts-day ${status}`;
+        const number = document.createElement('strong');
+        number.textContent = `${String(day).padStart(2, '0')} · ${weekday.replace('.', '')}`;
+        const label = document.createElement('span');
+        label.textContent = statusLabels[status];
+        tile.append(number, label);
+        days.append(tile);
+      }
+      const open = document.createElement('button');
+      open.type = 'button';
+      open.className = 'button';
+      open.dataset.personTimesheetOpen = contract.id;
+      open.textContent = 'Abrir na Folha de ponto para marcar';
+      section.append(heading, summary, days, open);
+      body.append(section);
+    });
+  }
+
+  function renderPersonAccess(person) {
+    const body = salesApp.personAccessBody;
+    body.replaceChildren();
+    const isAdmin = Boolean(currentUser && currentUser.isAdmin);
+    const paragraph = text => {
+      const element = document.createElement('p');
+      element.className = 'account-notice';
+      element.textContent = text;
+      return element;
+    };
+    const access = person.access;
+    if (!isAdmin) {
+      body.append(paragraph(access
+        ? `${person.name} ${access.active ? 'tem acesso ao app de vendas.' : 'tem o acesso ao app desativado.'} Somente administradores gerenciam o acesso.`
+        : `${person.name} não tem acesso ao app de vendas. Somente administradores liberam o acesso.`));
+      return;
+    }
+    if (!access) {
+      body.append(paragraph(person.archived
+        ? 'Esta pessoa está arquivada. Desarquive antes de liberar o acesso ao app.'
+        : 'Esta pessoa ainda não tem acesso ao app de vendas. No app ela aparece pelo primeiro nome (com a inicial do sobrenome se houver outro igual).'));
+      if (person.archived) return;
+      const form = document.createElement('form');
+      form.className = 'account-form';
+      form.noValidate = true;
+      const label = document.createElement('label');
+      label.className = 'account-field';
+      label.htmlFor = 'personAccessPin';
+      label.append('PIN (4 a 6 números)');
+      const input = document.createElement('input');
+      input.id = 'personAccessPin';
+      input.type = 'text';
+      input.inputMode = 'numeric';
+      input.maxLength = 6;
+      input.autocomplete = 'off';
+      label.append(input);
+      const hint = paragraph('Anote o PIN e entregue à pessoa. Por segurança, ele não fica visível depois.');
+      const status = document.createElement('p');
+      status.className = 'account-status';
+      status.setAttribute('role', 'status');
+      status.setAttribute('aria-live', 'polite');
+      const submit = document.createElement('button');
+      submit.type = 'submit';
+      submit.className = 'button button-primary';
+      submit.textContent = 'Liberar acesso';
+      const wrap = document.createElement('div');
+      wrap.append(submit);
+      form.append(label, hint, status, wrap);
+      form.addEventListener('submit', async event => {
+        event.preventDefault();
+        const pin = input.value.trim();
+        if (!/^\d{4,6}$/.test(pin)) {
+          salesStatusMessage(status, 'O PIN deve ter de 4 a 6 números.');
+          input.focus();
+          return;
+        }
+        submit.disabled = true;
+        try {
+          await salesAdminRequest('POST', '', { action: 'grantAccess', personId: person.id, pin });
+          await loadPeople();
+          renderPersonDetail();
+          salesStatusMessage(salesApp.personActionStatus, `Acesso liberado para ${person.name}. Já pode entrar no app com o PIN informado.`, true);
+        } catch (error) {
+          submit.disabled = false;
+          salesStatusMessage(status, error instanceof Error ? error.message : 'Não foi possível liberar o acesso.');
+        }
+      });
+      body.append(form);
+      return;
+    }
+    const state = document.createElement('p');
+    state.className = 'person-access-state';
+    state.append(access.locked ? personBadge('Bloqueado por PIN errado: redefina o PIN para liberar', 'suspended') : access.active ? personBadge('Ativo') : personBadge('Desativado', 'ended'));
+    body.append(state);
+    body.append(paragraph(`No app aparece como "${access.displayName}". O nome vem do cadastro da pessoa: se outra pessoa com acesso tiver o mesmo primeiro nome, o app mostra a inicial do sobrenome.`));
+    const actions = document.createElement('div');
+    actions.className = 'account-user-actions';
+    [['Redefinir PIN', 'pin', false], [access.active ? 'Desativar acesso' : 'Reativar acesso', 'toggle', false]].forEach(([label, action]) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'contract-edit-button';
+      button.dataset.accessAction = action;
+      button.dataset.accessPerson = person.id;
+      button.textContent = label;
+      button.disabled = action === 'toggle' && person.archived && !access.active;
+      actions.append(button);
+    });
+    body.append(actions);
+  }
+
+  // Ações de acesso (PIN, ativar/desativar) usadas pela ficha e pela tela "Acessos ao app".
+  async function runAccessAction(personId, action, button, statusElement) {
+    const person = peopleById.get(personId);
+    if (!person || !person.access) return;
+    let payload;
+    let success;
+    if (action === 'pin') {
+      const pin = await askEmployeeValue({
+        title: 'Redefinir PIN',
+        description: person.name,
+        label: 'Novo PIN (4 a 6 números)',
+        submitLabel: 'Redefinir PIN',
+        inputMode: 'numeric',
+        maxLength: 6,
+        validate: value => /^\d{4,6}$/.test(value) ? '' : 'O PIN deve ter de 4 a 6 números.'
+      });
+      if (pin === null) return;
+      payload = { action: 'updateAccess', id: person.access.id, pin };
+      success = `PIN de ${person.name} redefinido. A pessoa precisará entrar de novo no app.`;
+    } else {
+      const deactivating = person.access.active;
+      if (deactivating && !window.confirm(`Desativar o acesso de ${person.name}? Sai do app na hora e não consegue mais entrar.`)) return;
+      payload = { action: 'updateAccess', id: person.access.id, active: !deactivating };
+      success = deactivating ? `Acesso de ${person.name} desativado.` : `Acesso de ${person.name} reativado.`;
+    }
+    button.disabled = true;
+    try {
+      await salesAdminRequest('POST', '', payload);
+      await loadPeople();
+      if (!salesApp.personDetail.hidden) renderPersonDetail();
+      salesStatusMessage(statusElement, success, true);
+    } catch (error) {
+      button.disabled = false;
+      salesStatusMessage(statusElement, error instanceof Error ? error.message : 'Não foi possível concluir a operação.');
+    }
+  }
+
+  async function loadSalesEmployees() {
+    await loadPeople();
+  }
+
+  // Tela "Acessos ao app": só consulta e manutenção. O cadastro do acesso é feito na ficha da pessoa.
+  function renderSalesEmployees() {
+    if (!salesApp.employeeList) return;
+    const withAccess = peopleRecords.filter(person => person.access);
+    const active = withAccess.filter(person => person.access.active).length;
+    const locked = withAccess.filter(person => person.access.active && person.access.locked).length;
+    salesApp.employeeCount.textContent = `${active} ${active === 1 ? 'ativo' : 'ativos'}${locked ? ` (${locked} bloqueado${locked === 1 ? '' : 's'})` : ''}`;
+    salesApp.employeeList.replaceChildren();
+    if (!withAccess.length) {
+      const empty = document.createElement('p');
+      empty.className = 'contract-empty';
+      empty.textContent = 'Nenhuma pessoa tem acesso ao app ainda.';
+      salesApp.employeeList.append(empty);
+      return;
+    }
+    withAccess.forEach(person => {
+      const item = document.createElement('div');
+      item.className = 'account-user';
+      const heading = document.createElement('div');
+      heading.className = 'account-user-heading';
+      const title = document.createElement('h3');
+      title.textContent = person.access.displayName;
+      const full = document.createElement('span');
+      full.textContent = person.name;
+      const state = personBadge(
+        person.access.locked ? 'Bloqueado (PIN errado)' : person.access.active ? 'Ativo' : 'Desativado',
+        person.access.locked ? 'suspended' : person.access.active ? '' : 'ended'
+      );
       const actions = document.createElement('div');
       actions.className = 'account-user-actions';
-      const buttons = [
-        ['Redefinir PIN', 'pin', false],
-        ['Renomear', 'rename', false],
-        [employee.active ? 'Desativar' : 'Reativar', 'toggle', false],
-        ['Excluir', 'delete', true]
-      ];
-      buttons.forEach(([label, action, danger]) => {
+      [['Redefinir PIN', 'pin'], [person.access.active ? 'Desativar' : 'Reativar', 'toggle'], ['Abrir ficha', 'open']].forEach(([label, action]) => {
         const button = document.createElement('button');
         button.type = 'button';
-        button.className = danger ? 'contract-end-button' : 'contract-edit-button';
+        button.className = 'contract-edit-button';
         button.dataset.employeeAction = action;
-        button.dataset.employeeId = employee.id;
+        button.dataset.personId = person.id;
         button.textContent = label;
-        button.setAttribute('aria-label', action === 'pin' ? `${label} de ${employee.name}` : `${label} ${employee.name}`);
+        button.setAttribute('aria-label', action === 'toggle' ? `${label} acesso de ${person.name}` : `${label} de ${person.name}`);
         actions.append(button);
       });
-      heading.append(title, state, actions);
+      heading.append(title, full, state, actions);
       item.append(heading);
       salesApp.employeeList.append(item);
     });
@@ -2314,85 +2728,124 @@
     });
   }
 
-  salesApp.employeeList.addEventListener('click', async event => {
+  salesApp.employeeList.addEventListener('click', event => {
     const button = event.target.closest('[data-employee-action]');
     if (!button) return;
-    const employee = salesAppEmployees.find(entry => entry.id === button.dataset.employeeId);
-    if (!employee) return;
     const action = button.dataset.employeeAction;
-    let payload;
-    let success;
-    if (action === 'pin') {
-      const pin = await askEmployeeValue({
-        title: 'Redefinir PIN',
-        description: employee.name,
-        label: 'Novo PIN (4 a 6 números)',
-        submitLabel: 'Redefinir PIN',
-        inputMode: 'numeric',
-        maxLength: 6,
-        validate: value => /^\d{4,6}$/.test(value) ? '' : 'O PIN deve ter de 4 a 6 números.'
-      });
-      if (pin === null) return;
-      payload = { action: 'updateEmployee', id: employee.id, pin };
-      success = `PIN de ${employee.name} redefinido. Ele precisará entrar de novo no app.`;
-    } else if (action === 'rename') {
-      const name = await askEmployeeValue({
-        title: 'Renomear funcionário',
-        description: 'O novo nome aparece no app e nas próximas vendas da planilha.',
-        label: 'Nome',
-        submitLabel: 'Salvar nome',
-        value: employee.name,
-        maxLength: 40,
-        validate: value => value.length < 2 || value.length > 40 ? 'O nome deve ter de 2 a 40 caracteres.' : ''
-      });
-      if (name === null || name === employee.name) return;
-      payload = { action: 'updateEmployee', id: employee.id, name };
-      success = 'Nome atualizado.';
-    } else if (action === 'toggle') {
-      if (employee.active && !window.confirm(`Desativar ${employee.name}? Ele sai do app na hora e não consegue mais entrar.`)) return;
-      payload = { action: 'updateEmployee', id: employee.id, active: !employee.active };
-      success = employee.active ? `${employee.name} foi desativado.` : `${employee.name} foi reativado.`;
-    } else {
-      if (!window.confirm(`Excluir ${employee.name}? As vendas já registradas continuam com o nome dele.`)) return;
-      payload = { action: 'deleteEmployee', id: employee.id };
-      success = `${employee.name} foi excluído.`;
+    if (action === 'open') {
+      showPersons();
+      openPerson(button.dataset.personId, 'access');
+      return;
     }
-    button.disabled = true;
+    runAccessAction(button.dataset.personId, action, button, salesApp.employeeStatus);
+  });
+
+  document.getElementById('appAccessGoPersons').addEventListener('click', showPersons);
+
+  salesApp.personsList.addEventListener('click', event => {
+    const button = event.target.closest('[data-person-open]');
+    if (button) openPerson(button.dataset.personOpen);
+  });
+  salesApp.personsSearch.addEventListener('input', renderPersons);
+  salesApp.personsShowArchived.addEventListener('change', renderPersons);
+  salesApp.personNewButton.addEventListener('click', openNewPerson);
+  document.getElementById('personBackButton').addEventListener('click', showPersonList);
+  document.querySelectorAll('[data-person-tab]').forEach(button => {
+    button.addEventListener('click', () => setPersonTab(button.dataset.personTab));
+  });
+
+  salesApp.personAccessBody.addEventListener('click', event => {
+    const button = event.target.closest('[data-access-action]');
+    if (button) runAccessAction(button.dataset.accessPerson, button.dataset.accessAction, button, salesApp.personActionStatus);
+  });
+
+  salesApp.personTimesheetMonth.addEventListener('change', renderPersonTimesheet);
+  salesApp.personTimesheetBody.addEventListener('click', event => {
+    const button = event.target.closest('[data-person-timesheet-open]');
+    if (!button) return;
+    const month = salesApp.personTimesheetMonth.value;
+    showPlaceholder('timesheet');
+    elements.timesheetMonth.value = month;
+    renderTimesheetPage();
+    elements.timesheetEmployee.value = button.dataset.personTimesheetOpen;
+    elements.timesheetEmployee.dispatchEvent(new Event('change'));
+  });
+
+  salesApp.personForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    const fields = salesApp.personFields;
+    const name = fields.name.value.trim();
+    const documentDigits = fields.document.value.replace(/\D/g, '');
+    if (name.length < 2) {
+      salesStatusMessage(salesApp.personFormStatus, 'Informe o nome completo da pessoa.');
+      fields.name.focus();
+      return;
+    }
+    if ((documentDigits.length !== 11 && documentDigits.length !== 14) || /^(\d)\1+$/.test(documentDigits)) {
+      salesStatusMessage(salesApp.personFormStatus, 'Informe um CPF (11 números) ou CNPJ (14 números).');
+      fields.document.focus();
+      return;
+    }
+    const payload = {
+      name,
+      document: documentDigits,
+      birthDate: fields.birthDate.value || null,
+      phone: fields.phone.value.trim(),
+      email: fields.email.value.trim()
+    };
+    salesApp.personSaveButton.disabled = true;
     try {
-      await salesAdminRequest('POST', '', payload);
-      salesStatusMessage(salesApp.employeeStatus, success, true);
-      await loadSalesEmployees();
+      const result = await salesAdminRequest('POST', '', creatingPerson
+        ? { action: 'createPerson', ...payload }
+        : { action: 'updatePerson', id: selectedPersonId, ...payload });
+      await loadPeople();
+      if (creatingPerson) {
+        openPerson(result.person.id);
+        salesStatusMessage(salesApp.personActionStatus, `${name} cadastrada. Agora você pode cadastrar contratos e liberar o acesso ao app.`, true);
+      } else {
+        renderPersonDetail();
+        salesApp.personActionStatus.textContent = '';
+        salesStatusMessage(salesApp.personFormStatus, 'Dados salvos.', true);
+      }
     } catch (error) {
-      button.disabled = false;
-      salesStatusMessage(salesApp.employeeStatus, error.message);
+      salesStatusMessage(salesApp.personFormStatus, error instanceof Error ? error.message : 'Não foi possível salvar.');
+    } finally {
+      salesApp.personSaveButton.disabled = false;
     }
   });
 
-  salesApp.employeeForm.addEventListener('submit', async event => {
-    event.preventDefault();
-    const name = salesApp.employeeName.value.trim();
-    const pin = salesApp.employeePin.value.trim();
-    if (name.length < 2) {
-      salesStatusMessage(salesApp.employeeStatus, 'Informe o nome do funcionário.');
-      salesApp.employeeName.focus();
-      return;
-    }
-    if (!/^\d{4,6}$/.test(pin)) {
-      salesStatusMessage(salesApp.employeeStatus, 'O PIN deve ter de 4 a 6 números.');
-      salesApp.employeePin.focus();
-      return;
-    }
-    const submit = salesApp.employeeForm.querySelector('[type="submit"]');
-    submit.disabled = true;
+  salesApp.personArchiveButton.addEventListener('click', async () => {
+    const person = peopleById.get(selectedPersonId);
+    if (!person) return;
+    const archiving = !person.archived;
+    if (archiving && !window.confirm(`Arquivar ${person.name}? Ela some das listas e perde o acesso ao app. Contratos, ponto, pagamentos e vendas continuam guardados.`)) return;
+    salesApp.personArchiveButton.disabled = true;
     try {
-      await salesAdminRequest('POST', '', { action: 'createEmployee', name, pin });
-      salesApp.employeeForm.reset();
-      salesStatusMessage(salesApp.employeeStatus, `${name} cadastrado. O acesso ao app já funciona com o PIN informado.`, true);
-      await loadSalesEmployees();
+      await salesAdminRequest('POST', '', { action: archiving ? 'archivePerson' : 'unarchivePerson', id: person.id });
+      await loadPeople();
+      renderPersonDetail();
+      salesStatusMessage(salesApp.personActionStatus, archiving ? `${person.name} foi arquivada.` : `${person.name} foi desarquivada. O acesso ao app continua desativado até o administrador reativar.`, true);
     } catch (error) {
-      salesStatusMessage(salesApp.employeeStatus, error.message);
+      salesStatusMessage(salesApp.personActionStatus, error instanceof Error ? error.message : 'Não foi possível concluir a operação.');
     } finally {
-      submit.disabled = false;
+      salesApp.personArchiveButton.disabled = false;
+    }
+  });
+
+  salesApp.personDeleteButton.addEventListener('click', async () => {
+    const person = peopleById.get(selectedPersonId);
+    if (!person) return;
+    if (!window.confirm(`Excluir ${person.name} definitivamente? Isso não pode ser desfeito. Só é possível para cadastro sem contratos e sem vendas.`)) return;
+    salesApp.personDeleteButton.disabled = true;
+    try {
+      await salesAdminRequest('POST', '', { action: 'deletePerson', id: person.id });
+      await loadPeople();
+      showPersonList();
+      salesStatusMessage(salesApp.personsStatus, `${person.name} foi excluída.`, true);
+    } catch (error) {
+      salesStatusMessage(salesApp.personActionStatus, error instanceof Error ? error.message : 'Não foi possível excluir.');
+    } finally {
+      salesApp.personDeleteButton.disabled = false;
     }
   });
 
@@ -4161,9 +4614,9 @@
       [elements.sidebarNotasFiscais, 'invoice'],
       [document.getElementById('sidebarAvisos'), 'bills'],
       [elements.sidebarGestaoPessoas, 'people'],
+      [elements.sidebarPersons, 'persons'],
       [elements.sidebarPonto, 'timesheet'],
       [elements.sidebarPayroll, 'payroll'],
-      [elements.sidebarCollaboratorContracts, 'collaboratorContracts'],
       [elements.sidebarAppAccess, 'appAccess'],
       [elements.sidebarContratos, 'supplierManagement'],
       [elements.sidebarSupplierContracts, 'supplierContracts'],
@@ -4179,12 +4632,13 @@
     document.getElementById('billsPage').hidden = section !== 'bills';
     document.getElementById('profitPage').hidden = section !== 'profit';
     elements.appAccessPage.hidden = section !== 'appAccess';
+    elements.personsPage.hidden = section !== 'persons';
     salesApp.header.hidden = section !== 'sales';
     salesApp.page.hidden = section !== 'sales' || salesView === 'summary';
-    elements.sidebarGestaoPessoas.classList.toggle('group-active', ['timesheet', 'payroll', 'collaboratorContracts', 'appAccess'].includes(section));
+    elements.sidebarGestaoPessoas.classList.toggle('group-active', ['persons', 'timesheet', 'payroll', 'appAccess'].includes(section));
     elements.sidebarContratos.classList.toggle('group-active', section === 'supplierManagement' || section === 'supplierContracts');
     const openGroup = ['profit', 'purchases', 'sales', 'invoice', 'bills'].includes(section) ? elements.sidebarFinanceGroup
-      : ['timesheet', 'payroll', 'collaboratorContracts', 'appAccess'].includes(section) ? elements.sidebarPeopleGroup
+      : ['persons', 'timesheet', 'payroll', 'appAccess'].includes(section) ? elements.sidebarPeopleGroup
         : section === 'supplierContracts' ? elements.sidebarSupplierGroup : null;
     if (openGroup) {
       openGroup.classList.add('expanded');
@@ -4213,12 +4667,13 @@
     elements.contractActionStatus.textContent = '';
     activeContractCategory = category;
     const isCollaborator = category === 'collaborators';
-    elements.collaboratorContractsTab.setAttribute('aria-selected', String(isCollaborator));
     elements.supplierContractsTab.setAttribute('aria-selected', String(!isCollaborator));
     elements.collaboratorContractsPanel.hidden = !isCollaborator;
     elements.supplierContractsPanel.hidden = isCollaborator;
     setContractFormMode(false);
-    elements.contractPartyTab.textContent = isCollaborator ? 'Colaborador' : 'Fornecedor';
+    elements.contractPartyTab.textContent = isCollaborator ? 'Cargo e setor' : 'Fornecedor';
+    // A mensagem de status acompanha o painel que está em uso (ficha da pessoa ou contratos de fornecedores).
+    (isCollaborator ? elements.collaboratorContractsPanel : elements.supplierContractsPanel).before(elements.contractActionStatus);
     elements.contractCompensationField.hidden = !isCollaborator;
     elements.contractCompensationType.disabled = !isCollaborator;
     elements.contractPaymentScheduleField.hidden = !isCollaborator;
@@ -4281,7 +4736,12 @@
     elements.contractFormCard.hidden = false;
     elements.contractActionStatus.textContent = '';
     setContractFormMessage('');
+    if (category === 'collaborators') {
+      fillPersonSelect(selectedPersonId || '');
+      elements.collaboratorPerson.value = selectedPersonId || '';
+    }
     elements.contractNature.focus();
+    elements.contractFormCard.scrollIntoView({ block: 'start' });
   }
 
   function closeContractForm() {
@@ -4318,6 +4778,11 @@
       });
     }
     elements.contractFiles.value = '';
+    // O contrato de colaborador é sempre da pessoa cuja ficha está aberta.
+    if (category === 'collaborators') {
+      fillPersonSelect(selectedPersonId || '');
+      elements.collaboratorPerson.value = selectedPersonId || '';
+    }
     updateContractAmountLabel();
     setContractFormTab('terms');
     renderSelectedContractFiles();
@@ -4371,13 +4836,10 @@
       paymentFrequencyValues[contract.paymentFrequencyLabel] || 'monthly';
     elements.contractNotes.value = contract.notes || '';
     if (isCollaborator) {
-      document.getElementById('collaboratorName').value = contract.party.name;
-      document.getElementById('collaboratorDocument').value = contract.party.document;
-      document.getElementById('collaboratorPhone').value = contract.party.phone || '';
-      document.getElementById('collaboratorEmail').value = contract.party.email || '';
-      elements.collaboratorBirthDate.value = contract.party.birthDate || '';
-      document.getElementById('collaboratorRole').value = contract.party.role;
-      document.getElementById('collaboratorDepartment').value = contract.party.department || '';
+      fillPersonSelect(contract.personId);
+      elements.collaboratorPerson.value = contract.personId || '';
+      document.getElementById('collaboratorRole').value = contract.role || '';
+      document.getElementById('collaboratorDepartment').value = contract.department || '';
     } else {
       document.getElementById('supplierName').value = contract.party.name;
       document.getElementById('supplierDocument').value = contract.party.document;
@@ -4399,6 +4861,7 @@
     elements.contractActionStatus.textContent = '';
     setContractFormMessage('');
     elements.contractNature.focus();
+    elements.contractFormCard.scrollIntoView({ block: 'start' });
   }
 
   function setContractFormTab(tab) {
@@ -4535,7 +4998,8 @@
       ['suppliers', elements.supplierContractList, elements.supplierContractCount]
     ].forEach(([category, list, count]) => {
       const filter = contractViewFilters[category];
-      const contracts = contractRecords[category].filter(contract => getContractState(contract, today) === filter);
+      const contracts = contractRecords[category].filter(contract => getContractState(contract, today) === filter
+        && (category !== 'collaborators' || contract.personId === selectedPersonId));
       const stateLabels = {
         active: ['ativo', 'ativos'],
         scheduled: ['programado', 'programados'],
@@ -4546,14 +5010,14 @@
       const heading = category === 'collaborators'
         ? elements.collaboratorContractsHeading
         : elements.supplierContractsHeading;
-      const categoryLabel = category === 'collaborators' ? 'de colaboradores' : 'de fornecedores';
+      const categoryLabel = category === 'collaborators' ? '' : 'de fornecedores';
       const headingLabels = {
         active: 'Contratos ativos',
         scheduled: 'Contratos programados',
         ended: 'Contratos encerrados',
         suspended: 'Contratos suspensos'
       };
-      heading.textContent = `${headingLabels[filter]} ${categoryLabel}`;
+      heading.textContent = `${headingLabels[filter]} ${categoryLabel}`.trim();
       document.querySelectorAll(`[data-contract-category="${category}"][data-contract-filter]`).forEach(button => {
         button.setAttribute('aria-pressed', String(button.dataset.contractFilter === filter));
       });
@@ -4567,8 +5031,8 @@
           ended: 'encerrado',
           suspended: 'suspenso'
         }[filter];
-        const contractType = category === 'collaborators' ? 'de colaborador' : 'de fornecedor';
-        empty.textContent = `Nenhum contrato ${state} ${contractType} cadastrado.`;
+        const contractType = category === 'collaborators' ? '' : ' de fornecedor';
+        empty.textContent = `Nenhum contrato ${state}${contractType} cadastrado.`;
         list.append(empty);
         return;
       }
@@ -5074,6 +5538,30 @@
     selectedTerminationFiles = [];
     contractToTerminate = null;
     elements.terminateContractDialog.close();
+    if (category === 'collaborators') offerAccessDeactivation(contract);
+  }
+
+  // Ao encerrar o último contrato vigente de quem tem acesso ao app, pergunta se o acesso também deve sair.
+  async function offerAccessDeactivation(contract) {
+    const person = peopleById.get(contract.personId);
+    if (!person || !person.access || !person.access.active) return;
+    if (!currentUser || !currentUser.isAdmin) {
+      elements.contractActionStatus.textContent += ` ${person.name} ainda tem acesso ao app: peça a um administrador para desativar.`;
+      return;
+    }
+    const today = todayDateValue();
+    if (personContracts(person.id).some(item => getContractState(item, today) === 'active')) return;
+    if (!window.confirm(`${person.name} não tem mais contrato vigente. Desativar também o acesso ao app?`)) {
+      elements.contractActionStatus.textContent += ` O acesso de ${person.name} ao app continua ativo.`;
+      return;
+    }
+    try {
+      await salesAdminRequest('POST', '', { action: 'updateAccess', id: person.access.id, active: false });
+      await loadPeople();
+      elements.contractActionStatus.textContent += ` Acesso de ${person.name} ao app desativado.`;
+    } catch (error) {
+      elements.contractActionStatus.textContent += ` Não foi possível desativar o acesso ao app: ${error instanceof Error ? error.message : 'erro desconhecido'}.`;
+    }
   }
 
   async function handleContractFormSubmit(event) {
@@ -5093,16 +5581,15 @@
       return;
     }
     const isCollaborator = activeContractCategory === 'collaborators';
-    const party = isCollaborator
+    const collaboratorData = isCollaborator
       ? {
-          name: document.getElementById('collaboratorName').value.trim(),
-          document: document.getElementById('collaboratorDocument').value.trim(),
+          personId: elements.collaboratorPerson.value,
           role: document.getElementById('collaboratorRole').value.trim(),
-          department: document.getElementById('collaboratorDepartment').value.trim(),
-          email: document.getElementById('collaboratorEmail').value.trim(),
-          birthDate: elements.collaboratorBirthDate.value,
-          phone: document.getElementById('collaboratorPhone').value.trim()
+          department: document.getElementById('collaboratorDepartment').value.trim()
         }
+      : null;
+    const party = isCollaborator
+      ? null
       : {
           name: document.getElementById('supplierName').value.trim(),
           document: document.getElementById('supplierDocument').value.trim(),
@@ -5134,9 +5621,10 @@
       paymentFrequency: isCollaborator ? '' : elements.contractPaymentFrequency.value,
       paymentFrequencyLabel: isCollaborator ? '' : paymentFrequencyLabels[elements.contractPaymentFrequency.value],
       notes: elements.contractNotes.value.trim(),
-      party,
+      ...(isCollaborator ? collaboratorData : { party }),
       files: selectedContractFiles.slice()
     };
+    if (isCollaborator) attachParty(contract);
     const submitButton = elements.contractForm.querySelector('button[type="submit"]');
     const previousContract = editing ? { ...existingContract } : null;
     submitButton.disabled = true;
@@ -5231,7 +5719,6 @@
   elements.homePeople.addEventListener('click', showPeopleHome);
   elements.peopleTimesheet.addEventListener('click', () => showPlaceholder('timesheet'));
   elements.peoplePayroll.addEventListener('click', () => showPlaceholder('payroll'));
-  elements.peopleContracts.addEventListener('click', () => showPlaceholder('collaboratorContracts'));
   elements.peopleAppAccess.addEventListener('click', showAppAccess);
   elements.homeSuppliers.addEventListener('click', () => showSupplierHome());
   elements.supplierContracts.addEventListener('click', () => showPlaceholder('supplierContracts'));
@@ -5291,8 +5778,9 @@
   elements.invoiceControlTab.addEventListener('click', () => setInvoiceTab('control'));
   elements.sidebarPonto.addEventListener('click', () => showPlaceholder('timesheet'));
   elements.sidebarPayroll.addEventListener('click', () => showPlaceholder('payroll'));
-  elements.sidebarCollaboratorContracts.addEventListener('click', () => showPlaceholder('collaboratorContracts'));
   elements.sidebarAppAccess.addEventListener('click', showAppAccess);
+  elements.sidebarPersons.addEventListener('click', () => showPersons());
+  elements.peoplePersons.addEventListener('click', () => showPersons());
   elements.sidebarSupplierContracts.addEventListener('click', () => showPlaceholder('supplierContracts'));
   document.addEventListener('click', event => {
     if (!elements.profileMenu.hidden && !event.target.closest('.sidebar-profile')) {
@@ -5304,12 +5792,12 @@
       setSidebarOpen(false);
     }
   });
-  elements.collaboratorContractsTab.addEventListener('click', () => setContractCategory('collaborators'));
   elements.supplierContractsTab.addEventListener('click', () => setContractCategory('suppliers'));
   elements.addCollaboratorContract.addEventListener('click', () => openContractForm('collaborators'));
   elements.addSupplierContract.addEventListener('click', () => openContractForm('suppliers'));
   elements.cancelContractButton.addEventListener('click', closeContractForm);
-  elements.contractsPage.addEventListener('click', event => {
+  // Vale para a página de contratos de fornecedores e para o painel de contratos dentro da ficha da pessoa.
+  const handleContractListClick = event => {
     const filterButton = event.target.closest('[data-contract-filter]');
     if (filterButton) {
       contractViewFilters[filterButton.dataset.contractCategory] = filterButton.dataset.contractFilter;
@@ -5325,7 +5813,9 @@
     if (endButton) {
       openTerminationDialog(endButton.dataset.contractCategory, Number(endButton.dataset.contractIndex));
     }
-  });
+  };
+  elements.contractsPage.addEventListener('click', handleContractListClick);
+  elements.collaboratorContractsPanel.addEventListener('click', handleContractListClick);
   document.querySelectorAll('[data-contract-tab]').forEach(button => {
     button.addEventListener('click', () => setContractFormTab(button.dataset.contractTab));
   });
@@ -6761,6 +7251,31 @@
 
   function refreshProfitView() {
     if (!document.getElementById('profitPage').hidden) renderProfit();
+  }
+
+  // Gestão de pessoas › Pessoas: cadastro único (dados, contratos e acesso ao app).
+  function showPersons() {
+    if (!hasPermission('people')) {
+      showAccessDenied('Gestão de pessoas');
+      return;
+    }
+    closeSidebar();
+    homePage.hidden = true;
+    financePage.hidden = true;
+    elements.peoplePage.hidden = true;
+    elements.supplierPage.hidden = true;
+    moduleView.hidden = true;
+    elements.invoicePage.hidden = true;
+    elements.timesheetPage.hidden = true;
+    elements.payrollPage.hidden = true;
+    elements.contractsPage.hidden = true;
+    elements.accountPage.hidden = true;
+    elements.home.hidden = false;
+    setSidebarSelection('persons');
+    setError('');
+    showPersonList();
+    loadPeople();
+    document.getElementById('personsHeading').focus();
   }
 
   // Gestão de pessoas › Acessos ao app: funcionários do app de vendas (somente administrador).

@@ -2,6 +2,8 @@
 // A leitura da planilha do app (view=rows) e o fechamento do dia (view=closing, confirmClosing,
 // pendingClosings, reopenClosing) e a baixa das vendas á receber (view=receivables, settleSale,
 // undoSettlement) valem também para quem tem acesso ao Financeiro.
+// Pessoas (cadastro, arquivar, excluir) valem também para quem tem acesso à Gestão de pessoas;
+// liberar e gerenciar o acesso de uma pessoa ao app (PIN, ativar/desativar) é só de administrador.
 const {
   SALE_COLUMNS,
   PublicError,
@@ -26,10 +28,10 @@ const {
   callSheet,
   syncSaleToSheet,
   publicSale,
+  employeeDirectory,
   handleFailure
 } = require('./_lib/sales');
 
-const EMPLOYEE_COLUMNS = 'id, name, active, created_at, locked_until';
 
 function readTokenClaims(token) {
   try {
@@ -46,7 +48,7 @@ function isGoogleSession(claims) {
   return usedOAuth && providers.includes('google');
 }
 
-async function requireUser(request, client, allowFinance) {
+async function requireUser(request, client, area) {
   const match = (request.headers.authorization || '').match(/^Bearer\s+([A-Za-z0-9._-]+)$/);
   if (!match) throw new PublicError(401, 'Faça login para continuar.');
   const { data: authData, error: authError } = await createAuthClient().auth.getUser(match[1]);
@@ -59,24 +61,15 @@ async function requireUser(request, client, allowFinance) {
     .eq('user_id', authData.user.id)
     .maybeSingle();
   if (error) throw error;
-  const canFinance = Boolean(profile && profile.permissions && profile.permissions.finance === true);
-  if (!profile || !(profile.is_admin || (allowFinance && canFinance))) {
-    throw new PublicError(403, allowFinance ? 'Sua conta não tem acesso ao Financeiro.' : 'Somente administradores gerenciam o app de vendas.');
+  const canUseArea = Boolean(area && profile && profile.permissions && profile.permissions[area] === true);
+  if (!profile || !(profile.is_admin || canUseArea)) {
+    const messages = { finance: 'Sua conta não tem acesso ao Financeiro.', people: 'Sua conta não tem acesso à Gestão de pessoas.' };
+    throw new PublicError(403, messages[area] || 'Somente administradores gerenciam o app de vendas.');
   }
   return {
     id: profile.user_id,
     isAdmin: profile.is_admin,
     name: String(profile.full_name || profile.username || profile.email || '').trim().slice(0, 80)
-  };
-}
-
-function publicEmployee(employee) {
-  return {
-    id: employee.id,
-    name: employee.name,
-    active: employee.active,
-    createdAt: employee.created_at,
-    locked: Boolean(employee.locked_until && new Date(employee.locked_until).getTime() > Date.now())
   };
 }
 
@@ -119,10 +112,10 @@ async function listClosing(client, date) {
   const [salesResult, closingsResult, employeesResult] = await Promise.all([
     client.from('sales').select(SALE_COLUMNS).eq('sale_date', date).order('created_at').limit(5000),
     client.from('sales_closings').select(CLOSING_COLUMNS).eq('closing_date', date),
-    client.from('sales_employees').select('id, name')
+    employeeDirectory(client)
   ]);
-  for (const result of [salesResult, closingsResult, employeesResult]) if (result.error) throw result.error;
-  const names = new Map(employeesResult.data.map(employee => [employee.id, employee.name]));
+  for (const result of [salesResult, closingsResult]) if (result.error) throw result.error;
+  const names = new Map(employeesResult.map(employee => [employee.id, employee.name]));
   const groups = new Map();
   const group = (key, employeeId, name) => {
     if (!groups.has(key)) groups.set(key, { employeeId, name, sales: [], closing: null });
@@ -166,10 +159,10 @@ async function listPendingClosings(client) {
       .gte('sale_date', from).lte('sale_date', today).limit(20000),
     client.from('sales_closings').select('employee_id, closing_date, needs_review').not('employee_id', 'is', null)
       .gte('closing_date', from).lte('closing_date', today),
-    client.from('sales_employees').select('id, name')
+    employeeDirectory(client)
   ]);
-  for (const result of [salesResult, closingsResult, employeesResult]) if (result.error) throw result.error;
-  const names = new Map(employeesResult.data.map(employee => [employee.id, employee.name]));
+  for (const result of [salesResult, closingsResult]) if (result.error) throw result.error;
+  const names = new Map(employeesResult.map(employee => [employee.id, employee.name]));
   const closings = new Map(closingsResult.data.map(row => [`${row.closing_date}|${row.employee_id}`, row]));
   const days = new Map();
   salesResult.data.forEach(sale => {
@@ -258,39 +251,199 @@ async function listReceivables(client) {
   return { today, open, openTotal: cents(open), settled, settledDays: RECENT_SETTLEMENT_DAYS };
 }
 
-function duplicateName(error) {
+function duplicateKey(error) {
   return error && error.code === '23505';
 }
 
+const PERSON_COLUMNS = 'id, name, document, email, phone, birth_date, archived';
+
+// Só números do CPF (11) ou do CNPJ (14).
+function cleanDocument(value) {
+  const digits = typeof value === 'string' ? value.replace(/\D/g, '') : '';
+  return /^(\d{11}|\d{14})$/.test(digits) && !/^(\d)\1+$/.test(digits) ? digits : '';
+}
+
+// Dados da pessoa vindos do formulário, já conferidos. Em atualização parcial, só o que veio.
+function parsePerson(body, partial) {
+  const fields = {};
+  const has = key => Object.prototype.hasOwnProperty.call(body, key) && body[key] !== undefined;
+  if (!partial || has('name')) {
+    const name = typeof body.name === 'string' ? body.name.trim().replace(/\s+/g, ' ') : '';
+    if (name.length < 2 || name.length > 120) throw new PublicError(400, 'Informe o nome completo da pessoa.');
+    fields.name = name;
+  }
+  if (!partial || has('document')) {
+    const document = cleanDocument(body.document);
+    if (!document) throw new PublicError(400, 'Informe um CPF (11 números) ou CNPJ (14 números) válido.');
+    fields.document = document;
+  }
+  if (!partial || has('email')) {
+    const email = typeof body.email === 'string' ? body.email.trim() : '';
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new PublicError(400, 'E-mail inválido.');
+    if (email.length > 200) throw new PublicError(400, 'E-mail muito longo.');
+    fields.email = email;
+  }
+  if (!partial || has('phone')) {
+    const phone = typeof body.phone === 'string' ? body.phone.trim() : '';
+    if (phone.length > 40) throw new PublicError(400, 'Telefone muito longo.');
+    fields.phone = phone;
+  }
+  if (!partial || has('birthDate')) {
+    const birthDate = body.birthDate || null;
+    if (birthDate !== null && (!isValidIsoDate(birthDate) || birthDate > todayInSaoPaulo())) throw new PublicError(400, 'Data de nascimento inválida.');
+    fields.birth_date = birthDate;
+  }
+  return fields;
+}
+
+function publicPerson(person, access) {
+  return {
+    id: person.id,
+    name: person.name,
+    document: person.document,
+    email: person.email,
+    phone: person.phone,
+    birthDate: person.birth_date,
+    archived: person.archived,
+    access: access
+      ? {
+          id: access.id,
+          active: access.active,
+          displayName: access.name,
+          locked: Boolean(access.lockedUntil && new Date(access.lockedUntil).getTime() > Date.now())
+        }
+      : null
+  };
+}
+
+async function listPeople(client) {
+  const [peopleResult, directory] = await Promise.all([
+    client.from('people').select(PERSON_COLUMNS).order('name'),
+    employeeDirectory(client)
+  ]);
+  if (peopleResult.error) {
+    if (missingTable(peopleResult.error)) throw new PublicError(503, 'Falta rodar a migração de pessoas no Supabase (20261212120000_people.sql).');
+    throw peopleResult.error;
+  }
+  const accessByPerson = new Map(directory.map(entry => [entry.personId, entry]));
+  return peopleResult.data
+    .map(person => publicPerson(person, accessByPerson.get(person.id)))
+    .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+}
+
+async function getPerson(client, id) {
+  if (typeof id !== 'string' || !uuidPattern.test(id)) throw new PublicError(400, 'Pessoa inválida.');
+  const { data, error } = await client.from('people').select(PERSON_COLUMNS).eq('id', id).maybeSingle();
+  if (error) throw error;
+  if (!data) throw new PublicError(404, 'Pessoa não encontrada. Atualize a lista.');
+  return data;
+}
+
+async function personWithAccess(client, id) {
+  const person = await getPerson(client, id);
+  const directory = await employeeDirectory(client);
+  return publicPerson(person, directory.find(entry => entry.personId === person.id));
+}
+
+// A pessoa tem contrato? Os contratos ficam na área "people" do painel (JSON), com o personId de cada um.
+async function personHasContracts(client, personId) {
+  const { data, error } = await client.from('dashboard_states').select('payload').eq('area', 'people').maybeSingle();
+  if (error) throw error;
+  const contracts = data && data.payload && Array.isArray(data.payload.contracts) ? data.payload.contracts : [];
+  return contracts.some(contract => contract && contract.personId === personId);
+}
+
+// Desativa o acesso da pessoa ao app e derruba as sessões abertas.
+async function deactivateAccessOf(client, personId) {
+  const { data, error } = await client.from('sales_employees').select('id, session_version').eq('person_id', personId).maybeSingle();
+  if (error) throw error;
+  if (!data) return;
+  const { error: updateError } = await client
+    .from('sales_employees')
+    .update({ active: false, session_version: data.session_version + 1 })
+    .eq('id', data.id);
+  if (updateError) throw updateError;
+}
+
 const actions = {
-  async createEmployee(client, body) {
-    const name = cleanName(body.name);
-    if (!name) throw new PublicError(400, 'Informe o nome do funcionário (2 a 40 letras).');
-    if (!validPin(body.pin)) throw new PublicError(400, 'O PIN deve ter de 4 a 6 números.');
-    const { data, error } = await client
-      .from('sales_employees')
-      .insert({ name, pin_hash: hashPin(body.pin) })
-      .select(EMPLOYEE_COLUMNS)
-      .single();
-    if (duplicateName(error)) throw new PublicError(409, 'Já existe um funcionário com esse nome.');
+  async createPerson(client, body) {
+    const fields = parsePerson(body, false);
+    const { data, error } = await client.from('people').insert(fields).select(PERSON_COLUMNS).single();
+    if (duplicateKey(error)) throw new PublicError(409, 'Já existe uma pessoa com este CPF/CNPJ.');
     if (error) throw error;
-    return { status: 201, body: { employee: publicEmployee(data) } };
+    return { status: 201, body: { person: publicPerson(data, null) } };
   },
 
-  async updateEmployee(client, body) {
-    if (typeof body.id !== 'string' || !uuidPattern.test(body.id)) throw new PublicError(400, 'Funcionário inválido.');
+  async updatePerson(client, body) {
+    const person = await getPerson(client, body.id);
+    const fields = parsePerson(body, true);
+    if (!Object.keys(fields).length) throw new PublicError(400, 'Nada para alterar.');
+    const { error } = await client.from('people').update(fields).eq('id', person.id);
+    if (duplicateKey(error)) throw new PublicError(409, 'Já existe uma pessoa com este CPF/CNPJ.');
+    if (error) throw error;
+    return { status: 200, body: { person: await personWithAccess(client, person.id) } };
+  },
+
+  // Arquivar tira a pessoa das listas, preserva contratos, ponto, pagamentos e vendas e desativa o acesso ao app.
+  async archivePerson(client, body) {
+    const person = await getPerson(client, body.id);
+    const { error } = await client.from('people').update({ archived: true }).eq('id', person.id);
+    if (error) throw error;
+    await deactivateAccessOf(client, person.id);
+    return { status: 200, body: { person: await personWithAccess(client, person.id) } };
+  },
+
+  // Desarquivar não reativa o acesso ao app: isso é decisão do administrador.
+  async unarchivePerson(client, body) {
+    const person = await getPerson(client, body.id);
+    const { error } = await client.from('people').update({ archived: false }).eq('id', person.id);
+    if (error) throw error;
+    return { status: 200, body: { person: await personWithAccess(client, person.id) } };
+  },
+
+  // Exclusão definitiva só para cadastro feito por engano: sem contrato e sem vendas.
+  async deletePerson(client, body) {
+    const person = await getPerson(client, body.id);
+    if (await personHasContracts(client, person.id)) {
+      throw new PublicError(409, 'Esta pessoa tem contratos. Arquive em vez de excluir.');
+    }
+    const { data: access, error: accessError } = await client.from('sales_employees').select('id').eq('person_id', person.id).maybeSingle();
+    if (accessError) throw accessError;
+    if (access) {
+      const { count, error: countError } = await client
+        .from('sales').select('id', { count: 'exact', head: true }).eq('employee_id', access.id);
+      if (countError) throw countError;
+      if (count > 0) throw new PublicError(409, 'Esta pessoa tem vendas no app. Arquive em vez de excluir.');
+      const { error: deleteAccessError } = await client.from('sales_employees').delete().eq('id', access.id);
+      if (deleteAccessError) throw deleteAccessError;
+    }
+    const { error } = await client.from('people').delete().eq('id', person.id);
+    if (error) throw error;
+    return { status: 200, body: { deleted: true } };
+  },
+
+  // Libera o acesso da pessoa ao app de vendas (só administrador).
+  async grantAccess(client, body, user) {
+    if (!user.isAdmin) throw new PublicError(403, 'Somente administradores liberam o acesso ao app.');
+    const person = await getPerson(client, body.personId);
+    if (person.archived) throw new PublicError(409, 'Esta pessoa está arquivada. Desarquive antes de liberar o acesso.');
+    if (!validPin(body.pin)) throw new PublicError(400, 'O PIN deve ter de 4 a 6 números.');
+    const { error } = await client.from('sales_employees').insert({ person_id: person.id, pin_hash: hashPin(body.pin) });
+    if (duplicateKey(error)) throw new PublicError(409, 'Esta pessoa já tem acesso ao app. Use "Redefinir PIN".');
+    if (error) throw error;
+    return { status: 201, body: { person: await personWithAccess(client, person.id) } };
+  },
+
+  async updateAccess(client, body, user) {
+    if (!user.isAdmin) throw new PublicError(403, 'Somente administradores gerenciam o acesso ao app.');
+    if (typeof body.id !== 'string' || !uuidPattern.test(body.id)) throw new PublicError(400, 'Acesso inválido.');
     const { data: current, error: readError } = await client
-      .from('sales_employees').select('id, session_version').eq('id', body.id).maybeSingle();
+      .from('sales_employees').select('id, person_id, session_version').eq('id', body.id).maybeSingle();
     if (readError) throw readError;
-    if (!current) throw new PublicError(404, 'Funcionário não encontrado.');
+    if (!current) throw new PublicError(404, 'Acesso não encontrado.');
 
     const update = {};
     let endSessions = false;
-    if (body.name !== undefined) {
-      const name = cleanName(body.name);
-      if (!name) throw new PublicError(400, 'Informe o nome do funcionário (2 a 40 letras).');
-      update.name = name;
-    }
     if (body.pin !== undefined) {
       if (!validPin(body.pin)) throw new PublicError(400, 'O PIN deve ter de 4 a 6 números.');
       update.pin_hash = hashPin(body.pin);
@@ -301,32 +454,26 @@ const actions = {
     }
     if (body.active !== undefined) {
       if (typeof body.active !== 'boolean') throw new PublicError(400, 'Situação inválida.');
+      if (body.active && (await getPerson(client, current.person_id)).archived) {
+        throw new PublicError(409, 'Esta pessoa está arquivada. Desarquive antes de reativar o acesso.');
+      }
       update.active = body.active;
       if (!body.active) endSessions = true;
     }
     if (!Object.keys(update).length) throw new PublicError(400, 'Nada para alterar.');
     if (endSessions) update.session_version = current.session_version + 1;
 
-    const { data, error } = await client
-      .from('sales_employees').update(update).eq('id', body.id).select(EMPLOYEE_COLUMNS).single();
-    if (duplicateName(error)) throw new PublicError(409, 'Já existe um funcionário com esse nome.');
+    const { error } = await client.from('sales_employees').update(update).eq('id', body.id);
     if (error) throw error;
-    return { status: 200, body: { employee: publicEmployee(data) } };
-  },
-
-  async deleteEmployee(client, body) {
-    if (typeof body.id !== 'string' || !uuidPattern.test(body.id)) throw new PublicError(400, 'Funcionário inválido.');
-    // As vendas continuam com o nome do funcionário gravado.
-    const { error } = await client.from('sales_employees').delete().eq('id', body.id);
-    if (error) throw error;
-    return { status: 200, body: { deleted: true } };
+    return { status: 200, body: { person: await personWithAccess(client, current.person_id) } };
   },
 
   async updateSale(client, body) {
     const current = await getSale(client, body.id);
     const parsed = parseSaleInput(body);
     if (parsed.error) throw new PublicError(400, parsed.error);
-    const sellerName = cleanName(body.sellerName);
+    // Venda de um funcionário do app: o nome vem da pessoa e não é editado aqui.
+    const sellerName = current.employee_id ? current.seller_name : cleanName(body.sellerName);
     if (!sellerName) throw new PublicError(400, 'Informe o nome do funcionário da venda.');
     const { data, error } = await client
       .from('sales')
@@ -374,12 +521,12 @@ const actions = {
     if (notes.length > 300) throw new PublicError(400, 'A observação pode ter até 300 caracteres.');
     await closingTable(client);
 
-    const [{ data: employee, error: employeeError }, { data: sales, error: salesError }] = await Promise.all([
-      client.from('sales_employees').select('id, name').eq('id', body.employeeId).maybeSingle(),
+    const [directory, { data: sales, error: salesError }] = await Promise.all([
+      employeeDirectory(client),
       client.from('sales').select(SALE_COLUMNS).eq('employee_id', body.employeeId).eq('sale_date', date).limit(5000)
     ]);
-    if (employeeError) throw employeeError;
     if (salesError) throw salesError;
+    const employee = directory.find(entry => entry.id === body.employeeId);
     if (!employee) throw new PublicError(404, 'Funcionário não encontrado. Atualize a lista.');
     if (!sales.length) throw new PublicError(400, `${employee.name} não tem vendas nesse dia.`);
     // O esperado é calculado agora, no servidor: se entrou ou mudou alguma venda desde que a tela abriu, vale o novo.
@@ -461,6 +608,7 @@ const actions = {
 };
 
 const FINANCE_ACTIONS = new Set(['confirmClosing', 'reopenClosing', 'settleSale', 'undoSettlement']);
+const PEOPLE_ACTIONS = new Set(['createPerson', 'updatePerson', 'archivePerson', 'unarchivePerson', 'deletePerson']);
 
 async function listSales(client, month) {
   if (!/^\d{4}-\d{2}$/.test(month || '')) throw new PublicError(400, 'Mês inválido.');
@@ -468,17 +616,22 @@ async function listSales(client, month) {
   if (!isValidIsoDate(start)) throw new PublicError(400, 'Mês inválido.');
   const [year, monthNumber] = month.split('-').map(Number);
   const next = monthNumber === 12 ? `${year + 1}-01-01` : `${year}-${String(monthNumber + 1).padStart(2, '0')}-01`;
-  const { data, error } = await client
-    .from('sales')
-    .select(SALE_COLUMNS)
-    .gte('sale_date', start)
-    .lt('sale_date', next)
-    .order('sale_date', { ascending: false })
-    .order('created_at', { ascending: false })
-    .limit(5000);
+  const [{ data, error }, directory] = await Promise.all([
+    client
+      .from('sales')
+      .select(SALE_COLUMNS)
+      .gte('sale_date', start)
+      .lt('sale_date', next)
+      .order('sale_date', { ascending: false })
+      .order('created_at', { ascending: false })
+      .limit(5000),
+    employeeDirectory(client)
+  ]);
   if (error) throw error;
+  // O nome mostrado é o atual da pessoa (o gravado na venda fica só para quem não tem mais cadastro).
+  const names = new Map(directory.map(employee => [employee.id, employee.name]));
   return {
-    sales: data.map(publicSale),
+    sales: data.map(sale => ({ ...publicSale(sale), sellerName: names.get(sale.employee_id) || sale.seller_name })),
     total: Math.round(data.reduce((sum, sale) => sum + saleTotal(sale), 0) * 100) / 100
   };
 }
@@ -499,16 +652,14 @@ module.exports = async function handler(request, response) {
     const client = createAdminClient();
     const view = request.query && typeof request.query.view === 'string' ? request.query.view : '';
     const body = request.body && typeof request.body === 'object' && !Array.isArray(request.body) ? request.body : {};
-    const allowFinance = request.method === 'GET'
-      ? view === 'rows' || view === 'closing' || view === 'pendingClosings' || view === 'receivables'
-      : FINANCE_ACTIONS.has(body.action);
-    const user = await requireUser(request, client, allowFinance);
+    const area = request.method === 'GET'
+      ? (view === 'rows' || view === 'closing' || view === 'pendingClosings' || view === 'receivables' ? 'finance' : view === 'people' ? 'people' : null)
+      : (FINANCE_ACTIONS.has(body.action) ? 'finance' : PEOPLE_ACTIONS.has(body.action) ? 'people' : null);
+    const user = await requireUser(request, client, area);
 
     if (request.method === 'GET') {
-      if (view === 'employees') {
-        const { data, error } = await client.from('sales_employees').select(EMPLOYEE_COLUMNS).order('name');
-        if (error) throw error;
-        response.status(200).json({ employees: data.map(publicEmployee) });
+      if (view === 'people') {
+        response.status(200).json({ people: await listPeople(client), isAdmin: user.isAdmin });
         return;
       }
       if (view === 'receivables') {

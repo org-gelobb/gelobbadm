@@ -18,6 +18,8 @@ No SQL Editor, execute **nesta ordem**:
 10. `supabase/migrations/20261211120000_sales_closings.sql` (fechamento do dia por entregador: conferência do dinheiro no painel; rode **antes** de publicar o app de vendas com o fechamento)
 11. `supabase/migrations/20261211160000_sale_settlements.sql` (baixa das vendas á receber: o quadro **A receber** do Resumo de Vendas precisa dela)
 12. `supabase/migrations/20261211170000_invoice_state_server_only.sql` (segurança: os dados de Notas Fiscais só podem ser gravados pelo servidor)
+13. `supabase/migrations/20261212120000_people.sql` (cadastro único de **Pessoas**; **atenção:** zera os contratos/ponto/pagamentos de teste e os funcionários do app, e liga cada acesso ao app a uma pessoa; rode antes de publicar o painel e o app de vendas)
+14. `supabase/migrations/20261212130000_sales_employees_drop_name.sql` (remove a coluna `name` antiga; rode **depois** de publicar o painel e o app de vendas desta mudança)
 
 A segunda migração faz o banco recusar qualquer sessão que não tenha sido criada pelo login com Google, mesmo que alguém consiga entrar por outro método. Ela também limita os arquivos enviados a 20 MB e a PDF, Word e imagens.
 
@@ -129,7 +131,10 @@ Cada push na `main` de cada repositório publica o respectivo projeto. O painel 
 - **Painel > Financeiro > Vendas** reúne tudo. **Resumo** soma a planilha do app (aba `Entradas`, lida ao abrir a página) e as planilhas anexadas. **Planilhas** lista as fontes; **Anexar planilhas** lê arquivos de outros anos (.xlsx, .xls, .csv), e a mesma venda em duas planilhas conta uma vez.
 - Só administradores veem também:
   - **Lançamentos:** vendas do mês com a situação na planilha. **Corrigir** altera a venda no banco e na planilha (se a data mudar de mês, a linha vai para a outra aba). **Excluir** tira do banco e da planilha. **Reenviar** tenta de novo quando a planilha estava fora do ar.
-- **Painel > Gestão de pessoas > Acessos ao app** (só administradores): cadastrar funcionário com nome e PIN, redefinir PIN, renomear, desativar/reativar e excluir. O nome aparece na coluna “Resp. Entrega”.
+- **Painel > Gestão de pessoas > Pessoas**: cadastro único. Cada pessoa tem uma ficha com **Dados**, **Contratos** (cadastrar, editar e encerrar; não existe mais a tela separada de contratos de colaboradores), **Folha de ponto** (consulta do mês; o ponto continua sendo marcado na aba Folha de ponto) e **Acesso ao app** (a aba de acesso só é editável por administradores: liberar com PIN, redefinir PIN, desativar/reativar). O contrato escolhe a pessoa em vez de repetir os dados dela. Pessoa com contrato ou vendas não é excluída, só **arquivada** (o acesso ao app é desativado).
+- O nome no app e na coluna “Resp. Entrega” é o primeiro nome da pessoa; se duas pessoas com acesso ativo tiverem o mesmo primeiro nome, ambas aparecem com a inicial do sobrenome (“João M.”, “João S.”). Mudar o nome da pessoa muda o nome no app.
+- **Painel > Gestão de pessoas > Acessos ao app** (só administradores): consulta de quem tem acesso, redefinir PIN e ativar/desativar. O acesso novo é liberado na ficha da pessoa.
+- Ao encerrar o último contrato vigente de quem tem acesso ao app, o painel pergunta se o acesso também deve ser desativado. Contrato que vence pela data não desativa nada sozinho: a lista de Pessoas mostra o alerta “Acesso ativo sem contrato vigente”.
 - O topo da página mostra se a planilha está conectada e tem o link para abri-la.
 - Funcionários podem registrar vendas de hoje e dos últimos 7 dias. O administrador corrige qualquer data.
 - Depois de 5 PINs errados seguidos, o funcionário fica bloqueado por 10 minutos.

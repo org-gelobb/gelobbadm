@@ -61,9 +61,9 @@
               <svg class="sidebar-chevron" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
             </button>
             <div class="sidebar-submenu" id="peopleSubmenu" aria-label="Seções de gestão de pessoas">
+              <button class="sidebar-sublink" id="sidebarPersons" type="button" aria-controls="personsPage">Pessoas</button>
               <button class="sidebar-sublink" id="sidebarPonto" type="button" aria-controls="timesheetPage">Folha de ponto</button>
               <button class="sidebar-sublink" id="sidebarPayroll" type="button" aria-controls="payrollPage">Folha de pagamentos</button>
-              <button class="sidebar-sublink" id="sidebarCollaboratorContracts" type="button" aria-controls="contractsPage">Contratos de colaboradores</button>
               <button class="sidebar-sublink" id="sidebarAppAccess" type="button" aria-controls="appAccessPage" hidden>Acessos ao app</button>
             </div>
           </div>
@@ -180,8 +180,8 @@
             <span class="area-arrow" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M7 17 17 7M9 7h8v8" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
           </span>
           <span class="home-choice-title">Gestão de pessoas</span>
-          <span class="home-choice-description">Ponto, pagamentos e contratos dos colaboradores.</span>
-          <span class="area-tags"><span>Folha de ponto</span><span>Folha de pagamentos</span><span>Contratos</span></span>
+          <span class="home-choice-description">Cadastro de pessoas, ponto, pagamentos e contratos.</span>
+          <span class="area-tags"><span>Pessoas</span><span>Folha de ponto</span><span>Folha de pagamentos</span><span>Contratos</span></span>
         </button>
         <button class="home-choice area-card" id="homeSuppliersButton" type="button" aria-controls="supplierPage">
           <span class="area-card-top">
@@ -253,8 +253,15 @@
 
     <section class="home-page" id="peoplePage" aria-labelledby="peopleHeading" hidden>
       <h1 class="home-heading" id="peopleHeading">Gestão de pessoas</h1>
-      <p class="home-description">Acesse as folhas de ponto e de pagamentos dos colaboradores com contrato vigente e gerencie os acessos ao app de vendas.</p>
+      <p class="home-description">Cadastre as pessoas uma vez só, com contratos e acesso ao app na ficha de cada uma, e use as folhas de ponto e de pagamentos no dia a dia.</p>
       <div class="home-grid">
+        <button class="home-choice" id="peoplePersonsButton" type="button" aria-controls="personsPage">
+          <span class="home-choice-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="8.5" r="3.2" stroke="currentColor" stroke-width="1.7"/><path d="M5.5 19.5v-1a5.5 5.5 0 0 1 5.5-5.5h2a5.5 5.5 0 0 1 5.5 5.5v1" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+          </span>
+          <span class="home-choice-title">Pessoas</span>
+          <span class="home-choice-description">Cadastro único: dados, contratos e acesso ao app de cada pessoa.</span>
+        </button>
         <button class="home-choice" id="peopleTimesheetButton" type="button" aria-controls="timesheetPage">
           <span class="home-choice-icon green" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.7"/><path d="M12 7v5l3 2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
@@ -269,19 +276,12 @@
           <span class="home-choice-title">Folha de pagamentos</span>
           <span class="home-choice-description">Consulte os valores mensais com base nos contratos e no ponto.</span>
         </button>
-        <button class="home-choice" id="peopleContractsButton" type="button" aria-controls="contractsPage">
-          <span class="home-choice-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none"><path d="M7 3.5h7l4 4V20a1 1 0 0 1-1 1H7a2 2 0 0 1-2-2V5.5a2 2 0 0 1 2-2Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M14 4v4h4M8 13h8m-8 4h8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
-          </span>
-          <span class="home-choice-title">Contratos de colaboradores</span>
-          <span class="home-choice-description">Consulte e gerencie contratos de trabalho.</span>
-        </button>
         <button class="home-choice" id="peopleAppAccessButton" type="button" aria-controls="appAccessPage" hidden>
           <span class="home-choice-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none"><rect x="7" y="3.5" width="10" height="17" rx="2" stroke="currentColor" stroke-width="1.7"/><path d="M10.5 17.5h3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="12" cy="9.5" r="1.8" stroke="currentColor" stroke-width="1.7"/></svg>
           </span>
           <span class="home-choice-title">Acessos ao app</span>
-          <span class="home-choice-description">Cadastre funcionários e PINs de acesso ao app de vendas.</span>
+          <span class="home-choice-description">Veja quem entra no app de vendas e redefina PINs.</span>
         </button>
       </div>
     </section>
@@ -866,47 +866,136 @@
       </dialog>
     </section>
 
+    <dialog class="contract-dialog employee-dialog" id="employeeDialog" aria-labelledby="employeeDialogHeading">
+      <form class="contract-dialog-content" id="employeeDialogForm" novalidate>
+        <h2 class="contract-dialog-heading" id="employeeDialogHeading"></h2>
+        <p class="contract-dialog-description" id="employeeDialogDescription"></p>
+        <label class="contract-field" for="employeeDialogInput"><span id="employeeDialogLabel"></span>
+          <input id="employeeDialogInput" type="text" autocomplete="off">
+        </label>
+        <div class="contract-form-status" id="employeeDialogStatus" role="alert" aria-live="assertive"></div>
+        <div class="contract-dialog-footer">
+          <button class="button" id="employeeDialogCancel" type="button">Cancelar</button>
+          <button class="button button-primary" id="employeeDialogSubmit" type="submit">Salvar</button>
+        </div>
+      </form>
+    </dialog>
+
+    <section class="bills-page" id="personsPage" aria-labelledby="personsHeading" hidden>
+      <div class="sales-app-heading">
+        <div class="contracts-heading">
+          <h1 id="personsHeading" tabindex="-1">Pessoas</h1>
+          <p>Cadastre cada pessoa uma vez. Os contratos e o acesso ao app ficam na ficha dela. Ponto e pagamentos continuam nas folhas.</p>
+        </div>
+        <div class="sales-area-actions">
+          <button class="button button-primary" id="personNewButton" type="button">Nova pessoa</button>
+        </div>
+      </div>
+      <section class="card contract-panel" id="personsListPanel">
+        <div class="contract-panel-heading">
+          <div><h2>Cadastro</h2><p>Abra a ficha para ver os dados, os contratos e o acesso ao app.</p></div>
+          <span class="contract-count" id="personsCount">0 pessoas</span>
+        </div>
+        <div class="persons-toolbar">
+          <label class="filter-field"><span>Buscar</span><input id="personsSearch" type="search" placeholder="Nome ou CPF" autocomplete="off"></label>
+          <label class="persons-check"><input id="personsShowArchived" type="checkbox"> Mostrar arquivadas</label>
+        </div>
+        <p class="account-status" id="personsStatus" role="status" aria-live="polite"></p>
+        <div class="account-users-list" id="personsList" aria-live="polite"></div>
+      </section>
+      <section class="card contract-panel" id="personDetailPanel" aria-labelledby="personDetailHeading" hidden>
+        <div class="contract-panel-heading">
+          <div>
+            <button class="button" id="personBackButton" type="button">&larr; Voltar à lista</button>
+            <h2 id="personDetailHeading" tabindex="-1">Ficha da pessoa</h2>
+            <p id="personDetailSub"></p>
+          </div>
+          <div class="contract-panel-actions">
+            <button class="button" id="personArchiveButton" type="button">Arquivar</button>
+            <button class="button contract-end-button" id="personDeleteButton" type="button">Excluir</button>
+          </div>
+        </div>
+        <p class="account-status" id="personActionStatus" role="status" aria-live="polite"></p>
+        <div class="contract-subtabs" role="tablist" aria-label="Ficha da pessoa">
+          <button class="contract-subtab" id="personTabData" type="button" role="tab" aria-selected="true" aria-controls="personPanelData" data-person-tab="data">Dados</button>
+          <button class="contract-subtab" id="personTabContracts" type="button" role="tab" aria-selected="false" aria-controls="personPanelContracts" data-person-tab="contracts">Contratos</button>
+          <button class="contract-subtab" id="personTabTimesheet" type="button" role="tab" aria-selected="false" aria-controls="personPanelTimesheet" data-person-tab="timesheet">Folha de ponto</button>
+          <button class="contract-subtab" id="personTabAccess" type="button" role="tab" aria-selected="false" aria-controls="personPanelAccess" data-person-tab="access">Acesso ao app</button>
+        </div>
+        <section class="contract-form-panel" id="personPanelData" role="tabpanel" aria-labelledby="personTabData" data-person-panel="data">
+          <form class="account-form" id="personForm" novalidate>
+            <div class="account-form-grid">
+              <label class="account-field full-width" for="personName">Nome completo
+                <input id="personName" type="text" autocomplete="off" maxlength="120" required>
+              </label>
+              <label class="account-field" for="personDocument">CPF ou CNPJ
+                <input id="personDocument" type="text" inputmode="numeric" autocomplete="off" placeholder="000.000.000-00" required>
+              </label>
+              <label class="account-field" for="personBirthDate">Data de nascimento
+                <input id="personBirthDate" type="date" autocomplete="off">
+              </label>
+              <label class="account-field" for="personPhone">Telefone
+                <input id="personPhone" type="tel" autocomplete="off" maxlength="40">
+              </label>
+              <label class="account-field" for="personEmail">E-mail
+                <input id="personEmail" type="email" autocomplete="off" maxlength="200">
+              </label>
+            </div>
+            <p class="account-status" id="personFormStatus" role="status" aria-live="polite"></p>
+            <div><button class="button button-primary" id="personSaveButton" type="submit">Salvar dados</button></div>
+          </form>
+        </section>
+        <section class="contract-form-panel" id="personPanelContracts" role="tabpanel" aria-labelledby="personTabContracts" data-person-panel="contracts" hidden>
+          <div class="contract-action-status" id="contractActionStatus" role="status" aria-live="polite"></div>
+      <section class="card contract-panel" id="collaboratorContractsPanel">
+        <div class="contract-panel-heading">
+          <div><h2 id="collaboratorContractsHeading">Contratos ativos</h2><p>Cadastre, edite e encerre os contratos desta pessoa.</p></div>
+          <div class="contract-panel-actions">
+            <span class="contract-count" id="collaboratorContractCount">0 ativos</span>
+            <button class="button button-primary" id="addCollaboratorContractButton" type="button">Cadastrar novo contrato</button>
+          </div>
+        </div>
+        <div class="contract-state-filters" role="group" aria-label="Filtrar contratos de colaboradores">
+          <button class="contract-state-filter" type="button" data-contract-category="collaborators" data-contract-filter="active" aria-pressed="true">Ativos</button>
+          <button class="contract-state-filter" type="button" data-contract-category="collaborators" data-contract-filter="scheduled" aria-pressed="false">Programados</button>
+          <button class="contract-state-filter" type="button" data-contract-category="collaborators" data-contract-filter="ended" aria-pressed="false">Encerrados</button>
+          <button class="contract-state-filter" type="button" data-contract-category="collaborators" data-contract-filter="suspended" aria-pressed="false">Suspensos</button>
+        </div>
+        <div class="contract-record-list" id="collaboratorContractList" aria-live="polite"></div>
+        <div id="collaboratorContractFormSlot"></div>
+      </section>
+        </section>
+        <section class="contract-form-panel" id="personPanelTimesheet" role="tabpanel" aria-labelledby="personTabTimesheet" data-person-panel="timesheet" hidden>
+          <div class="timesheet-controls">
+            <label class="timesheet-field" for="personTimesheetMonth">Mês de referência
+              <input id="personTimesheetMonth" type="month">
+            </label>
+          </div>
+          <div id="personTimesheetBody" aria-live="polite"></div>
+        </section>
+        <section class="contract-form-panel" id="personPanelAccess" role="tabpanel" aria-labelledby="personTabAccess" data-person-panel="access" hidden>
+          <div id="personAccessBody" aria-live="polite"></div>
+        </section>
+      </section>
+    </section>
+
     <section class="bills-page" id="appAccessPage" aria-labelledby="appAccessHeading" hidden>
       <div class="sales-app-heading">
         <div class="contracts-heading">
           <h1 id="appAccessHeading" tabindex="-1">Acessos ao app</h1>
-          <p>Gerencie quem entra no app de vendas: cadastro, PIN e situação de cada funcionário.</p>
+          <p>Consulte quem entra no app de vendas e gerencie o PIN e a situação de cada acesso.</p>
         </div>
       </div>
       <section class="card contract-panel" id="appAccessPanel">
         <div class="contract-panel-heading">
-          <div><h2>Funcionários do app</h2><p>Cada funcionário entra no app tocando no próprio nome e digitando o PIN.</p></div>
+          <div><h2>Pessoas com acesso ao app</h2><p>Cada pessoa entra no app tocando no próprio nome e digitando o PIN.</p></div>
           <span class="contract-count" id="salesEmployeesCount">0 ativos</span>
         </div>
-        <form class="account-form sales-employee-form" id="salesEmployeeForm">
-          <div class="account-form-grid">
-            <label class="account-field" for="salesEmployeeName">Nome que aparece no app e na planilha
-              <input id="salesEmployeeName" type="text" maxlength="40" autocomplete="off" required>
-            </label>
-            <label class="account-field" for="salesEmployeePin">PIN (4 a 6 números)
-              <input id="salesEmployeePin" type="text" inputmode="numeric" pattern="[0-9]{4,6}" minlength="4" maxlength="6" autocomplete="off" required>
-            </label>
-          </div>
-          <p class="account-notice">Anote o PIN e entregue ao funcionário. Por segurança, ele não fica visível depois.</p>
-          <p class="account-status" id="salesEmployeeStatus" role="status" aria-live="polite"></p>
-          <div><button class="button button-primary" type="submit">Cadastrar funcionário</button></div>
-        </form>
+        <p class="account-notice">Para liberar o acesso de alguém, abra a ficha da pessoa em <strong>Pessoas</strong>, aba "Acesso ao app". O nome no app é o primeiro nome da pessoa (com a inicial do sobrenome se houver outro igual).</p>
+        <div><button class="button" id="appAccessGoPersons" type="button">Ir para Pessoas</button></div>
+        <p class="account-status" id="salesEmployeeStatus" role="status" aria-live="polite"></p>
         <div class="account-users-list sales-employee-list" id="salesEmployeeList" aria-live="polite"></div>
       </section>
-      <dialog class="contract-dialog employee-dialog" id="employeeDialog" aria-labelledby="employeeDialogHeading">
-        <form class="contract-dialog-content" id="employeeDialogForm" novalidate>
-          <h2 class="contract-dialog-heading" id="employeeDialogHeading"></h2>
-          <p class="contract-dialog-description" id="employeeDialogDescription"></p>
-          <label class="contract-field" for="employeeDialogInput"><span id="employeeDialogLabel"></span>
-            <input id="employeeDialogInput" type="text" autocomplete="off">
-          </label>
-          <div class="contract-form-status" id="employeeDialogStatus" role="alert" aria-live="assertive"></div>
-          <div class="contract-dialog-footer">
-            <button class="button" id="employeeDialogCancel" type="button">Cancelar</button>
-            <button class="button button-primary" id="employeeDialogSubmit" type="submit">Salvar</button>
-          </div>
-        </form>
-      </dialog>
     </section>
 
     <section class="bills-page profit-page" id="profitPage" aria-labelledby="profitHeading" hidden>
@@ -1399,27 +1488,8 @@
         <p id="contractsDescription">Consulte e gerencie contratos cadastrados.</p>
       </header>
       <div class="contract-tabs" role="tablist" aria-label="Seção de contratos">
-        <button class="contract-tab" id="collaboratorContractsTab" type="button" role="tab" aria-selected="true" aria-controls="collaboratorContractsPanel">Colaboradores</button>
         <button class="contract-tab" id="supplierContractsTab" type="button" role="tab" aria-selected="false" aria-controls="supplierContractsPanel">Fornecedores</button>
       </div>
-      <div class="contract-action-status" id="contractActionStatus" role="status" aria-live="polite"></div>
-      <section class="card contract-panel" id="collaboratorContractsPanel" role="tabpanel" aria-labelledby="collaboratorContractsTab">
-        <div class="contract-panel-heading">
-          <div><h2 id="collaboratorContractsHeading">Contratos ativos de colaboradores</h2><p>Consulte e gerencie contratos de trabalho.</p></div>
-          <div class="contract-panel-actions">
-            <span class="contract-count" id="collaboratorContractCount">0 ativos</span>
-            <button class="button button-primary" id="addCollaboratorContractButton" type="button">Cadastrar novo contrato</button>
-          </div>
-        </div>
-        <div class="contract-state-filters" role="group" aria-label="Filtrar contratos de colaboradores">
-          <button class="contract-state-filter" type="button" data-contract-category="collaborators" data-contract-filter="active" aria-pressed="true">Ativos</button>
-          <button class="contract-state-filter" type="button" data-contract-category="collaborators" data-contract-filter="scheduled" aria-pressed="false">Programados</button>
-          <button class="contract-state-filter" type="button" data-contract-category="collaborators" data-contract-filter="ended" aria-pressed="false">Encerrados</button>
-          <button class="contract-state-filter" type="button" data-contract-category="collaborators" data-contract-filter="suspended" aria-pressed="false">Suspensos</button>
-        </div>
-        <div class="contract-record-list" id="collaboratorContractList" aria-live="polite"></div>
-        <div id="collaboratorContractFormSlot"></div>
-      </section>
       <section class="card contract-panel" id="supplierContractsPanel" role="tabpanel" aria-labelledby="supplierContractsTab" hidden>
         <div class="contract-panel-heading">
           <div><h2 id="supplierContractsHeading">Contratos ativos de fornecedores</h2><p>Consulte e gerencie contratos de fornecedores.</p></div>
@@ -1500,20 +1570,8 @@
           </section>
           <section class="contract-form-panel" id="contractPartyPanel" role="tabpanel" aria-labelledby="contractPartyTab" data-contract-panel="party" hidden>
             <div class="contract-form-grid" id="collaboratorFields">
-              <label class="contract-field full-width" for="collaboratorName">Nome completo do colaborador
-                <input id="collaboratorName" type="text" autocomplete="name" required>
-              </label>
-              <label class="contract-field" for="collaboratorDocument">CPF
-                <input id="collaboratorDocument" type="text" inputmode="numeric" placeholder="000.000.000-00" required>
-              </label>
-              <label class="contract-field" for="collaboratorPhone">Telefone
-                <input id="collaboratorPhone" type="tel" autocomplete="tel">
-              </label>
-              <label class="contract-field" for="collaboratorEmail">E-mail
-                <input id="collaboratorEmail" type="email" autocomplete="email">
-              </label>
-              <label class="contract-field" for="collaboratorBirthDate">Data de nascimento
-                <input id="collaboratorBirthDate" type="date" autocomplete="bday">
+              <label class="contract-field" for="collaboratorPerson" hidden>Pessoa do contrato
+                <select id="collaboratorPerson" required></select>
               </label>
               <label class="contract-field" for="collaboratorRole">Cargo / função
                 <input id="collaboratorRole" type="text" required>
