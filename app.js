@@ -115,6 +115,9 @@
     peopleTimesheet: document.getElementById('peopleTimesheetButton'),
     homeSuppliers: document.getElementById('homeSuppliersButton'),
     peopleContracts: document.getElementById('peopleContractsButton'),
+    peopleAppAccess: document.getElementById('peopleAppAccessButton'),
+    appAccessPage: document.getElementById('appAccessPage'),
+    sidebarAppAccess: document.getElementById('sidebarAppAccess'),
     supplierContracts: document.getElementById('supplierContractsButton'),
     homeSales: document.getElementById('homeSalesButton'),
     homePurchases: document.getElementById('homePurchasesButton'),
@@ -750,7 +753,8 @@
     const isAdmin = Boolean(currentUser && currentUser.isAdmin);
     elements.sidebarFinanceGroup.hidden = !canFinance && !canInvoice && !isAdmin;
     salesApp.salesTab.hidden = !isAdmin;
-    salesApp.employeesTab.hidden = !isAdmin;
+    elements.sidebarAppAccess.hidden = !isAdmin;
+    elements.peopleAppAccess.hidden = !isAdmin;
     elements.sidebarCompras.hidden = !canFinance;
     elements.sidebarVendas.hidden = !canFinance;
     document.getElementById('sidebarLucro').hidden = !canFinance;
@@ -1367,6 +1371,7 @@
     timesheet: ['Gestão de pessoas', 'Folha de ponto'],
     payroll: ['Gestão de pessoas', 'Folha de pagamentos'],
     collaboratorContracts: ['Gestão de pessoas', 'Contratos de colaboradores'],
+    appAccess: ['Gestão de pessoas', 'Acessos ao app'],
     supplierManagement: ['Gestão de fornecedores'],
     supplierContracts: ['Gestão de fornecedores', 'Contratos'],
     account: ['Minha conta']
@@ -1410,10 +1415,8 @@
     areaStatus: document.getElementById('salesAreaStatus'),
     summaryTab: document.getElementById('salesSummaryTab'),
     salesTab: document.getElementById('salesAppSalesTab'),
-    employeesTab: document.getElementById('salesAppEmployeesTab'),
     sourcesTab: document.getElementById('salesSourcesTab'),
     salesPanel: document.getElementById('salesAppSalesPanel'),
-    employeesPanel: document.getElementById('salesAppEmployeesPanel'),
     sourcesPanel: document.getElementById('salesSourcesPanel'),
     month: document.getElementById('salesAppMonth'),
     refresh: document.getElementById('salesAppRefresh'),
@@ -1501,7 +1504,7 @@
       showAccessDenied('Financeiro');
       return;
     }
-    const adminOnly = view === 'entries' || view === 'employees';
+    const adminOnly = view === 'entries';
     const entering = salesApp.header.hidden;
     salesView = adminOnly && !currentUser.isAdmin ? 'summary' : view;
     activeModule = 'sales';
@@ -1523,7 +1526,6 @@
       [salesApp.summaryTab, 'summary', null],
       [salesApp.salesTab, 'entries', salesApp.salesPanel],
       [salesApp.closingTab, 'closing', salesApp.closingPanel],
-      [salesApp.employeesTab, 'employees', salesApp.employeesPanel],
       [salesApp.sourcesTab, 'sources', salesApp.sourcesPanel]
     ].forEach(([tab, key, panel]) => {
       tab.setAttribute('aria-selected', String(salesView === key));
@@ -1531,7 +1533,6 @@
     });
     if (salesView === 'summary') syncModule();
     if (salesView === 'sources') renderSalesSources();
-    if (salesView === 'employees') loadSalesEmployees();
     if (salesView === 'summary' && !entering) loadReceivables();
     if (salesView === 'closing') {
       if (!salesApp.closingDate.value) salesApp.closingDate.value = saoPauloToday();
@@ -2336,7 +2337,6 @@
 
   salesApp.summaryTab.addEventListener('click', () => showSales('summary'));
   salesApp.salesTab.addEventListener('click', () => showSales('entries'));
-  salesApp.employeesTab.addEventListener('click', () => showSales('employees'));
   salesApp.sourcesTab.addEventListener('click', () => showSales('sources'));
   const salesFileInput = document.getElementById('salesFileInput');
   document.getElementById('salesAttachButton').addEventListener('click', () => salesFileInput.click());
@@ -4103,6 +4103,7 @@
       [elements.sidebarPonto, 'timesheet'],
       [elements.sidebarPayroll, 'payroll'],
       [elements.sidebarCollaboratorContracts, 'collaboratorContracts'],
+      [elements.sidebarAppAccess, 'appAccess'],
       [elements.sidebarContratos, 'supplierManagement'],
       [elements.sidebarSupplierContracts, 'supplierContracts'],
       [elements.accountButton, 'account']
@@ -4116,12 +4117,13 @@
     elements.sidebarFinanceiro.classList.toggle('group-active', ['profit', 'purchases', 'sales', 'invoice', 'bills'].includes(section));
     document.getElementById('billsPage').hidden = section !== 'bills';
     document.getElementById('profitPage').hidden = section !== 'profit';
+    elements.appAccessPage.hidden = section !== 'appAccess';
     salesApp.header.hidden = section !== 'sales';
     salesApp.page.hidden = section !== 'sales' || salesView === 'summary';
-    elements.sidebarGestaoPessoas.classList.toggle('group-active', section === 'timesheet' || section === 'payroll' || section === 'collaboratorContracts');
+    elements.sidebarGestaoPessoas.classList.toggle('group-active', ['timesheet', 'payroll', 'collaboratorContracts', 'appAccess'].includes(section));
     elements.sidebarContratos.classList.toggle('group-active', section === 'supplierManagement' || section === 'supplierContracts');
     const openGroup = ['profit', 'purchases', 'sales', 'invoice', 'bills'].includes(section) ? elements.sidebarFinanceGroup
-      : ['timesheet', 'payroll', 'collaboratorContracts'].includes(section) ? elements.sidebarPeopleGroup
+      : ['timesheet', 'payroll', 'collaboratorContracts', 'appAccess'].includes(section) ? elements.sidebarPeopleGroup
         : section === 'supplierContracts' ? elements.sidebarSupplierGroup : null;
     if (openGroup) {
       openGroup.classList.add('expanded');
@@ -5169,6 +5171,7 @@
   elements.peopleTimesheet.addEventListener('click', () => showPlaceholder('timesheet'));
   elements.peoplePayroll.addEventListener('click', () => showPlaceholder('payroll'));
   elements.peopleContracts.addEventListener('click', () => showPlaceholder('collaboratorContracts'));
+  elements.peopleAppAccess.addEventListener('click', showAppAccess);
   elements.homeSuppliers.addEventListener('click', () => showSupplierHome());
   elements.supplierContracts.addEventListener('click', () => showPlaceholder('supplierContracts'));
   elements.homeSales.addEventListener('click', () => showModule('sales'));
@@ -5228,6 +5231,7 @@
   elements.sidebarPonto.addEventListener('click', () => showPlaceholder('timesheet'));
   elements.sidebarPayroll.addEventListener('click', () => showPlaceholder('payroll'));
   elements.sidebarCollaboratorContracts.addEventListener('click', () => showPlaceholder('collaboratorContracts'));
+  elements.sidebarAppAccess.addEventListener('click', showAppAccess);
   elements.sidebarSupplierContracts.addEventListener('click', () => showPlaceholder('supplierContracts'));
   document.addEventListener('click', event => {
     if (!elements.profileMenu.hidden && !event.target.closest('.sidebar-profile')) {
@@ -6696,6 +6700,30 @@
 
   function refreshProfitView() {
     if (!document.getElementById('profitPage').hidden) renderProfit();
+  }
+
+  // Gestão de pessoas › Acessos ao app: funcionários do app de vendas (somente administrador).
+  function showAppAccess() {
+    if (!currentUser || !currentUser.isAdmin) {
+      showAccessDenied('Acessos ao app');
+      return;
+    }
+    closeSidebar();
+    homePage.hidden = true;
+    financePage.hidden = true;
+    elements.peoplePage.hidden = true;
+    elements.supplierPage.hidden = true;
+    moduleView.hidden = true;
+    elements.invoicePage.hidden = true;
+    elements.timesheetPage.hidden = true;
+    elements.payrollPage.hidden = true;
+    elements.contractsPage.hidden = true;
+    elements.accountPage.hidden = true;
+    elements.home.hidden = false;
+    setSidebarSelection('appAccess');
+    setError('');
+    loadSalesEmployees();
+    document.getElementById('appAccessHeading').focus();
   }
 
   async function showProfit() {
