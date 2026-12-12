@@ -2216,6 +2216,8 @@
       salesAppEmployees = result.employees;
       renderSalesEmployees();
     } catch (error) {
+      salesAppEmployees = [];
+      salesApp.employeeCount.textContent = '—';
       loading.textContent = error.message;
     }
   }
@@ -2257,6 +2259,7 @@
         button.dataset.employeeAction = action;
         button.dataset.employeeId = employee.id;
         button.textContent = label;
+        button.setAttribute('aria-label', action === 'pin' ? `${label} de ${employee.name}` : `${label} ${employee.name}`);
         actions.append(button);
       });
       heading.append(title, state, actions);
@@ -2285,6 +2288,10 @@
     } else if (action === 'rename') {
       const name = window.prompt('Novo nome (aparece no app e nas próximas vendas da planilha):', employee.name);
       if (name === null || name.trim() === employee.name) return;
+      if (name.trim().length < 2 || name.trim().length > 40) {
+        salesStatusMessage(salesApp.employeeStatus, 'O nome deve ter de 2 a 40 caracteres.');
+        return;
+      }
       payload = { action: 'updateEmployee', id: employee.id, name: name.trim() };
       success = 'Nome atualizado.';
     } else if (action === 'toggle') {
@@ -2326,7 +2333,7 @@
     try {
       await salesAdminRequest('POST', '', { action: 'createEmployee', name, pin });
       salesApp.employeeForm.reset();
-      salesStatusMessage(salesApp.employeeStatus, `${name} cadastrado. Ele já pode entrar no app com o PIN informado.`, true);
+      salesStatusMessage(salesApp.employeeStatus, `${name} cadastrado. O acesso ao app já funciona com o PIN informado.`, true);
       await loadSalesEmployees();
     } catch (error) {
       salesStatusMessage(salesApp.employeeStatus, error.message);
