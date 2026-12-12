@@ -374,7 +374,73 @@ function handleFailure(response, error, context) {
   sendError(response, 500, detail ? `Erro no servidor: ${String(detail).slice(0, 300)}` : 'Não foi possível concluir a operação. Tente novamente.');
 }
 
+// ---------- Nome do funcionário no app (vem da Pessoa; nada é guardado) ----------
+function nameKey(text) {
+  return String(text).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-BR');
+}
+
+// Nome mostrado no app e nos relatórios. Entre as pessoas com acesso ativo ("shown"), mostra só o primeiro
+// nome; se mais de uma tem o mesmo primeiro nome, todas mostram a inicial do sobrenome ("João M.", "João S.")
+// e ganham mais letras ("João Si.", "João Sa.") enquanto ainda forem iguais. Quem não participa
+// (sem acesso ativo ou arquivado) aparece com o nome completo. entries: [{ id, name, shown }] → Map(id → nome).
+function displayNames(entries) {
+  const result = new Map();
+  const groups = new Map();
+  for (const entry of entries) {
+    const full = String(entry.name || '').trim().replace(/\s+/g, ' ');
+    if (!entry.shown) {
+      result.set(entry.id, full);
+      continue;
+    }
+    const parts = full.split(' ');
+    const key = nameKey(parts[0]);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push({ id: entry.id, full, first: parts[0], surname: parts.length > 1 ? parts[parts.length - 1] : '' });
+  }
+  for (const group of groups.values()) {
+    if (group.length === 1) {
+      result.set(group[0].id, group[0].first);
+      continue;
+    }
+    const label = (person, size) => person.surname
+      ? `${person.first} ${person.surname.slice(0, size)}${size < person.surname.length ? '.' : ''}`
+      : person.first;
+    const longest = Math.max(...group.map(person => person.surname.length), 1);
+    let size = 1;
+    while (size < longest && new Set(group.map(person => nameKey(label(person, size)))).size < group.length) size += 1;
+    const counts = new Map();
+    group.forEach(person => counts.set(nameKey(label(person, size)), (counts.get(nameKey(label(person, size))) || 0) + 1));
+    // Ainda iguais depois de usar o sobrenome inteiro: cai para o nome completo.
+    group.forEach(person => result.set(person.id, counts.get(nameKey(label(person, size))) > 1 ? person.full : label(person, size)));
+  }
+  return result;
+}
+
+// Funcionários do app (acessos) com o nome da pessoa e o nome de exibição. Uma consulta só.
+async function employeeDirectory(client) {
+  const { data, error } = await client
+    .from('sales_employees')
+    .select('id, active, session_version, locked_until, created_at, person:person_id(id, name, archived)');
+  if (error) throw error;
+  const rows = data.map(row => ({
+    id: row.id,
+    personId: row.person ? row.person.id : null,
+    fullName: row.person ? row.person.name : '',
+    active: Boolean(row.active),
+    shown: Boolean(row.active && row.person && !row.person.archived),
+    sessionVersion: row.session_version,
+    lockedUntil: row.locked_until,
+    createdAt: row.created_at
+  }));
+  const names = displayNames(rows.map(row => ({ id: row.id, name: row.fullName, shown: row.shown })));
+  // As vendas e conferências guardam o nome com até 40 caracteres.
+  rows.forEach(row => { row.name = (names.get(row.id) || row.fullName).slice(0, 40); });
+  return rows;
+}
+
 module.exports = {
+  displayNames,
+  employeeDirectory,
   PAYMENTS,
   paymentCode,
   paymentText,

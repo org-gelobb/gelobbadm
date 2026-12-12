@@ -19,10 +19,24 @@ const rows = [];
 // 6ª coluna: sacos de gelo (5 kg, R$ 10 cada), como o Apps Script atual devolve.
 for (let i = 0; i < 140; i++) { const bags = 3 + (i * 13) % 22; rows.push([iso(2026, (i % 12) + 1, (i * 5) % 27 + 1), pick(addresses, i * 7), bags * 10, i % 4 ? 0 : 15, pick(['pix', 'dinheiro', 'cartao', 'a_receber'], i), bags]); }
 const sources = [{ id: 'planilha-2025', name: 'Vendas 2025.xlsx', addedAt: '2026-01-05', rows: rows.slice(0, 60).map(r => [r[0].replace('2026', '2025'), r[1], r[2] + r[3], 'PIX', 'Centro de São Paulo (aproximado)', '']) }];
-const person = (name, role, birth) => ({ name, document: '000.000.000-00', role, department: 'Operação', email: 'nome@example.invalid', phone: '(11) 90000-0000', birthDate: birth });
-const wk = (i, status, nature, party, amount, comp) => ({ id: `c${i}`, status, natureLabel: nature, startDate: '2026-01-01', endDate: status === 'ended' ? '2026-06-30' : '', amount, compensationType: comp, paymentSchedule: 'monthly', workload: '44 horas semanais', paymentFrequencyLabel: '', notes: i === 1 ? 'Motorista da rota centro.' : '', party, files: [] });
+// Pessoas (tabela people do Supabase): ficam na memória do servidor de teste. Os contratos guardam só o personId.
+const peopleDb = [
+  { id: '00000000-0000-4000-8000-000000000001', name: 'Marcos Almeida', document: '12345678909', email: 'marcos@example.invalid', phone: '(11) 90000-0001', birth_date: '1990-12-12', archived: false },
+  { id: '00000000-0000-4000-8000-000000000002', name: 'Juliana Prado Nogueira', document: '98765432100', email: '', phone: '(11) 90000-0002', birth_date: '1995-12-30', archived: false },
+  { id: '00000000-0000-4000-8000-000000000003', name: 'Rafael Souza', document: '11144477735', email: '', phone: '', birth_date: '1988-03-02', archived: false },
+  { id: '00000000-0000-4000-8000-000000000004', name: 'Bianca Lopes', document: '52998224725', email: '', phone: '', birth_date: '1999-07-21', archived: false },
+  { id: '00000000-0000-4000-8000-000000000005', name: 'João Martins', document: '39053344705', email: '', phone: '', birth_date: null, archived: false },
+  { id: '00000000-0000-4000-8000-000000000006', name: 'João Souza Lima', document: '45317828791', email: '', phone: '', birth_date: null, archived: false }
+];
+const accessDb = [
+  { id: 'e1', person_id: peopleDb[0].id, active: true, locked: false },
+  { id: 'e2', person_id: peopleDb[1].id, active: true, locked: true },
+  { id: 'e3', person_id: peopleDb[4].id, active: true, locked: false },
+  { id: 'e4', person_id: peopleDb[5].id, active: true, locked: false }
+];
+const wk = (i, status, nature, personIndex, role, amount, comp) => ({ id: `c${i}`, status, natureLabel: nature, startDate: '2026-01-01', endDate: status === 'ended' ? '2026-06-30' : '', amount, compensationType: comp, paymentSchedule: 'monthly', workload: '44 horas semanais', paymentFrequencyLabel: '', notes: i === 1 ? 'Motorista da rota centro.' : '', personId: peopleDb[personIndex].id, role, department: 'Operação', files: [] });
 const people = {
-  contracts: [wk(1, 'active', 'CLT', person('Marcos Almeida', 'Motorista entregador', '1990-12-12'), 2400, 'monthly'), wk(2, 'active', 'Diarista', person('Juliana Prado Nogueira', 'Auxiliar de produção', '1995-12-30'), 120, 'daily'), wk(3, 'suspended', 'CLT', person('Rafael Souza', 'Ajudante', '1988-03-02'), 1900, 'monthly'), wk(4, 'ended', 'PJ', person('Bianca Lopes', 'Atendimento', '1999-07-21'), 2100, 'monthly')],
+  contracts: [wk(1, 'active', 'CLT', 0, 'Motorista entregador', 2400, 'monthly'), wk(2, 'active', 'Diarista', 1, 'Auxiliar de produção', 120, 'daily'), wk(3, 'suspended', 'CLT', 2, 'Ajudante', 1900, 'monthly'), wk(4, 'ended', 'PJ', 3, 'Atendimento', 2100, 'monthly')],
   timesheets: [['2026-12:c1', { attendance: { '2026-12-01': 'present', '2026-12-02': 'present', '2026-12-03': 'absent' }, attachment: null }]]
 };
 const suppliers = { contracts: [1, 2].map(i => ({ id: `s${i}`, status: 'active', natureLabel: 'Fornecimento', startDate: '2026-02-01', endDate: '', amount: 4800 * i, compensationType: 'monthly', paymentSchedule: 'monthly', workload: '', paymentFrequencyLabel: 'Mensal', notes: '', party: { name: i === 1 ? 'Água Pura Distribuidora Ltda' : 'Embalagens Paulista S.A.', document: '00.000.000/0001-00', contact: 'Carla', phone: '(11) 3000-0000', email: 'contato@example.invalid', service: i === 1 ? 'Água filtrada' : 'Sacos plásticos' }, files: [] })) };
@@ -53,8 +67,7 @@ Object.assign(bills.find(b => b.id === 'b9'), { series_id: 'sr2', occurrence: 5 
 bills.forEach(b => { if (!('series_id' in b)) Object.assign(b, { series_id: null, occurrence: null }); });
 const profile = { user_id: 'u-admin', email: 'admin@example.invalid', username: 'Amanda', is_admin: true, permissions: {}, full_name: 'Amanda Dias de Souza', birth_date: '1992-12-10', profile_photo_path: null };
 const users = [{ ...profile }, { user_id: 'u2', email: 'financeiro@example.invalid', username: 'Financeiro', is_admin: false, permissions: { finance: true, invoice: true } }, { user_id: 'u3', email: 'rh@example.invalid', username: 'Gestão RH', is_admin: false, permissions: { people: true } }];
-const employees = [{ id: 'e1', name: 'Pedro', active: true, locked_until: null }, { id: 'e2', name: 'Ana Clara', active: true, locked: true }, { id: 'e3', name: 'Lucas', active: false }];
-const sales = rows.slice(0, 24).map((r, i) => ({ id: `v${i}`, saleDate: iso(2026, today.getMonth() + 1, (i % 27) + 1), sellerName: pick(['Pedro', 'Ana Clara', 'Lucas'], i), address: r[1], iceQty: 2 + i % 6, iceUnit: 10, waterQty: i % 3 ? 0 : 2, waterUnit: 15, total: r[2], payment: r[4], sheetStatus: i % 9 === 4 ? 'error' : i % 7 === 3 ? 'pending' : 'synced', sheetTab: 'SAÍDA - DEZ26' }));
+const sales = rows.slice(0, 24).map((r, i) => ({ id: `v${i}`, saleDate: iso(2026, today.getMonth() + 1, (i % 27) + 1), sellerName: pick(['Marcos', 'Juliana', 'João M.'], i), address: r[1], iceQty: 2 + i % 6, iceUnit: 10, waterQty: i % 3 ? 0 : 2, waterUnit: 15, total: r[2], payment: r[4], sheetStatus: i % 9 === 4 ? 'error' : i % 7 === 3 ? 'pending' : 'synced', sheetTab: 'SAÍDA - DEZ26' }));
 
 const stub = `(() => {
   const state = ${JSON.stringify(states)}, bills = ${JSON.stringify(bills)}, series = ${JSON.stringify(series)}, profile = ${JSON.stringify(profile)};
@@ -162,6 +175,78 @@ function receivablesAction(body) {
   return [200, {}];
 }
 
+// Mesma regra de nome do app (api/_lib/sales.js): primeiro nome, com a inicial do sobrenome se houver igual.
+const { displayNames } = require(require('path').join(process.env.APP_ROOT || process.cwd(), 'api/_lib/sales.js'));
+const PEOPLE_ACTIONS = ['createPerson', 'updatePerson', 'archivePerson', 'unarchivePerson', 'deletePerson', 'grantAccess', 'updateAccess'];
+function peopleView() {
+  const byPerson = new Map(accessDb.map(access => [access.person_id, access]));
+  const names = displayNames(accessDb.map(access => {
+    const person = peopleDb.find(item => item.id === access.person_id);
+    return { id: access.id, name: person.name, shown: access.active && !person.archived };
+  }));
+  return peopleDb.map(person => {
+    const access = byPerson.get(person.id);
+    return {
+      id: person.id, name: person.name, document: person.document, email: person.email, phone: person.phone,
+      birthDate: person.birth_date, archived: person.archived,
+      access: access ? { id: access.id, active: access.active, displayName: names.get(access.id), locked: access.locked } : null
+    };
+  }).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+}
+let nextPersonNumber = 100;
+function peopleAction(body) {
+  const find = id => peopleDb.find(item => item.id === id);
+  const view = id => peopleView().find(item => item.id === id);
+  const digits = String(body.document || '').replace(/\D/g, '');
+  if (body.action === 'createPerson' || body.action === 'updatePerson') {
+    if (String(body.name || '').trim().length < 2) return [400, { error: 'Informe o nome completo da pessoa.' }];
+    if (!/^(\d{11}|\d{14})$/.test(digits)) return [400, { error: 'Informe um CPF (11 números) ou CNPJ (14 números) válido.' }];
+    if (peopleDb.some(item => item.document === digits && item.id !== body.id)) return [409, { error: 'Já existe uma pessoa com este CPF/CNPJ.' }];
+    if (body.action === 'createPerson') {
+      const person = { id: `00000000-0000-4000-8000-${String(100000000000 + (nextPersonNumber += 1)).slice(-12)}`, name: body.name.trim(), document: digits, email: body.email || '', phone: body.phone || '', birth_date: body.birthDate || null, archived: false };
+      peopleDb.push(person);
+      return [201, { person: view(person.id) }];
+    }
+    const person = find(body.id);
+    if (!person) return [404, { error: 'Pessoa não encontrada. Atualize a lista.' }];
+    Object.assign(person, { name: body.name.trim(), document: digits, email: body.email || '', phone: body.phone || '', birth_date: body.birthDate || null });
+    return [200, { person: view(person.id) }];
+  }
+  if (['archivePerson', 'unarchivePerson', 'deletePerson'].includes(body.action)) {
+    const person = find(body.id);
+    if (!person) return [404, { error: 'Pessoa não encontrada. Atualize a lista.' }];
+    if (body.action === 'deletePerson') {
+      if (people.contracts.some(contract => contract.personId === person.id)) return [409, { error: 'Esta pessoa tem contratos. Arquive em vez de excluir.' }];
+      peopleDb.splice(peopleDb.indexOf(person), 1);
+      for (let i = accessDb.length - 1; i >= 0; i--) if (accessDb[i].person_id === person.id) accessDb.splice(i, 1);
+      return [200, { deleted: true }];
+    }
+    person.archived = body.action === 'archivePerson';
+    if (person.archived) accessDb.filter(access => access.person_id === person.id).forEach(access => { access.active = false; });
+    return [200, { person: view(person.id) }];
+  }
+  if (body.action === 'grantAccess') {
+    const person = find(body.personId);
+    if (!person) return [404, { error: 'Pessoa não encontrada. Atualize a lista.' }];
+    if (person.archived) return [409, { error: 'Esta pessoa está arquivada. Desarquive antes de liberar o acesso.' }];
+    if (!/^\d{4,6}$/.test(String(body.pin))) return [400, { error: 'O PIN deve ter de 4 a 6 números.' }];
+    if (accessDb.some(access => access.person_id === person.id)) return [409, { error: 'Esta pessoa já tem acesso ao app. Use "Redefinir PIN".' }];
+    accessDb.push({ id: `e${accessDb.length + 1}`, person_id: person.id, active: true, locked: false });
+    return [201, { person: view(person.id) }];
+  }
+  const access = accessDb.find(item => item.id === body.id);
+  if (!access) return [404, { error: 'Acesso não encontrado.' }];
+  if (body.pin !== undefined) {
+    if (!/^\d{4,6}$/.test(String(body.pin))) return [400, { error: 'O PIN deve ter de 4 a 6 números.' }];
+    access.locked = false;
+  }
+  if (body.active !== undefined) {
+    if (body.active && find(access.person_id).archived) return [409, { error: 'Esta pessoa está arquivada. Desarquive antes de reativar o acesso.' }];
+    access.active = body.active;
+  }
+  return [200, { person: view(access.person_id) }];
+}
+
 function handle(req, res, url) {
   const send = (type, body, code = 200) => { res.statusCode = code; res.setHeader('Content-Type', type); res.end(body); return true; };
   const json = body => send('application/json', JSON.stringify(body));
@@ -174,7 +259,7 @@ function handle(req, res, url) {
     const view = url.searchParams.get('view');
     if (view === 'rows') return json({ configured: true, ok: true, name: 'Controle de vendas (fictício)', url: 'https://docs.google.com/spreadsheets/d/mock', salesAppUrl: 'http://localhost:3001', rows });
     if (view === 'sales') return json({ sales, total: sales.reduce((s, x) => s + x.total, 0) });
-    if (view === 'employees') return json({ employees });
+    if (view === 'people') return json({ people: peopleView(), isAdmin: true });
     if (view === 'receivables') return json(receivablesView());
     if (req.method === 'POST') {
       let raw = '';
@@ -182,7 +267,7 @@ function handle(req, res, url) {
       req.on('end', () => {
         let body = {};
         try { body = JSON.parse(raw || '{}'); } catch {}
-        const [code, result] = receivablesAction(body);
+        const [code, result] = PEOPLE_ACTIONS.includes(body.action) ? peopleAction(body) : receivablesAction(body);
         send('application/json', JSON.stringify(result), code);
       });
       return true;
