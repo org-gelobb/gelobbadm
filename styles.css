@@ -380,6 +380,7 @@ input[type="checkbox"], input[type="radio"] { width: 20px; height: 20px; flex: 0
 .contract-dialog-content { padding: clamp(18px, 3vw, 28px); }
 .contract-dialog-heading { margin: 0 0 8px; font-size: 20px; }
 .contract-dialog-description { margin: 0 0 16px; color: var(--muted); font-size: 14px; }
+.employee-dialog { width: min(440px, calc(100vw - 24px)); }
 .contract-dialog-footer { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
 
 /* ---------- Folha de ponto e pagamentos ---------- */
@@ -479,6 +480,7 @@ input[type="checkbox"], input[type="radio"] { width: 20px; height: 20px; flex: 0
 .status:empty { display: none; }
 .status.info { color: var(--ink); font-weight: 600; }
 main { display: grid; gap: 20px; margin-top: 20px; }
+main > * { min-width: 0; }
 .toolbar { display: flex; align-items: flex-end; justify-content: space-between; flex-wrap: wrap; gap: 14px 20px; padding: 16px 20px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
 .period-label { flex: 1 1 100%; color: var(--ink); font-size: 14px; font-weight: 800; }
 .filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
@@ -575,6 +577,7 @@ footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8p
 .sales-actions { width: 1%; white-space: nowrap; }
 .sales-actions-group { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
 .sales-employee-list { margin-top: 18px; }
+.sales-employee-list .account-user-heading h3 { flex: 1 0 auto; max-width: 100%; overflow-wrap: anywhere; }
 
 /* Fechamento do dia: um cartão por vendedor, com a conferência do dinheiro. */
 .closing-help { margin-bottom: 14px; }
@@ -706,6 +709,7 @@ footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8p
   .contract-form-grid, .account-form-grid, .account-info-grid, .account-permissions { grid-template-columns: 1fr; }
   .contract-field.full-width { grid-column: auto; }
   .contract-panel-heading, .contract-record-heading, .timesheet-sheet-heading { flex-direction: column; align-items: stretch; }
+  .contract-panel-heading > .contract-count { align-self: flex-start; }
   .contract-panel-actions { width: 100%; }
   .contract-panel-actions .button { flex: 1 1 auto; }
   .contract-record-actions .button, .contract-record-actions button { flex: 1 1 auto; }

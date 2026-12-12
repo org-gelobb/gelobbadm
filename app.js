@@ -115,6 +115,9 @@
     peopleTimesheet: document.getElementById('peopleTimesheetButton'),
     homeSuppliers: document.getElementById('homeSuppliersButton'),
     peopleContracts: document.getElementById('peopleContractsButton'),
+    peopleAppAccess: document.getElementById('peopleAppAccessButton'),
+    appAccessPage: document.getElementById('appAccessPage'),
+    sidebarAppAccess: document.getElementById('sidebarAppAccess'),
     supplierContracts: document.getElementById('supplierContractsButton'),
     homeSales: document.getElementById('homeSalesButton'),
     homePurchases: document.getElementById('homePurchasesButton'),
@@ -750,7 +753,8 @@
     const isAdmin = Boolean(currentUser && currentUser.isAdmin);
     elements.sidebarFinanceGroup.hidden = !canFinance && !canInvoice && !isAdmin;
     salesApp.salesTab.hidden = !isAdmin;
-    salesApp.employeesTab.hidden = !isAdmin;
+    elements.sidebarAppAccess.hidden = !isAdmin;
+    elements.peopleAppAccess.hidden = !isAdmin;
     elements.sidebarCompras.hidden = !canFinance;
     elements.sidebarVendas.hidden = !canFinance;
     document.getElementById('sidebarLucro').hidden = !canFinance;
@@ -1367,6 +1371,7 @@
     timesheet: ['Gestão de pessoas', 'Folha de ponto'],
     payroll: ['Gestão de pessoas', 'Folha de pagamentos'],
     collaboratorContracts: ['Gestão de pessoas', 'Contratos de colaboradores'],
+    appAccess: ['Gestão de pessoas', 'Acessos ao app'],
     supplierManagement: ['Gestão de fornecedores'],
     supplierContracts: ['Gestão de fornecedores', 'Contratos'],
     account: ['Minha conta']
@@ -1410,10 +1415,8 @@
     areaStatus: document.getElementById('salesAreaStatus'),
     summaryTab: document.getElementById('salesSummaryTab'),
     salesTab: document.getElementById('salesAppSalesTab'),
-    employeesTab: document.getElementById('salesAppEmployeesTab'),
     sourcesTab: document.getElementById('salesSourcesTab'),
     salesPanel: document.getElementById('salesAppSalesPanel'),
-    employeesPanel: document.getElementById('salesAppEmployeesPanel'),
     sourcesPanel: document.getElementById('salesSourcesPanel'),
     month: document.getElementById('salesAppMonth'),
     refresh: document.getElementById('salesAppRefresh'),
@@ -1501,7 +1504,7 @@
       showAccessDenied('Financeiro');
       return;
     }
-    const adminOnly = view === 'entries' || view === 'employees';
+    const adminOnly = view === 'entries';
     const entering = salesApp.header.hidden;
     salesView = adminOnly && !currentUser.isAdmin ? 'summary' : view;
     activeModule = 'sales';
@@ -1523,7 +1526,6 @@
       [salesApp.summaryTab, 'summary', null],
       [salesApp.salesTab, 'entries', salesApp.salesPanel],
       [salesApp.closingTab, 'closing', salesApp.closingPanel],
-      [salesApp.employeesTab, 'employees', salesApp.employeesPanel],
       [salesApp.sourcesTab, 'sources', salesApp.sourcesPanel]
     ].forEach(([tab, key, panel]) => {
       tab.setAttribute('aria-selected', String(salesView === key));
@@ -1531,7 +1533,6 @@
     });
     if (salesView === 'summary') syncModule();
     if (salesView === 'sources') renderSalesSources();
-    if (salesView === 'employees') loadSalesEmployees();
     if (salesView === 'summary' && !entering) loadReceivables();
     if (salesView === 'closing') {
       if (!salesApp.closingDate.value) salesApp.closingDate.value = saoPauloToday();
@@ -2215,6 +2216,8 @@
       salesAppEmployees = result.employees;
       renderSalesEmployees();
     } catch (error) {
+      salesAppEmployees = [];
+      salesApp.employeeCount.textContent = '—';
       loading.textContent = error.message;
     }
   }
@@ -2256,11 +2259,58 @@
         button.dataset.employeeAction = action;
         button.dataset.employeeId = employee.id;
         button.textContent = label;
+        button.setAttribute('aria-label', action === 'pin' ? `${label} de ${employee.name}` : `${label} ${employee.name}`);
         actions.append(button);
       });
       heading.append(title, state, actions);
       item.append(heading);
       salesApp.employeeList.append(item);
+    });
+  }
+
+  document.getElementById('employeeDialogForm').addEventListener('submit', event => event.preventDefault());
+
+  // Janela para pedir um valor (novo PIN ou novo nome). Resolve com o texto aparado ou null se cancelar.
+  function askEmployeeValue({ title, description, label, submitLabel, value = '', inputMode = 'text', maxLength, validate }) {
+    const dialog = document.getElementById('employeeDialog');
+    const form = document.getElementById('employeeDialogForm');
+    const input = document.getElementById('employeeDialogInput');
+    const status = document.getElementById('employeeDialogStatus');
+    document.getElementById('employeeDialogHeading').textContent = title;
+    document.getElementById('employeeDialogDescription').textContent = description;
+    document.getElementById('employeeDialogLabel').textContent = label;
+    document.getElementById('employeeDialogSubmit').textContent = submitLabel;
+    input.value = value;
+    input.inputMode = inputMode;
+    input.maxLength = maxLength;
+    status.textContent = '';
+    return new Promise(resolve => {
+      const finish = result => {
+        form.removeEventListener('submit', onSubmit);
+        dialog.removeEventListener('close', onClose);
+        document.getElementById('employeeDialogCancel').removeEventListener('click', onCancel);
+        if (dialog.open) dialog.close();
+        resolve(result);
+      };
+      const onSubmit = event => {
+        event.preventDefault();
+        const text = input.value.trim();
+        const problem = validate(text);
+        if (problem) {
+          status.textContent = problem;
+          input.focus();
+          return;
+        }
+        finish(text);
+      };
+      const onClose = () => finish(null);
+      const onCancel = () => finish(null);
+      form.addEventListener('submit', onSubmit);
+      dialog.addEventListener('close', onClose);
+      document.getElementById('employeeDialogCancel').addEventListener('click', onCancel);
+      dialog.showModal();
+      input.focus();
+      input.select();
     });
   }
 
@@ -2273,18 +2323,30 @@
     let payload;
     let success;
     if (action === 'pin') {
-      const pin = window.prompt(`Novo PIN para ${employee.name} (4 a 6 números):`, '');
+      const pin = await askEmployeeValue({
+        title: 'Redefinir PIN',
+        description: employee.name,
+        label: 'Novo PIN (4 a 6 números)',
+        submitLabel: 'Redefinir PIN',
+        inputMode: 'numeric',
+        maxLength: 6,
+        validate: value => /^\d{4,6}$/.test(value) ? '' : 'O PIN deve ter de 4 a 6 números.'
+      });
       if (pin === null) return;
-      if (!/^\d{4,6}$/.test(pin.trim())) {
-        salesStatusMessage(salesApp.employeeStatus, 'O PIN deve ter de 4 a 6 números.');
-        return;
-      }
-      payload = { action: 'updateEmployee', id: employee.id, pin: pin.trim() };
+      payload = { action: 'updateEmployee', id: employee.id, pin };
       success = `PIN de ${employee.name} redefinido. Ele precisará entrar de novo no app.`;
     } else if (action === 'rename') {
-      const name = window.prompt('Novo nome (aparece no app e nas próximas vendas da planilha):', employee.name);
-      if (name === null || name.trim() === employee.name) return;
-      payload = { action: 'updateEmployee', id: employee.id, name: name.trim() };
+      const name = await askEmployeeValue({
+        title: 'Renomear funcionário',
+        description: 'O novo nome aparece no app e nas próximas vendas da planilha.',
+        label: 'Nome',
+        submitLabel: 'Salvar nome',
+        value: employee.name,
+        maxLength: 40,
+        validate: value => value.length < 2 || value.length > 40 ? 'O nome deve ter de 2 a 40 caracteres.' : ''
+      });
+      if (name === null || name === employee.name) return;
+      payload = { action: 'updateEmployee', id: employee.id, name };
       success = 'Nome atualizado.';
     } else if (action === 'toggle') {
       if (employee.active && !window.confirm(`Desativar ${employee.name}? Ele sai do app na hora e não consegue mais entrar.`)) return;
@@ -2325,7 +2387,7 @@
     try {
       await salesAdminRequest('POST', '', { action: 'createEmployee', name, pin });
       salesApp.employeeForm.reset();
-      salesStatusMessage(salesApp.employeeStatus, `${name} cadastrado. Ele já pode entrar no app com o PIN informado.`, true);
+      salesStatusMessage(salesApp.employeeStatus, `${name} cadastrado. O acesso ao app já funciona com o PIN informado.`, true);
       await loadSalesEmployees();
     } catch (error) {
       salesStatusMessage(salesApp.employeeStatus, error.message);
@@ -2336,7 +2398,6 @@
 
   salesApp.summaryTab.addEventListener('click', () => showSales('summary'));
   salesApp.salesTab.addEventListener('click', () => showSales('entries'));
-  salesApp.employeesTab.addEventListener('click', () => showSales('employees'));
   salesApp.sourcesTab.addEventListener('click', () => showSales('sources'));
   const salesFileInput = document.getElementById('salesFileInput');
   document.getElementById('salesAttachButton').addEventListener('click', () => salesFileInput.click());
@@ -4103,6 +4164,7 @@
       [elements.sidebarPonto, 'timesheet'],
       [elements.sidebarPayroll, 'payroll'],
       [elements.sidebarCollaboratorContracts, 'collaboratorContracts'],
+      [elements.sidebarAppAccess, 'appAccess'],
       [elements.sidebarContratos, 'supplierManagement'],
       [elements.sidebarSupplierContracts, 'supplierContracts'],
       [elements.accountButton, 'account']
@@ -4116,12 +4178,13 @@
     elements.sidebarFinanceiro.classList.toggle('group-active', ['profit', 'purchases', 'sales', 'invoice', 'bills'].includes(section));
     document.getElementById('billsPage').hidden = section !== 'bills';
     document.getElementById('profitPage').hidden = section !== 'profit';
+    elements.appAccessPage.hidden = section !== 'appAccess';
     salesApp.header.hidden = section !== 'sales';
     salesApp.page.hidden = section !== 'sales' || salesView === 'summary';
-    elements.sidebarGestaoPessoas.classList.toggle('group-active', section === 'timesheet' || section === 'payroll' || section === 'collaboratorContracts');
+    elements.sidebarGestaoPessoas.classList.toggle('group-active', ['timesheet', 'payroll', 'collaboratorContracts', 'appAccess'].includes(section));
     elements.sidebarContratos.classList.toggle('group-active', section === 'supplierManagement' || section === 'supplierContracts');
     const openGroup = ['profit', 'purchases', 'sales', 'invoice', 'bills'].includes(section) ? elements.sidebarFinanceGroup
-      : ['timesheet', 'payroll', 'collaboratorContracts'].includes(section) ? elements.sidebarPeopleGroup
+      : ['timesheet', 'payroll', 'collaboratorContracts', 'appAccess'].includes(section) ? elements.sidebarPeopleGroup
         : section === 'supplierContracts' ? elements.sidebarSupplierGroup : null;
     if (openGroup) {
       openGroup.classList.add('expanded');
@@ -5169,6 +5232,7 @@
   elements.peopleTimesheet.addEventListener('click', () => showPlaceholder('timesheet'));
   elements.peoplePayroll.addEventListener('click', () => showPlaceholder('payroll'));
   elements.peopleContracts.addEventListener('click', () => showPlaceholder('collaboratorContracts'));
+  elements.peopleAppAccess.addEventListener('click', showAppAccess);
   elements.homeSuppliers.addEventListener('click', () => showSupplierHome());
   elements.supplierContracts.addEventListener('click', () => showPlaceholder('supplierContracts'));
   elements.homeSales.addEventListener('click', () => showModule('sales'));
@@ -5228,6 +5292,7 @@
   elements.sidebarPonto.addEventListener('click', () => showPlaceholder('timesheet'));
   elements.sidebarPayroll.addEventListener('click', () => showPlaceholder('payroll'));
   elements.sidebarCollaboratorContracts.addEventListener('click', () => showPlaceholder('collaboratorContracts'));
+  elements.sidebarAppAccess.addEventListener('click', showAppAccess);
   elements.sidebarSupplierContracts.addEventListener('click', () => showPlaceholder('supplierContracts'));
   document.addEventListener('click', event => {
     if (!elements.profileMenu.hidden && !event.target.closest('.sidebar-profile')) {
@@ -6696,6 +6761,30 @@
 
   function refreshProfitView() {
     if (!document.getElementById('profitPage').hidden) renderProfit();
+  }
+
+  // Gestão de pessoas › Acessos ao app: funcionários do app de vendas (somente administrador).
+  function showAppAccess() {
+    if (!currentUser || !currentUser.isAdmin) {
+      showAccessDenied('Acessos ao app');
+      return;
+    }
+    closeSidebar();
+    homePage.hidden = true;
+    financePage.hidden = true;
+    elements.peoplePage.hidden = true;
+    elements.supplierPage.hidden = true;
+    moduleView.hidden = true;
+    elements.invoicePage.hidden = true;
+    elements.timesheetPage.hidden = true;
+    elements.payrollPage.hidden = true;
+    elements.contractsPage.hidden = true;
+    elements.accountPage.hidden = true;
+    elements.home.hidden = false;
+    setSidebarSelection('appAccess');
+    setError('');
+    loadSalesEmployees();
+    document.getElementById('appAccessHeading').focus();
   }
 
   async function showProfit() {

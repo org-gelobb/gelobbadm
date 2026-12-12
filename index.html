@@ -64,6 +64,7 @@
               <button class="sidebar-sublink" id="sidebarPonto" type="button" aria-controls="timesheetPage">Folha de ponto</button>
               <button class="sidebar-sublink" id="sidebarPayroll" type="button" aria-controls="payrollPage">Folha de pagamentos</button>
               <button class="sidebar-sublink" id="sidebarCollaboratorContracts" type="button" aria-controls="contractsPage">Contratos de colaboradores</button>
+              <button class="sidebar-sublink" id="sidebarAppAccess" type="button" aria-controls="appAccessPage" hidden>Acessos ao app</button>
             </div>
           </div>
           <div class="sidebar-supplier-group" id="sidebarSupplierGroup">
@@ -252,7 +253,7 @@
 
     <section class="home-page" id="peoplePage" aria-labelledby="peopleHeading" hidden>
       <h1 class="home-heading" id="peopleHeading">Gestão de pessoas</h1>
-      <p class="home-description">Acesse as folhas de ponto e de pagamentos dos colaboradores com contrato vigente.</p>
+      <p class="home-description">Acesse as folhas de ponto e de pagamentos dos colaboradores com contrato vigente e gerencie os acessos ao app de vendas.</p>
       <div class="home-grid">
         <button class="home-choice" id="peopleTimesheetButton" type="button" aria-controls="timesheetPage">
           <span class="home-choice-icon green" aria-hidden="true">
@@ -274,6 +275,13 @@
           </span>
           <span class="home-choice-title">Contratos de colaboradores</span>
           <span class="home-choice-description">Consulte e gerencie contratos de trabalho.</span>
+        </button>
+        <button class="home-choice" id="peopleAppAccessButton" type="button" aria-controls="appAccessPage" hidden>
+          <span class="home-choice-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none"><rect x="7" y="3.5" width="10" height="17" rx="2" stroke="currentColor" stroke-width="1.7"/><path d="M10.5 17.5h3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="12" cy="9.5" r="1.8" stroke="currentColor" stroke-width="1.7"/></svg>
+          </span>
+          <span class="home-choice-title">Acessos ao app</span>
+          <span class="home-choice-description">Cadastre funcionários e PINs de acesso ao app de vendas.</span>
         </button>
       </div>
     </section>
@@ -382,7 +390,6 @@
         <button class="contract-tab" id="salesSummaryTab" type="button" role="tab" aria-selected="true" aria-controls="moduleView">Resumo</button>
         <button class="contract-tab" id="salesAppSalesTab" type="button" role="tab" aria-selected="false" aria-controls="salesAppSalesPanel" hidden>Lançamentos do app</button>
         <button class="contract-tab" id="salesClosingTab" type="button" role="tab" aria-selected="false" aria-controls="salesClosingPanel">Fechamento do dia<span class="tab-count" id="salesClosingCount" hidden></span></button>
-        <button class="contract-tab" id="salesAppEmployeesTab" type="button" role="tab" aria-selected="false" aria-controls="salesAppEmployeesPanel" hidden>Funcionários</button>
         <button class="contract-tab" id="salesSourcesTab" type="button" role="tab" aria-selected="false" aria-controls="salesSourcesPanel">Planilhas</button>
       </div>
     </section>
@@ -456,27 +463,6 @@
             <tbody id="salesAppBody"><tr><td class="empty-row" colspan="9">Carregando…</td></tr></tbody>
           </table>
         </div>
-      </section>
-
-      <section class="card contract-panel" id="salesAppEmployeesPanel" role="tabpanel" aria-labelledby="salesAppEmployeesTab" hidden>
-        <div class="contract-panel-heading">
-          <div><h2>Funcionários do app</h2><p>Cada funcionário entra no app tocando no próprio nome e digitando o PIN.</p></div>
-          <span class="contract-count" id="salesEmployeesCount">0 ativos</span>
-        </div>
-        <form class="account-form sales-employee-form" id="salesEmployeeForm">
-          <div class="account-form-grid">
-            <label class="account-field" for="salesEmployeeName">Nome que aparece no app e na planilha
-              <input id="salesEmployeeName" type="text" maxlength="40" autocomplete="off" required>
-            </label>
-            <label class="account-field" for="salesEmployeePin">PIN (4 a 6 números)
-              <input id="salesEmployeePin" type="text" inputmode="numeric" pattern="[0-9]{4,6}" minlength="4" maxlength="6" autocomplete="off" required>
-            </label>
-          </div>
-          <p class="account-notice">Anote o PIN e entregue ao funcionário. Por segurança, ele não fica visível depois.</p>
-          <p class="account-status" id="salesEmployeeStatus" role="status" aria-live="polite"></p>
-          <div><button class="button button-primary" type="submit">Cadastrar funcionário</button></div>
-        </form>
-        <div class="account-users-list sales-employee-list" id="salesEmployeeList" aria-live="polite"></div>
       </section>
     </section>
 
@@ -875,6 +861,49 @@
             <button class="button" type="submit" value="cancel" id="billDeleteCancel">Cancelar</button>
             <button class="button bills-danger-outline" type="submit" value="one">Excluir só esta</button>
             <button class="button bills-danger-button" type="submit" value="following">Excluir esta e as próximas</button>
+          </div>
+        </form>
+      </dialog>
+    </section>
+
+    <section class="bills-page" id="appAccessPage" aria-labelledby="appAccessHeading" hidden>
+      <div class="sales-app-heading">
+        <div class="contracts-heading">
+          <h1 id="appAccessHeading" tabindex="-1">Acessos ao app</h1>
+          <p>Gerencie quem entra no app de vendas: cadastro, PIN e situação de cada funcionário.</p>
+        </div>
+      </div>
+      <section class="card contract-panel" id="appAccessPanel">
+        <div class="contract-panel-heading">
+          <div><h2>Funcionários do app</h2><p>Cada funcionário entra no app tocando no próprio nome e digitando o PIN.</p></div>
+          <span class="contract-count" id="salesEmployeesCount">0 ativos</span>
+        </div>
+        <form class="account-form sales-employee-form" id="salesEmployeeForm">
+          <div class="account-form-grid">
+            <label class="account-field" for="salesEmployeeName">Nome que aparece no app e na planilha
+              <input id="salesEmployeeName" type="text" maxlength="40" autocomplete="off" required>
+            </label>
+            <label class="account-field" for="salesEmployeePin">PIN (4 a 6 números)
+              <input id="salesEmployeePin" type="text" inputmode="numeric" pattern="[0-9]{4,6}" minlength="4" maxlength="6" autocomplete="off" required>
+            </label>
+          </div>
+          <p class="account-notice">Anote o PIN e entregue ao funcionário. Por segurança, ele não fica visível depois.</p>
+          <p class="account-status" id="salesEmployeeStatus" role="status" aria-live="polite"></p>
+          <div><button class="button button-primary" type="submit">Cadastrar funcionário</button></div>
+        </form>
+        <div class="account-users-list sales-employee-list" id="salesEmployeeList" aria-live="polite"></div>
+      </section>
+      <dialog class="contract-dialog employee-dialog" id="employeeDialog" aria-labelledby="employeeDialogHeading">
+        <form class="contract-dialog-content" id="employeeDialogForm" novalidate>
+          <h2 class="contract-dialog-heading" id="employeeDialogHeading"></h2>
+          <p class="contract-dialog-description" id="employeeDialogDescription"></p>
+          <label class="contract-field" for="employeeDialogInput"><span id="employeeDialogLabel"></span>
+            <input id="employeeDialogInput" type="text" autocomplete="off">
+          </label>
+          <div class="contract-form-status" id="employeeDialogStatus" role="alert" aria-live="assertive"></div>
+          <div class="contract-dialog-footer">
+            <button class="button" id="employeeDialogCancel" type="button">Cancelar</button>
+            <button class="button button-primary" id="employeeDialogSubmit" type="submit">Salvar</button>
           </div>
         </form>
       </dialog>

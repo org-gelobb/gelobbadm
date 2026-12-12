@@ -128,8 +128,8 @@ Cada push na `main` de cada repositório publica o respectivo projeto. O painel 
 
 - **Painel > Financeiro > Vendas** reúne tudo. **Resumo** soma a planilha do app (aba `Entradas`, lida ao abrir a página) e as planilhas anexadas. **Planilhas** lista as fontes; **Anexar planilhas** lê arquivos de outros anos (.xlsx, .xls, .csv), e a mesma venda em duas planilhas conta uma vez.
 - Só administradores veem também:
-  - **Funcionários:** cadastrar com nome e PIN, redefinir PIN, renomear, desativar e excluir. O nome aparece na coluna “Resp. Entrega”.
   - **Lançamentos:** vendas do mês com a situação na planilha. **Corrigir** altera a venda no banco e na planilha (se a data mudar de mês, a linha vai para a outra aba). **Excluir** tira do banco e da planilha. **Reenviar** tenta de novo quando a planilha estava fora do ar.
+- **Painel > Gestão de pessoas > Acessos ao app** (só administradores): cadastrar funcionário com nome e PIN, redefinir PIN, renomear, desativar/reativar e excluir. O nome aparece na coluna “Resp. Entrega”.
 - O topo da página mostra se a planilha está conectada e tem o link para abri-la.
 - Funcionários podem registrar vendas de hoje e dos últimos 7 dias. O administrador corrige qualquer data.
 - Depois de 5 PINs errados seguidos, o funcionário fica bloqueado por 10 minutos.
