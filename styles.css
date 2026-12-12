@@ -380,6 +380,7 @@ input[type="checkbox"], input[type="radio"] { width: 20px; height: 20px; flex: 0
 .contract-dialog-content { padding: clamp(18px, 3vw, 28px); }
 .contract-dialog-heading { margin: 0 0 8px; font-size: 20px; }
 .contract-dialog-description { margin: 0 0 16px; color: var(--muted); font-size: 14px; }
+.employee-dialog { width: min(440px, calc(100vw - 24px)); }
 .contract-dialog-footer { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
 
 /* ---------- Folha de ponto e pagamentos ---------- */

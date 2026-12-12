@@ -893,6 +893,20 @@
         </form>
         <div class="account-users-list sales-employee-list" id="salesEmployeeList" aria-live="polite"></div>
       </section>
+      <dialog class="contract-dialog employee-dialog" id="employeeDialog" aria-labelledby="employeeDialogHeading">
+        <form class="contract-dialog-content" id="employeeDialogForm" novalidate>
+          <h2 class="contract-dialog-heading" id="employeeDialogHeading"></h2>
+          <p class="contract-dialog-description" id="employeeDialogDescription"></p>
+          <label class="contract-field" for="employeeDialogInput"><span id="employeeDialogLabel"></span>
+            <input id="employeeDialogInput" type="text" autocomplete="off">
+          </label>
+          <div class="contract-form-status" id="employeeDialogStatus" role="alert" aria-live="assertive"></div>
+          <div class="contract-dialog-footer">
+            <button class="button" id="employeeDialogCancel" type="button">Cancelar</button>
+            <button class="button button-primary" id="employeeDialogSubmit" type="submit">Salvar</button>
+          </div>
+        </form>
+      </dialog>
     </section>
 
     <section class="bills-page profit-page" id="profitPage" aria-labelledby="profitHeading" hidden>

@@ -2268,6 +2268,52 @@
     });
   }
 
+  document.getElementById('employeeDialogForm').addEventListener('submit', event => event.preventDefault());
+
+  // Janela para pedir um valor (novo PIN ou novo nome). Resolve com o texto aparado ou null se cancelar.
+  function askEmployeeValue({ title, description, label, submitLabel, value = '', inputMode = 'text', maxLength, validate }) {
+    const dialog = document.getElementById('employeeDialog');
+    const form = document.getElementById('employeeDialogForm');
+    const input = document.getElementById('employeeDialogInput');
+    const status = document.getElementById('employeeDialogStatus');
+    document.getElementById('employeeDialogHeading').textContent = title;
+    document.getElementById('employeeDialogDescription').textContent = description;
+    document.getElementById('employeeDialogLabel').textContent = label;
+    document.getElementById('employeeDialogSubmit').textContent = submitLabel;
+    input.value = value;
+    input.inputMode = inputMode;
+    input.maxLength = maxLength;
+    status.textContent = '';
+    return new Promise(resolve => {
+      const finish = result => {
+        form.removeEventListener('submit', onSubmit);
+        dialog.removeEventListener('close', onClose);
+        document.getElementById('employeeDialogCancel').removeEventListener('click', onCancel);
+        if (dialog.open) dialog.close();
+        resolve(result);
+      };
+      const onSubmit = event => {
+        event.preventDefault();
+        const text = input.value.trim();
+        const problem = validate(text);
+        if (problem) {
+          status.textContent = problem;
+          input.focus();
+          return;
+        }
+        finish(text);
+      };
+      const onClose = () => finish(null);
+      const onCancel = () => finish(null);
+      form.addEventListener('submit', onSubmit);
+      dialog.addEventListener('close', onClose);
+      document.getElementById('employeeDialogCancel').addEventListener('click', onCancel);
+      dialog.showModal();
+      input.focus();
+      input.select();
+    });
+  }
+
   salesApp.employeeList.addEventListener('click', async event => {
     const button = event.target.closest('[data-employee-action]');
     if (!button) return;
@@ -2277,22 +2323,30 @@
     let payload;
     let success;
     if (action === 'pin') {
-      const pin = window.prompt(`Novo PIN para ${employee.name} (4 a 6 números):`, '');
+      const pin = await askEmployeeValue({
+        title: 'Redefinir PIN',
+        description: employee.name,
+        label: 'Novo PIN (4 a 6 números)',
+        submitLabel: 'Redefinir PIN',
+        inputMode: 'numeric',
+        maxLength: 6,
+        validate: value => /^\d{4,6}$/.test(value) ? '' : 'O PIN deve ter de 4 a 6 números.'
+      });
       if (pin === null) return;
-      if (!/^\d{4,6}$/.test(pin.trim())) {
-        salesStatusMessage(salesApp.employeeStatus, 'O PIN deve ter de 4 a 6 números.');
-        return;
-      }
-      payload = { action: 'updateEmployee', id: employee.id, pin: pin.trim() };
+      payload = { action: 'updateEmployee', id: employee.id, pin };
       success = `PIN de ${employee.name} redefinido. Ele precisará entrar de novo no app.`;
     } else if (action === 'rename') {
-      const name = window.prompt('Novo nome (aparece no app e nas próximas vendas da planilha):', employee.name);
-      if (name === null || name.trim() === employee.name) return;
-      if (name.trim().length < 2 || name.trim().length > 40) {
-        salesStatusMessage(salesApp.employeeStatus, 'O nome deve ter de 2 a 40 caracteres.');
-        return;
-      }
-      payload = { action: 'updateEmployee', id: employee.id, name: name.trim() };
+      const name = await askEmployeeValue({
+        title: 'Renomear funcionário',
+        description: 'O novo nome aparece no app e nas próximas vendas da planilha.',
+        label: 'Nome',
+        submitLabel: 'Salvar nome',
+        value: employee.name,
+        maxLength: 40,
+        validate: value => value.length < 2 || value.length > 40 ? 'O nome deve ter de 2 a 40 caracteres.' : ''
+      });
+      if (name === null || name === employee.name) return;
+      payload = { action: 'updateEmployee', id: employee.id, name };
       success = 'Nome atualizado.';
     } else if (action === 'toggle') {
       if (employee.active && !window.confirm(`Desativar ${employee.name}? Ele sai do app na hora e não consegue mais entrar.`)) return;
