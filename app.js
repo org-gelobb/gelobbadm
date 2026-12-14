@@ -120,6 +120,7 @@
     peopleAppAccess: document.getElementById('peopleAppAccessButton'),
     appAccessPage: document.getElementById('appAccessPage'),
     sidebarAppAccess: document.getElementById('sidebarAppAccess'),
+    profileMenuAudit: document.getElementById('profileMenuAudit'),
     supplierContracts: document.getElementById('supplierContractsButton'),
     homeSales: document.getElementById('homeSalesButton'),
     homePurchases: document.getElementById('homePurchasesButton'),
@@ -744,6 +745,7 @@
     elements.profileMenuName.textContent = username;
     elements.profileMenuEmail.textContent = currentUser && currentUser.email ? currentUser.email : '';
     elements.profileMenuUsers.hidden = !currentUser || !currentUser.isAdmin;
+    elements.profileMenuAudit.hidden = !hasPermission('people');
     elements.profileMenuSettings.hidden = visibleSettingsSections().length === 0;
     elements.homeFinance.hidden = !canFinance && !canInvoice;
     elements.homePeople.hidden = !canPeople;
@@ -1391,6 +1393,7 @@
     payroll: ['Gestão de pessoas', 'Folha de pagamentos'],
     persons: ['Gestão de pessoas', 'Pessoas'],
     appAccess: ['Gestão de pessoas', 'Acessos ao app'],
+    audit: ['Minha conta', 'Histórico de alterações'],
     supplierManagement: ['Gestão de fornecedores'],
     supplierContracts: ['Gestão de fornecedores', 'Contratos'],
     account: ['Minha conta']
@@ -4742,8 +4745,10 @@
       [elements.sidebarSupplierContracts, 'supplierContracts'],
       [elements.accountButton, 'account']
     ];
+    // O histórico de alterações abre pelo menu do perfil: o botão do perfil fica marcado.
+    const navKey = section === 'audit' ? 'account' : section;
     links.forEach(([button, key]) => {
-      const active = section === key;
+      const active = navKey === key;
       button.classList.toggle('active', active);
       if (active) button.setAttribute('aria-current', 'page');
       else button.removeAttribute('aria-current');
@@ -4753,6 +4758,7 @@
     document.getElementById('profitPage').hidden = section !== 'profit';
     document.getElementById('cashflowPage').hidden = section !== 'cashflow';
     elements.appAccessPage.hidden = section !== 'appAccess';
+    document.getElementById('auditPage').hidden = section !== 'audit';
     elements.personsPage.hidden = section !== 'persons';
     salesApp.header.hidden = section !== 'sales';
     salesApp.page.hidden = section !== 'sales' || salesView === 'summary';
@@ -5275,6 +5281,15 @@
         editButton.dataset.contractIndex = String(contractRecords[category].indexOf(contract));
         editButton.textContent = 'Editar contrato';
         actions.append(editButton);
+        if (category === 'collaborators') {
+          const historyButton = document.createElement('button');
+          historyButton.className = 'contract-edit-button';
+          historyButton.type = 'button';
+          historyButton.dataset.auditContract = contract.id;
+          historyButton.textContent = 'Histórico';
+          historyButton.setAttribute('aria-label', `Histórico do contrato de ${contract.party.name}`);
+          actions.append(historyButton);
+        }
         if (state === 'active' || state === 'scheduled' || state === 'suspended') {
           const endButton = document.createElement('button');
           endButton.className = 'contract-end-button';
@@ -7847,6 +7862,386 @@
     loadPeople();
     document.getElementById('personsHeading').focus();
   }
+
+  // Gestão de pessoas › Histórico de alterações: lê o audit_log (só leitura; quem grava é o banco e o servidor).
+  const auditEls = {
+    page: document.getElementById('auditPage'),
+    heading: document.getElementById('auditHeading'),
+    startDate: document.getElementById('auditStartDate'),
+    form: document.getElementById('auditFilters'),
+    person: document.getElementById('auditPerson'),
+    type: document.getElementById('auditType'),
+    actor: document.getElementById('auditActor'),
+    from: document.getElementById('auditFrom'),
+    to: document.getElementById('auditTo'),
+    clear: document.getElementById('auditClear'),
+    count: document.getElementById('auditCount'),
+    status: document.getElementById('auditStatus'),
+    list: document.getElementById('auditList'),
+    more: document.getElementById('auditMore'),
+    dialog: document.getElementById('auditDialog'),
+    dialogHeading: document.getElementById('auditDialogHeading'),
+    dialogSub: document.getElementById('auditDialogSub'),
+    dialogStatus: document.getElementById('auditDialogStatus'),
+    dialogList: document.getElementById('auditDialogList'),
+    dialogMore: document.getElementById('auditDialogMore'),
+    dialogClose: document.getElementById('auditDialogClose')
+  };
+  const auditPageSize = 50;
+  const auditTypeLabels = {
+    contract: 'Contrato',
+    timesheet: 'Folha de ponto',
+    person: 'Pessoa',
+    payroll: 'Folha de pagamentos',
+    app_access: 'Acesso ao app',
+    user: 'Permissões de usuário',
+    audit: 'Histórico'
+  };
+  // Só o administrador vê (e filtra por) estes tipos; o banco aplica a mesma regra.
+  const auditAdminTypes = ['app_access', 'user'];
+  const auditFieldLabels = {
+    status: 'Situação',
+    natureLabel: 'Natureza',
+    startDate: 'Início',
+    endDate: 'Fim',
+    amount: 'Valor',
+    compensationType: 'Tipo de remuneração',
+    paymentSchedule: 'Forma de pagamento',
+    advancePercent: 'Percentual do adiantamento',
+    workload: 'Jornada semanal',
+    notes: 'Observações',
+    personId: 'Pessoa',
+    role: 'Cargo',
+    department: 'Departamento',
+    files: 'Documentos',
+    termination: 'Encerramento',
+    paymentFrequencyLabel: 'Frequência de pagamento',
+    paymentFrequency: 'Frequência de pagamento',
+    nature: 'Natureza',
+    attachment: 'Anexo da folha',
+    name: 'Nome',
+    document: 'CPF/CNPJ',
+    email: 'E-mail',
+    phone: 'Telefone',
+    birth_date: 'Data de nascimento',
+    archived: 'Arquivada',
+    active: 'Acesso ativo',
+    pin: 'PIN'
+  };
+  const auditContractStatus = { active: 'Ativo', scheduled: 'Programado', ended: 'Encerrado', suspended: 'Suspenso' };
+  const auditState = { rows: [], filters: {}, exhausted: true, loading: false };
+  const auditDialogState = { rows: [], filters: {}, exhausted: true, loading: false };
+
+  function isAuditDate(value) {
+    return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
+  }
+
+  function formatAuditValue(row, value) {
+    if (value === null || value === undefined || value === '') return row.field === 'endDate' ? 'Sem data final' : '—';
+    const field = row.field || '';
+    if (field === 'amount') return money.format(Number(value));
+    if (field === 'compensationType') return value === 'daily' ? 'Diária' : value === 'monthly' ? 'Mensal' : String(value);
+    if (field === 'status' && row.entity_type === 'contract') return auditContractStatus[value] || String(value);
+    if (field === 'paymentSchedule') {
+      const option = paymentScheduleOptions.find(item => item.value === value);
+      return option ? option.label : String(value);
+    }
+    if (field === 'advancePercent') return `${value}%`;
+    if (field === 'personId') {
+      const person = peopleById.get(value);
+      return person ? person.name : String(value);
+    }
+    if (row.entity_type === 'timesheet' && isAuditDate(field)) {
+      return { present: 'Presente', absent: 'Ausente', leave: 'Afastamento / atestado', 'day-off': 'Folga / feriado' }[value] || String(value);
+    }
+    if (field.startsWith('permissions.')) return value === true ? 'com acesso' : 'sem acesso';
+    if (field === 'active') return value === true ? 'Ativo' : 'Inativo';
+    if (typeof value === 'boolean') return value ? 'Sim' : 'Não';
+    if (Array.isArray(value)) return value.length ? value.map(item => (item && item.name) || String(item)).join(', ') : 'Nenhum';
+    if (field === 'termination' && typeof value === 'object') {
+      return `Encerrado em ${formatContractDate(value.date)}${value.reason ? `. Justificativa: ${value.reason}` : ''}`;
+    }
+    if (typeof value === 'object') return value.name ? String(value.name) : JSON.stringify(value);
+    if (isAuditDate(value)) return formatContractDate(value);
+    return String(value);
+  }
+
+  function auditFieldLabel(row) {
+    const field = row.field || '';
+    if (row.entity_type === 'timesheet' && isAuditDate(field)) return `Ponto de ${formatContractDate(field).slice(0, 5)}`;
+    if (field.startsWith('permissions.')) {
+      const area = permissionAreas.find(item => item.key === field.slice('permissions.'.length));
+      return `Permissão ${area ? area.label : field.slice('permissions.'.length)}`;
+    }
+    return auditFieldLabels[field] || field;
+  }
+
+  // Frase de uma linha do histórico, sem o nome da pessoa (ele vai à parte, quando a tela mostra vários itens).
+  function describeAuditRow(row) {
+    const meta = row.meta || {};
+    if (row.entity_type === 'audit') return 'Início do registro de alterações';
+    if (row.entity_type === 'payroll') {
+      const total = meta.total !== undefined ? `, total ${money.format(Number(meta.total))}` : '';
+      return `${row.after === 'fechada' ? 'Folha fechada' : 'Folha reaberta'}${total}`;
+    }
+    if (row.action === 'create') {
+      if (row.entity_type === 'contract') {
+        const after = row.after || {};
+        const parts = [after.role, after.amount !== undefined && after.amount !== null ? money.format(Number(after.amount)) : ''].filter(Boolean);
+        return `Contrato criado${parts.length ? ` (${parts.join(', ')})` : ''}`;
+      }
+      if (row.entity_type === 'person') return 'Pessoa cadastrada';
+      if (row.entity_type === 'app_access') return 'Acesso ao app liberado';
+      if (row.entity_type === 'user') return 'Usuário criado';
+      return `${auditTypeLabels[row.entity_type] || row.entity_type} criado`;
+    }
+    if (row.action === 'delete') {
+      if (row.entity_type === 'contract') return 'Contrato excluído';
+      if (row.entity_type === 'person') return 'Pessoa excluída';
+      if (row.entity_type === 'user') return 'Usuário excluído';
+      return `${auditTypeLabels[row.entity_type] || row.entity_type} excluído`;
+    }
+    if (row.field === 'pin') return 'PIN redefinido';
+    return `${auditFieldLabel(row)}: ${formatAuditValue(row, row.before)} → ${formatAuditValue(row, row.after)}`;
+  }
+
+  function auditTimeLabel(value) {
+    return new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' }).format(new Date(value));
+  }
+
+  // Linhas gravadas pelo mesmo salvamento (batch_id) viram um cartão só.
+  function renderAuditRows(container, rows, { showEntity }) {
+    container.replaceChildren();
+    const groups = [];
+    rows.forEach(row => {
+      const last = groups[groups.length - 1];
+      if (last && last.batch === row.batch_id) last.rows.push(row);
+      else groups.push({ batch: row.batch_id, rows: [row] });
+    });
+    groups.forEach(group => {
+      const first = group.rows[0];
+      const card = document.createElement('article');
+      card.className = 'audit-entry';
+      const head = document.createElement('div');
+      head.className = 'audit-entry-head';
+      const time = document.createElement('time');
+      time.dateTime = first.created_at;
+      time.textContent = auditTimeLabel(first.created_at);
+      const actor = document.createElement('span');
+      actor.className = 'audit-entry-actor';
+      actor.textContent = first.actor_email ? `por ${first.actor_email}` : 'pelo sistema';
+      head.append(time, actor);
+      const lines = document.createElement('ul');
+      lines.className = 'audit-entry-lines';
+      // Dentro de um salvamento, na ordem em que foram registradas (o banco entrega da mais nova para a mais antiga).
+      group.rows.slice().sort((a, b) => a.id - b.id).forEach(row => {
+        const item = document.createElement('li');
+        if (showEntity && row.entity_type !== 'audit') {
+          const tag = document.createElement('span');
+          tag.className = 'audit-tag';
+          tag.textContent = auditTypeLabels[row.entity_type] || row.entity_type;
+          item.append(tag, document.createTextNode(' '));
+          if (row.label) {
+            const who = document.createElement('strong');
+            who.textContent = row.label;
+            item.append(who, document.createTextNode(' — '));
+          }
+        }
+        item.append(document.createTextNode(describeAuditRow(row)));
+        lines.append(item);
+      });
+      card.append(head, lines);
+      container.append(card);
+    });
+  }
+
+  function escapeLike(value) {
+    return value.replace(/[\\%_]/g, match => `\\${match}`);
+  }
+
+  async function fetchAuditRows(filters, offset) {
+    let query = supabaseClient.from('audit_log').select('*');
+    if (filters.entityType) query = query.eq('entity_type', filters.entityType);
+    if (filters.entityId) query = query.eq('entity_id', filters.entityId);
+    if (filters.personId) query = query.eq('person_id', filters.personId);
+    if (filters.actor) query = query.ilike('actor_email', `%${escapeLike(filters.actor)}%`);
+    if (filters.from) query = query.gte('created_at', `${filters.from}T00:00:00-03:00`);
+    if (filters.to) query = query.lte('created_at', `${filters.to}T23:59:59.999-03:00`);
+    const { data, error } = await query
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: false })
+      .range(offset, offset + auditPageSize - 1);
+    if (error) throw error;
+    return data || [];
+  }
+
+  async function loadAuditInto(state, els, { reset, showEntity }) {
+    if (state.loading) return;
+    state.loading = true;
+    els.status.textContent = 'Carregando…';
+    els.status.classList.remove('is-error');
+    els.status.setAttribute('role', 'status');
+    els.more.disabled = true;
+    try {
+      const rows = await fetchAuditRows(state.filters, reset ? 0 : state.rows.length);
+      state.rows = reset ? rows : state.rows.concat(rows);
+      state.exhausted = rows.length < auditPageSize;
+      renderAuditRows(els.list, state.rows, { showEntity });
+      els.more.hidden = state.exhausted;
+      els.status.textContent = state.rows.length ? '' : (els.emptyText || 'Nenhuma alteração registrada para esse filtro.');
+    } catch (error) {
+      console.error('Audit log load failed:', error);
+      els.status.textContent = 'Não foi possível carregar o histórico agora. Tente de novo em instantes; se continuar, avise o suporte.';
+      els.status.classList.add('is-error');
+      els.status.setAttribute('role', 'alert');
+      if (reset) {
+        state.rows = [];
+        els.list.replaceChildren();
+        els.more.hidden = true;
+      }
+    } finally {
+      state.loading = false;
+      els.more.disabled = false;
+    }
+  }
+
+  const auditPageView = { status: auditEls.status, list: auditEls.list, more: auditEls.more };
+  const auditDialogView = { status: auditEls.dialogStatus, list: auditEls.dialogList, more: auditEls.dialogMore, emptyText: 'Nenhuma alteração registrada para este item.' };
+
+  function readAuditFilters() {
+    return {
+      personId: auditEls.person.value,
+      entityType: auditEls.type.value,
+      actor: auditEls.actor.value.trim(),
+      from: auditEls.from.value,
+      to: auditEls.to.value
+    };
+  }
+
+  async function loadAuditPage() {
+    auditState.filters = readAuditFilters();
+    if (auditState.filters.from && auditState.filters.to && auditState.filters.from > auditState.filters.to) {
+      auditEls.status.textContent = 'A data inicial é depois da data final. Ajuste o período.';
+      auditState.rows = [];
+      auditEls.list.replaceChildren();
+      auditEls.more.hidden = true;
+      auditEls.count.textContent = '—';
+      return;
+    }
+    await loadAuditInto(auditState, auditPageView, { reset: true, showEntity: true });
+    auditEls.count.textContent = auditEls.status.classList.contains('is-error')
+      ? '—'
+      : `${auditState.rows.length}${auditState.exhausted ? '' : '+'} ${auditState.rows.length === 1 ? 'alteração' : 'alterações'}`;
+    if (auditEls.startDate.textContent === 'data não disponível' || auditEls.startDate.textContent === '—') loadAuditStart();
+  }
+
+  function fillAuditFilterOptions() {
+    const isAdmin = Boolean(currentUser && currentUser.isAdmin);
+    const selectedPerson = auditEls.person.value;
+    const selectedType = auditEls.type.value;
+    auditEls.person.replaceChildren(new Option('Todas', ''));
+    Array.from(peopleById.values())
+      .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'))
+      .forEach(person => auditEls.person.append(new Option(person.name, person.id)));
+    auditEls.type.replaceChildren(new Option('Todos', ''));
+    Object.entries(auditTypeLabels)
+      .filter(([key]) => key !== 'audit' && (isAdmin || !auditAdminTypes.includes(key)))
+      .forEach(([key, label]) => auditEls.type.append(new Option(label, key)));
+    auditEls.person.value = selectedPerson;
+    auditEls.type.value = selectedType;
+  }
+
+  async function loadAuditStart() {
+    try {
+      const { data, error } = await supabaseClient.from('audit_log').select('created_at').eq('entity_type', 'audit').order('created_at', { ascending: true }).range(0, 0);
+      if (error) throw error;
+      auditEls.startDate.textContent = data && data.length
+        ? new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'America/Sao_Paulo' }).format(new Date(data[0].created_at))
+        : 'data não disponível';
+    } catch (error) {
+      auditEls.startDate.textContent = 'data não disponível';
+    }
+  }
+
+  function showAudit() {
+    if (!hasPermission('people')) {
+      showAccessDenied('Gestão de pessoas');
+      return;
+    }
+    closeSidebar();
+    homePage.hidden = true;
+    financePage.hidden = true;
+    elements.peoplePage.hidden = true;
+    elements.supplierPage.hidden = true;
+    moduleView.hidden = true;
+    elements.invoicePage.hidden = true;
+    elements.timesheetPage.hidden = true;
+    elements.payrollPage.hidden = true;
+    elements.contractsPage.hidden = true;
+    elements.accountPage.hidden = true;
+    elements.home.hidden = false;
+    setSidebarSelection('audit');
+    setError('');
+    fillAuditFilterOptions();
+    loadAuditStart();
+    loadAuditPage();
+    auditEls.heading.focus();
+  }
+
+  // Histórico de um item (contrato ou folha de ponto do mês) em uma janela.
+  async function openAuditDialog({ title, subtitle, entityType, entityId }) {
+    if (!auditEls.dialog.showModal) return;
+    auditEls.dialogHeading.textContent = title;
+    auditEls.dialogSub.textContent = subtitle || '';
+    auditDialogState.filters = { entityType, entityId };
+    auditDialogState.rows = [];
+    auditEls.dialogList.replaceChildren();
+    auditEls.dialogMore.hidden = true;
+    if (!auditEls.dialog.open) auditEls.dialog.showModal();
+    await loadAuditInto(auditDialogState, auditDialogView, { reset: true, showEntity: false });
+  }
+
+  auditEls.form.addEventListener('submit', event => {
+    event.preventDefault();
+    loadAuditPage();
+  });
+  auditEls.clear.addEventListener('click', () => {
+    auditEls.form.reset();
+    loadAuditPage();
+  });
+  auditEls.more.addEventListener('click', async () => {
+    await loadAuditInto(auditState, auditPageView, { reset: false, showEntity: true });
+    auditEls.count.textContent = `${auditState.rows.length}${auditState.exhausted ? '' : '+'} alterações`;
+  });
+  auditEls.dialogMore.addEventListener('click', () => loadAuditInto(auditDialogState, auditDialogView, { reset: false, showEntity: false }));
+  auditEls.dialogClose.addEventListener('click', () => auditEls.dialog.close());
+  document.addEventListener('click', event => {
+    const button = event.target.closest('[data-audit-contract]');
+    if (!button) return;
+    const contract = contractRecords.collaborators.find(item => item.id === button.dataset.auditContract);
+    openAuditDialog({
+      title: 'Histórico do contrato',
+      subtitle: contract ? `${contract.party.name} · ${contract.party.role}` : '',
+      entityType: 'contract',
+      entityId: button.dataset.auditContract
+    });
+  });
+  document.getElementById('timesheetHistoryButton').addEventListener('click', () => {
+    const contract = contractRecords.collaborators.find(item => item.id === elements.timesheetEmployee.value);
+    const month = elements.timesheetMonth.value;
+    if (!contract || !month) return;
+    const [year, monthNumber] = month.split('-');
+    openAuditDialog({
+      title: 'Histórico da folha de ponto',
+      subtitle: `${contract.party.name} · ${monthNumber}/${year}`,
+      entityType: 'timesheet',
+      entityId: `${contract.id}|${month}`
+    });
+  });
+  elements.profileMenuAudit.addEventListener('click', () => {
+    setProfileMenuOpen(false);
+    showAudit();
+  });
 
   // Gestão de pessoas › Acessos ao app: funcionários do app de vendas (somente administrador).
   function showAppAccess() {
