@@ -48,6 +48,7 @@
             </button>
             <div class="sidebar-submenu" id="financeSubmenu" aria-label="Seções financeiras">
               <button class="sidebar-sublink" id="sidebarLucro" type="button" aria-controls="profitPage">Lucro mensal</button>
+              <button class="sidebar-sublink" id="sidebarFluxo" type="button" aria-controls="cashflowPage">Fluxo de caixa</button>
               <button class="sidebar-sublink" id="sidebarCompras" type="button" aria-controls="moduleView">Despesas</button>
               <button class="sidebar-sublink" id="sidebarVendas" type="button" aria-controls="moduleView">Vendas</button>
               <button class="sidebar-sublink" id="sidebarNotasFiscais" type="button" aria-controls="invoicePage">Notas fiscais</button>
@@ -91,6 +92,10 @@
             <button class="profile-menu-item" id="profileMenuUsers" type="button" hidden>
               <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="9" cy="8" r="3" stroke="currentColor" stroke-width="1.7"/><path d="M3.5 19a5.5 5.5 0 0 1 11 0M16 11l2 2 3.5-4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
               Usuários e permissões
+            </button>
+            <button class="profile-menu-item" id="profileMenuSettings" type="button" hidden>
+              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="16" cy="7" r="2" stroke="currentColor" stroke-width="1.7"/><circle cx="8" cy="17" r="2" stroke="currentColor" stroke-width="1.7"/></svg>
+              Configurações
             </button>
             <span class="profile-menu-divider" aria-hidden="true"></span>
             <button class="profile-menu-item profile-menu-logout" id="logoutButton" type="button">
@@ -142,6 +147,7 @@
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
           </button>
         </div>
+        <button class="cashflow-alert in-popover" id="billsCashflowAlert" type="button" aria-controls="cashflowPage" hidden></button>
         <ul class="bills-list" id="billsList" aria-live="polite"></ul>
         <div class="bills-foot">
           <span id="billsSummary"></span>
@@ -164,6 +170,7 @@
         </span>
       </div>
       <p class="account-status" id="homeAccessMessage" role="status" aria-live="polite"></p>
+      <button class="cashflow-alert" id="homeCashflowAlert" type="button" aria-controls="cashflowPage" hidden></button>
       <div class="home-grid area-grid">
         <button class="home-choice area-card" id="homeFinanceButton" type="button" aria-controls="financePage">
           <span class="area-card-top">
@@ -219,6 +226,13 @@
           </span>
           <span class="home-choice-title">Lucro mensal</span>
           <span class="home-choice-description">Vendas menos despesas, custo por saco e ponto de equilíbrio.</span>
+        </button>
+        <button class="home-choice" id="homeCashflowButton" type="button" aria-controls="cashflowPage">
+          <span class="home-choice-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none"><path d="M4 8h13l-3-3M20 16H7l3 3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </span>
+          <span class="home-choice-title">Fluxo de caixa</span>
+          <span class="home-choice-description">Quanto entra e sai nos próximos 30, 60 e 90 dias.</span>
         </button>
         <button class="home-choice" id="homeSalesButton" type="button">
           <span class="home-choice-icon green" aria-hidden="true">
@@ -303,11 +317,12 @@
     <section class="account-page" id="accountPage" aria-labelledby="accountHeading" hidden>
       <header class="account-page-heading">
         <h1 id="accountHeading">Minha conta</h1>
-        <p>Dados pessoais e, para administradores, o controle de acesso ao painel.</p>
+        <p>Dados pessoais, configurações do painel e, para administradores, o controle de acesso.</p>
       </header>
       <nav class="module-tabs account-tabs" aria-label="Minha conta" role="tablist">
         <button class="module-tab" id="accountDetailsTab" type="button" role="tab" aria-selected="true" aria-controls="accountDetailsPage">Dados da conta</button>
         <button class="module-tab" id="accountUsersTab" type="button" role="tab" aria-selected="false" aria-controls="accountUsersPage" hidden>Gerenciar usuários</button>
+        <button class="module-tab" id="accountSettingsTab" type="button" role="tab" aria-selected="false" aria-controls="accountSettingsPage" hidden>Configurações</button>
       </nav>
       <div class="account-tabpanel" id="accountDetailsPage" role="tabpanel" aria-labelledby="accountDetailsTab">
         <section class="card contract-panel account-panel" aria-labelledby="accountDetailsHeading">
@@ -368,6 +383,37 @@
           <h3>Usuários e permissões</h3>
           <p class="account-notice">A permissão muda na hora no servidor; o menu do usuário se atualiza quando ele recarregar a página.</p>
           <div class="account-users-list" id="accountUsersList" aria-live="polite"></div>
+        </section>
+      </div>
+      <div class="account-tabpanel" id="accountSettingsPage" role="tabpanel" aria-labelledby="accountSettingsTab" hidden>
+        <section class="card contract-panel account-panel" aria-labelledby="accountSettingsHeading">
+          <h2 id="accountSettingsHeading">Configurações</h2>
+          <p class="account-notice">Ajustes do painel, por área. Cada seção aparece só para quem tem acesso àquela área.</p>
+          <!-- Para uma nova configuração: acrescente uma <section class="settings-section" data-settings-permission="finance|invoice|people|suppliers|admin"> aqui. -->
+          <section class="settings-section" id="settingsCashflow" data-settings-permission="finance" aria-labelledby="settingsCashflowTitle">
+            <h3 id="settingsCashflowTitle">Financeiro › Fluxo de caixa</h3>
+      <form class="cashflow-settings-form" id="cashflowSettingsForm" novalidate>
+        <div class="cashflow-setup">
+          <div>
+            <h4>Saldo de hoje</h4>
+            <div class="contract-form-grid">
+              <label class="contract-field" for="cashflowBalanceAmount"><span>Caixa + banco (R$)</span><input id="cashflowBalanceAmount" type="text" inputmode="decimal" autocomplete="off" placeholder="Ex.: 12.500,00"></label>
+              <label class="contract-field" for="cashflowBalanceDate"><span>Saldo de</span><input id="cashflowBalanceDate" type="date"></label>
+            </div>
+            <p class="cashflow-hint" id="cashflowBalanceInfo">Sem saldo informado.</p>
+          </div>
+          <div>
+            <h4>Vendas á receber</h4>
+            <div class="contract-form-grid">
+              <label class="contract-field" for="cashflowReceivableDays"><span>Prazo padrão (dias)</span><input id="cashflowReceivableDays" type="number" min="0" max="365" step="1" inputmode="numeric" required></label>
+            </div>
+            <p class="cashflow-hint">Vendas á receber não têm vencimento: entram na projeção na data da venda mais este prazo. As que já passaram do prazo entram hoje.</p>
+          </div>
+        </div>
+        <div class="cashflow-form-actions"><button class="button button-primary" id="cashflowSettingsSave" type="submit">Salvar</button></div>
+      </form>
+            <p class="account-status" id="cashflowStatus" role="status" aria-live="polite"></p>
+          </section>
         </section>
       </div>
     </section>
@@ -1044,6 +1090,46 @@
           <table>
             <thead><tr><th scope="col">Mês</th><th scope="col" class="amount">Vendas</th><th scope="col" class="amount">Despesas</th><th scope="col" class="amount">Lucro</th><th scope="col" class="amount">Margem</th><th scope="col" class="amount">Sacos</th><th scope="col" class="amount">Custo/saco</th><th scope="col" class="amount">Equilíbrio</th></tr></thead>
             <tbody id="profitHistoryBody"><tr><td class="empty-row" colspan="8">Carregando…</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+    </section>
+
+    <section class="bills-page cashflow-page" id="cashflowPage" aria-labelledby="cashflowHeading" hidden>
+      <div class="sales-app-heading">
+        <div class="contracts-heading">
+          <h1 id="cashflowHeading" tabindex="-1">Fluxo de caixa</h1>
+          <p>Quanto deve entrar e sair nos próximos dias e se vai faltar caixa em alguma data.</p>
+        </div>
+        <div class="sales-area-actions">
+          <label class="filter-field"><span>Período</span>
+            <select id="cashflowRange" aria-label="Período da projeção">
+              <option value="30">Próximos 30 dias</option>
+              <option value="60">Próximos 60 dias</option>
+              <option value="90">Próximos 90 dias</option>
+            </select>
+          </label>
+        </div>
+      </div>
+      <p class="bills-page-error" id="cashflowError" role="alert" hidden></p>
+      <p class="cashflow-alert-box" id="cashflowAlertBox" role="status" aria-live="polite" hidden></p>
+
+      <p class="cashflow-balance-line"><span id="cashflowBalanceLine">Sem saldo informado.</span> <button class="button" id="cashflowOpenSettings" type="button">Alterar em Configurações</button></p>
+
+      <section class="grid-kpis cashflow-kpis" aria-label="Resumo da projeção">
+        <article class="card kpi"><div class="kpi-top"><span>A entrar</span></div><div class="kpi-value" id="cashflowIn">—</div><div class="kpi-sub" id="cashflowInSub">—</div></article>
+        <article class="card kpi"><div class="kpi-top"><span>A sair</span></div><div class="kpi-value" id="cashflowOut">—</div><div class="kpi-sub" id="cashflowOutSub">—</div></article>
+        <article class="card kpi" id="cashflowEndCard"><div class="kpi-top"><span>Saldo previsto no fim</span></div><div class="kpi-value" id="cashflowEnd">—</div><div class="kpi-sub" id="cashflowEndSub">—</div></article>
+      </section>
+
+      <p class="profit-notice" id="cashflowMissing" role="status" hidden></p>
+
+      <section class="card panel" aria-labelledby="cashflowTableTitle">
+        <div class="panel-heading"><div><h2 id="cashflowTableTitle">Dia a dia</h2><p class="panel-subtitle" id="cashflowTableSub">Clique numa linha para ver os lançamentos e de onde vêm.</p></div></div>
+        <div class="table-scroll sales-app-table profit-table cashflow-table">
+          <table>
+            <thead><tr><th scope="col">Data</th><th scope="col" class="amount">Entradas</th><th scope="col" class="amount">Saídas</th><th scope="col" class="amount">Saldo</th></tr></thead>
+            <tbody id="cashflowBody"><tr><td class="empty-row" colspan="4">Carregando…</td></tr></tbody>
           </table>
         </div>
       </section>

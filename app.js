@@ -72,6 +72,7 @@
     profileMenu: document.getElementById('profileMenu'),
     profileMenuAccount: document.getElementById('profileMenuAccount'),
     profileMenuUsers: document.getElementById('profileMenuUsers'),
+    profileMenuSettings: document.getElementById('profileMenuSettings'),
     profileMenuInitial: document.getElementById('profileMenuInitial'),
     profileMenuName: document.getElementById('profileMenuName'),
     profileMenuEmail: document.getElementById('profileMenuEmail'),
@@ -83,6 +84,8 @@
     accountPage: document.getElementById('accountPage'),
     accountDetailsTab: document.getElementById('accountDetailsTab'),
     accountUsersTab: document.getElementById('accountUsersTab'),
+    accountSettingsTab: document.getElementById('accountSettingsTab'),
+    accountSettingsPage: document.getElementById('accountSettingsPage'),
     accountDetailsPage: document.getElementById('accountDetailsPage'),
     accountUsersPage: document.getElementById('accountUsersPage'),
     accountLoginValue: document.getElementById('accountLoginValue'),
@@ -732,6 +735,7 @@
     elements.profileMenuName.textContent = username;
     elements.profileMenuEmail.textContent = currentUser && currentUser.email ? currentUser.email : '';
     elements.profileMenuUsers.hidden = !currentUser || !currentUser.isAdmin;
+    elements.profileMenuSettings.hidden = visibleSettingsSections().length === 0;
     elements.homeFinance.hidden = !canFinance && !canInvoice;
     elements.homePeople.hidden = !canPeople;
     elements.homeSuppliers.hidden = !canSuppliers;
@@ -747,7 +751,9 @@
     elements.sidebarCompras.hidden = !canFinance;
     elements.sidebarVendas.hidden = !canFinance;
     document.getElementById('sidebarLucro').hidden = !canFinance;
+    document.getElementById('sidebarFluxo').hidden = !canFinance;
     document.getElementById('homeProfitButton').hidden = !canFinance;
+    document.getElementById('homeCashflowButton').hidden = !canFinance;
     elements.sidebarNotasFiscais.hidden = !canInvoice;
     billElements.bell.hidden = !canFinance;
     billElements.sidebarLink.hidden = !canFinance;
@@ -762,16 +768,40 @@
       ? (canInvoice ? 'Despesas, vendas e notas fiscais.' : 'Despesas e vendas.')
       : 'Acesse as notas fiscais.';
     elements.accountUsersTab.hidden = !currentUser || !currentUser.isAdmin;
+    elements.accountSettingsTab.hidden = visibleSettingsSections().length === 0;
     if (!currentUser || !currentUser.isAdmin) setAccountView('details');
   }
 
+  // Configurações (Minha conta): cada seção do HTML tem data-settings-permission (finance, invoice, people, suppliers
+  // ou admin) e só aparece para quem tem essa permissão. Para uma nova configuração, acrescente uma seção no index.html
+  // e, se ela precisar carregar dados ao abrir, um item em settingsLoaders.
+  const settingsLoaders = { settingsCashflow: () => loadCashflow() };
+
+  function settingsSectionAllowed(section) {
+    const area = section.dataset.settingsPermission;
+    return area === 'admin' ? Boolean(currentUser && currentUser.isAdmin) : hasPermission(area);
+  }
+
+  function visibleSettingsSections() {
+    return [...document.querySelectorAll('#accountSettingsPage [data-settings-permission]')].filter(settingsSectionAllowed);
+  }
+
   function setAccountView(view) {
-    const selectedView = view === 'users' && currentUser && currentUser.isAdmin ? 'users' : 'details';
+    const selectedView = view === 'users' && currentUser && currentUser.isAdmin ? 'users'
+      : view === 'settings' && visibleSettingsSections().length ? 'settings' : 'details';
     elements.accountDetailsPage.hidden = selectedView !== 'details';
     elements.accountUsersPage.hidden = selectedView !== 'users';
+    elements.accountSettingsPage.hidden = selectedView !== 'settings';
     elements.accountDetailsTab.setAttribute('aria-selected', String(selectedView === 'details'));
     elements.accountUsersTab.setAttribute('aria-selected', String(selectedView === 'users'));
+    elements.accountSettingsTab.setAttribute('aria-selected', String(selectedView === 'settings'));
     if (selectedView === 'users') renderAccountUsers();
+    if (selectedView === 'settings') {
+      document.querySelectorAll('#accountSettingsPage [data-settings-permission]').forEach(section => {
+        section.hidden = !settingsSectionAllowed(section);
+        if (!section.hidden && settingsLoaders[section.id]) settingsLoaders[section.id]();
+      });
+    }
   }
 
   function setInvoiceTab(view) {
@@ -1345,6 +1375,7 @@
     sales: ['Financeiro', 'Vendas'],
     bills: ['Financeiro', 'Contas a pagar'],
     profit: ['Financeiro', 'Lucro mensal'],
+    cashflow: ['Financeiro', 'Fluxo de caixa'],
     invoice: ['Financeiro', 'Notas fiscais'],
     people: ['Gestão de pessoas'],
     timesheet: ['Gestão de pessoas', 'Folha de ponto'],
@@ -3389,6 +3420,7 @@
     billElements.bell.setAttribute('aria-label', attention
       ? `Avisos de contas, ${attention} ${attention === 1 ? 'precisa' : 'precisam'} de atenção`
       : 'Avisos de contas');
+    renderCashflowAlerts();
   }
 
   // Sino: só vencidas e as que vencem nos próximos 7 dias.
@@ -3890,6 +3922,8 @@
       billsLoadError = 'Não foi possível carregar as contas. Recarregue a página; se continuar, avise o administrador do painel.';
     }
     renderBills();
+    // Contas pagas, criadas ou removidas mudam a projeção: recalcula o fluxo de caixa (alerta do sino e do Início).
+    if (hasPermission('finance')) loadCashflow();
   }
 
   function setBillsActionStatus(message, success = true) {
@@ -4653,6 +4687,7 @@
       [elements.sidebarHome, 'main'],
       [elements.sidebarFinanceiro, 'finance'],
       [document.getElementById('sidebarLucro'), 'profit'],
+      [document.getElementById('sidebarFluxo'), 'cashflow'],
       [elements.sidebarCompras, 'purchases'],
       [elements.sidebarVendas, 'sales'],
       [elements.sidebarNotasFiscais, 'invoice'],
@@ -4672,16 +4707,17 @@
       if (active) button.setAttribute('aria-current', 'page');
       else button.removeAttribute('aria-current');
     });
-    elements.sidebarFinanceiro.classList.toggle('group-active', ['profit', 'purchases', 'sales', 'invoice', 'bills'].includes(section));
+    elements.sidebarFinanceiro.classList.toggle('group-active', ['profit', 'cashflow', 'purchases', 'sales', 'invoice', 'bills'].includes(section));
     document.getElementById('billsPage').hidden = section !== 'bills';
     document.getElementById('profitPage').hidden = section !== 'profit';
+    document.getElementById('cashflowPage').hidden = section !== 'cashflow';
     elements.appAccessPage.hidden = section !== 'appAccess';
     elements.personsPage.hidden = section !== 'persons';
     salesApp.header.hidden = section !== 'sales';
     salesApp.page.hidden = section !== 'sales' || salesView === 'summary';
     elements.sidebarGestaoPessoas.classList.toggle('group-active', ['persons', 'timesheet', 'payroll', 'appAccess'].includes(section));
     elements.sidebarContratos.classList.toggle('group-active', section === 'supplierManagement' || section === 'supplierContracts');
-    const openGroup = ['profit', 'purchases', 'sales', 'invoice', 'bills'].includes(section) ? elements.sidebarFinanceGroup
+    const openGroup = ['profit', 'cashflow', 'purchases', 'sales', 'invoice', 'bills'].includes(section) ? elements.sidebarFinanceGroup
       : ['persons', 'timesheet', 'payroll', 'appAccess'].includes(section) ? elements.sidebarPeopleGroup
         : section === 'supplierContracts' ? elements.sidebarSupplierGroup : null;
     if (openGroup) {
@@ -6063,6 +6099,12 @@
     setProfileMenuOpen(false);
     showAccountPage();
   });
+  elements.profileMenuSettings.addEventListener('click', () => {
+    setProfileMenuOpen(false);
+    showAccountPage();
+    setAccountView('settings');
+    elements.accountSettingsTab.focus();
+  });
   elements.profileMenuUsers.addEventListener('click', () => {
     setProfileMenuOpen(false);
     showAccountPage();
@@ -6086,6 +6128,12 @@
   updateSidebarExpanded();
   elements.accountDetailsTab.addEventListener('click', () => setAccountView('details'));
   elements.accountUsersTab.addEventListener('click', () => setAccountView('users'));
+  elements.accountSettingsTab.addEventListener('click', () => setAccountView('settings'));
+  document.getElementById('cashflowOpenSettings').addEventListener('click', () => {
+    showAccountPage();
+    setAccountView('settings');
+    elements.accountSettingsTab.focus();
+  });
   elements.homeFinance.addEventListener('click', showFinanceHome);
   elements.homeInvoice.addEventListener('click', () => showPlaceholder('invoice'));
   elements.homePeople.addEventListener('click', showPeopleHome);
@@ -6142,6 +6190,10 @@
   elements.sidebarCompras.addEventListener('click', () => showModule('expenses'));
   document.getElementById('sidebarLucro').addEventListener('click', showProfit);
   document.getElementById('homeProfitButton').addEventListener('click', showProfit);
+  document.getElementById('sidebarFluxo').addEventListener('click', showCashflow);
+  document.getElementById('homeCashflowButton').addEventListener('click', showCashflow);
+  document.getElementById('homeCashflowAlert').addEventListener('click', showCashflow);
+  document.getElementById('billsCashflowAlert').addEventListener('click', () => { setBillsOpen(false); showCashflow(); });
   document.getElementById('profitMonth').addEventListener('change', renderProfit);
   elements.sidebarVendas.addEventListener('click', () => showModule('sales'));
   elements.sidebarNotasFiscais.addEventListener('click', () => showPlaceholder('invoice'));
@@ -7707,6 +7759,366 @@
       refreshProfitView();
     }
   }
+
+
+  // ---------- Fluxo de caixa ----------
+  // O servidor (api/sales-admin.js?view=cashflow) junta notas, vendas á receber, contas a pagar, recorrentes previstas e
+  // parcelas de notas de entrada e devolve 90 dias. Aqui só se escolhe o período (30, 60 ou 90) e se mostra.
+  const cashflowState = { data: null, loading: false, error: '', range: 30, open: new Set() };
+  const cashflowEl = {
+    range: document.getElementById('cashflowRange'),
+    error: document.getElementById('cashflowError'),
+    alertBox: document.getElementById('cashflowAlertBox'),
+    status: document.getElementById('cashflowStatus'),
+    balanceAmount: document.getElementById('cashflowBalanceAmount'),
+    balanceDate: document.getElementById('cashflowBalanceDate'),
+    balanceInfo: document.getElementById('cashflowBalanceInfo'),
+    settingsForm: document.getElementById('cashflowSettingsForm'),
+    receivableDays: document.getElementById('cashflowReceivableDays'),
+    settingsSave: document.getElementById('cashflowSettingsSave'),
+    inValue: document.getElementById('cashflowIn'),
+    inSub: document.getElementById('cashflowInSub'),
+    outValue: document.getElementById('cashflowOut'),
+    outSub: document.getElementById('cashflowOutSub'),
+    endValue: document.getElementById('cashflowEnd'),
+    endSub: document.getElementById('cashflowEndSub'),
+    missing: document.getElementById('cashflowMissing'),
+    tableSub: document.getElementById('cashflowTableSub'),
+    body: document.getElementById('cashflowBody'),
+    homeAlert: document.getElementById('homeCashflowAlert'),
+    bellAlert: document.getElementById('billsCashflowAlert')
+  };
+  const CASHFLOW_ORIGINS = { invoice: 'Nota fiscal', sale: 'Venda á receber', bill: 'Conta a pagar', forecast: 'Conta recorrente prevista', parcel: 'Parcela de nota de entrada' };
+
+  function parseMoneyInput(text) {
+    const clean = String(text || '').trim().replace(/R\$\s*/i, '').replace(/\s/g, '');
+    if (!clean) return NaN;
+    const normalized = clean.includes(',') ? clean.replace(/\./g, '').replace(',', '.') : clean;
+    return /^-?\d+(\.\d+)?$/.test(normalized) ? Number(normalized) : NaN;
+  }
+
+  const cashflowDateLabel = iso => {
+    const date = parseIsoDate(iso);
+    return `${String(date.getDate()).padStart(2, '0')}/${String(date.getMonth() + 1).padStart(2, '0')}`;
+  };
+  const cashflowWeekday = iso => ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'][parseIsoDate(iso).getDay()];
+
+  function cashflowAlertText(data) {
+    if (!data) return null;
+    if (!data.balance) return null;
+    if (data.stale) return { stale: true, text: `O saldo foi informado há ${plural(data.balance.ageDays, 'dia', 'dias')}. Atualize o saldo para o alerta de caixa valer.` };
+    if (data.alert) return { stale: false, text: `Caixa negativo previsto em ${cashflowDateLabel(data.alert.date)}: faltam ${money.format(data.alert.shortfall)}.` };
+    return null;
+  }
+
+  // Alerta no Início e no sino (só para quem tem acesso ao Financeiro).
+  function renderCashflowAlerts() {
+    const info = hasPermission('finance') ? cashflowAlertText(cashflowState.data) : null;
+    [cashflowEl.homeAlert, cashflowEl.bellAlert].forEach(node => {
+      node.hidden = !info;
+      node.classList.toggle('is-stale', Boolean(info && info.stale));
+      if (info) node.textContent = info.text;
+    });
+    // O selo do sino soma o alerta de caixa às contas que pedem atenção.
+    const attention = (billsLoadError ? 0 : bills.filter(needsAttention).length) + (info && !info.stale ? 1 : 0);
+    billElements.badge.hidden = attention === 0;
+    billElements.badge.textContent = String(attention);
+    billElements.bell.setAttribute('aria-label', attention
+      ? `Avisos de contas, ${attention} ${attention === 1 ? 'precisa' : 'precisam'} de atenção`
+      : 'Avisos de contas');
+  }
+
+  function setCashflowStatus(message, success = true) {
+    cashflowEl.status.textContent = message;
+    cashflowEl.status.classList.toggle('is-error', !success);
+  }
+
+  function cashflowSlice() {
+    const data = cashflowState.data;
+    return data.days.slice(0, cashflowState.range);
+  }
+
+  function cashflowCell(text, className) {
+    const cell = document.createElement('td');
+    if (className) cell.className = className;
+    cell.textContent = text;
+    return cell;
+  }
+
+  function cashflowRows(days) {
+    // 30 dias: um dia por linha. 60 e 90 dias: uma semana por linha (o alerta é calculado por dia no servidor).
+    if (cashflowState.range <= 30) return days.map(day => ({ key: day.date, label: `${cashflowWeekday(day.date)} ${cashflowDateLabel(day.date)}`, days: [day] }));
+    const rows = [];
+    for (let index = 0; index < days.length; index += 7) {
+      const chunk = days.slice(index, index + 7);
+      rows.push({ key: chunk[0].date, label: `${cashflowDateLabel(chunk[0].date)} a ${cashflowDateLabel(chunk[chunk.length - 1].date)}`, days: chunk });
+    }
+    return rows;
+  }
+
+  // Detalhe de um dia (ou semana): entradas e saídas em blocos separados, com subtotal, origem e situação de cada lançamento.
+  function cashflowDetail(items, showDate) {
+    const wrap = document.createElement('div');
+    wrap.className = 'cashflow-detail';
+    [['in', 'Entradas'], ['out', 'Saídas']].forEach(([direction, title]) => {
+      const group = items.filter(item => item.direction === direction);
+      if (!group.length) return;
+      const section = document.createElement('section');
+      section.className = `cashflow-group ${direction}`;
+      const head = document.createElement('header');
+      const name = document.createElement('h4');
+      name.textContent = `${title} · ${plural(group.length, 'lançamento', 'lançamentos')}`;
+      const total = document.createElement('strong');
+      total.textContent = money.format(group.reduce((sum, item) => sum + item.amount, 0));
+      head.append(name, total);
+      const list = document.createElement('ul');
+      group.forEach(item => {
+        const li = document.createElement('li');
+        const text = document.createElement('span');
+        text.className = 'cashflow-item-text';
+        const label = document.createElement('span');
+        label.className = 'cashflow-item-label';
+        label.textContent = item.label;
+        const meta = document.createElement('span');
+        meta.className = 'cashflow-item-meta';
+        const origin = document.createElement('span');
+        origin.className = `cashflow-chip origin-${item.source}`;
+        origin.textContent = CASHFLOW_ORIGINS[item.source] || item.source;
+        meta.append(origin);
+        if (item.late) {
+          const late = document.createElement('span');
+          late.className = 'cashflow-chip is-late';
+          late.textContent = `Atrasado · venceu em ${cashflowDateLabel(item.dueDate)}`;
+          meta.append(late);
+        }
+        if (showDate) {
+          const day = document.createElement('span');
+          day.className = 'cashflow-item-day';
+          day.textContent = `${direction === 'in' ? 'Entra' : 'Sai'} no dia ${cashflowDateLabel(item.date)}`;
+          meta.append(day);
+        }
+        text.append(label, meta);
+        const amount = document.createElement('strong');
+        amount.className = 'cashflow-item-amount';
+        amount.textContent = money.format(item.amount);
+        li.append(text, amount);
+        list.append(li);
+      });
+      section.append(head, list);
+      wrap.append(section);
+    });
+    return wrap;
+  }
+
+  function renderCashflowRows(data) {
+    const alertDate = data.projectedNegative ? data.projectedNegative.date : '';
+    const rows = cashflowRows(cashflowSlice());
+    const nodes = [];
+    rows.forEach(row => {
+      const inflow = row.days.reduce((sum, day) => sum + day.inflow, 0);
+      const outflow = row.days.reduce((sum, day) => sum + day.outflow, 0);
+      const last = row.days[row.days.length - 1];
+      const items = row.days.flatMap(day => day.items.map(item => ({ ...item, date: day.date })));
+      const hasAlert = Boolean(alertDate) && row.days.some(day => day.date === alertDate);
+      const open = cashflowState.open.has(row.key);
+      const tr = document.createElement('tr');
+      tr.className = `cashflow-day-row${hasAlert ? ' has-alert' : ''}${items.length ? '' : ' is-quiet'}`;
+      const first = document.createElement('td');
+      const toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'cashflow-toggle';
+      toggle.disabled = !items.length;
+      toggle.setAttribute('aria-expanded', String(open && items.length > 0));
+      toggle.dataset.cashflowKey = row.key;
+      toggle.textContent = `${items.length ? (open ? '▾' : '▸') : '·'} ${row.label}`;
+      first.append(toggle);
+      tr.append(first, cashflowCell(inflow ? money.format(inflow) : '—', 'amount'),
+        cashflowCell(outflow ? money.format(outflow) : '—', 'amount'),
+        cashflowCell(last.balance === null ? '—' : money.format(last.balance), `amount${last.balance !== null && last.balance < 0 ? ' is-negative' : ''}`));
+      nodes.push(tr);
+      if (open && items.length) {
+        const detail = document.createElement('tr');
+        detail.className = 'cashflow-detail-row';
+        const cell = document.createElement('td');
+        cell.colSpan = 4;
+        cell.append(cashflowDetail(items, row.days.length > 1));
+        detail.append(cell);
+        nodes.push(detail);
+      }
+    });
+    cashflowEl.body.replaceChildren(...nodes);
+  }
+
+  function renderCashflow() {
+    renderCashflowAlerts();
+    const data = cashflowState.data;
+    cashflowEl.error.hidden = !cashflowState.error;
+    cashflowEl.error.textContent = cashflowState.error;
+    if (!data) {
+      cashflowEl.alertBox.hidden = true;
+      cashflowEl.body.replaceChildren();
+      const row = document.createElement('tr');
+      const cell = cashflowCell(cashflowState.loading ? 'Carregando…' : 'Sem dados.', 'empty-row');
+      cell.colSpan = 4;
+      row.append(cell);
+      cashflowEl.body.append(row);
+      [cashflowEl.inValue, cashflowEl.outValue, cashflowEl.endValue].forEach(node => { node.textContent = '—'; });
+      return;
+    }
+    const days = cashflowSlice();
+    const totalIn = days.reduce((sum, day) => sum + day.inflow, 0);
+    const totalOut = days.reduce((sum, day) => sum + day.outflow, 0);
+    const lastDay = days[days.length - 1];
+    const range = cashflowState.range;
+    cashflowEl.inValue.textContent = money.format(totalIn);
+    cashflowEl.inSub.textContent = `Próximos ${range} dias`;
+    cashflowEl.outValue.textContent = money.format(totalOut);
+    cashflowEl.outSub.textContent = `Próximos ${range} dias`;
+    cashflowEl.endValue.textContent = lastDay.balance === null ? '—' : money.format(lastDay.balance);
+    cashflowEl.endValue.classList.toggle('is-negative', lastDay.balance !== null && lastDay.balance < 0);
+    cashflowEl.endSub.textContent = lastDay.balance === null ? 'Informe o saldo de hoje' : `Em ${cashflowDateLabel(lastDay.date)}`;
+
+    const info = cashflowAlertText(data);
+    cashflowEl.alertBox.hidden = !info;
+    cashflowEl.alertBox.classList.toggle('is-stale', Boolean(info && info.stale));
+    if (info) {
+      cashflowEl.alertBox.textContent = info.text;
+    }
+    if (data.stale && data.projectedNegative) {
+      cashflowEl.alertBox.hidden = false;
+      cashflowEl.alertBox.textContent = `${info.text} Pela projeção com o saldo antigo, o caixa ficaria negativo em ${cashflowDateLabel(data.projectedNegative.date)} (faltam ${money.format(data.projectedNegative.shortfall)}).`;
+    }
+
+    if (data.balance) {
+      cashflowEl.balanceInfo.textContent = `Saldo de ${formatIsoDate(data.balance.date)}: ${money.format(data.balance.amount)} · informado por ${data.balance.setByName || '—'}${data.balance.ageDays ? ` há ${plural(data.balance.ageDays, 'dia', 'dias')}` : ' hoje'}.`;
+    } else {
+      cashflowEl.balanceInfo.textContent = 'Sem saldo informado: sem ele não existe saldo previsto nem alerta.';
+    }
+    document.getElementById('cashflowBalanceLine').textContent = data.balance
+      ? `Saldo de ${formatIsoDate(data.balance.date)}: ${money.format(data.balance.amount)} · prazo das vendas á receber: ${plural(data.receivableDays, 'dia', 'dias')}.`
+      : 'Sem saldo informado: sem ele não existe saldo previsto nem alerta.';
+    if (document.activeElement !== cashflowEl.receivableDays) cashflowEl.receivableDays.value = String(data.receivableDays);
+    if (!cashflowEl.balanceDate.value) cashflowEl.balanceDate.value = data.today;
+
+    const missing = data.missing.filter(item => item.date <= lastDay.date);
+    cashflowEl.missing.hidden = missing.length === 0;
+    cashflowEl.missing.textContent = missing.length
+      ? `${plural(missing.length, 'item sem valor não entra', 'itens sem valor não entram')} na projeção: ${missing.slice(0, 5).map(item => `${item.label} (${cashflowDateLabel(item.dueDate)})`).join(', ')}${missing.length > 5 ? '…' : ''}.`
+      : '';
+    cashflowEl.tableSub.textContent = range <= 30
+      ? 'Um dia por linha. Clique numa linha para ver os lançamentos e de onde vêm.'
+      : 'Uma semana por linha (o alerta usa o saldo de cada dia). Clique numa linha para ver os lançamentos.';
+    renderCashflowRows(data);
+  }
+
+  // Resposta do servidor sem a projeção (versão antiga do servidor, por exemplo): erro claro em vez de quebrar a tela.
+  function checkedCashflow(result) {
+    if (!result || !Array.isArray(result.days)) throw new Error('O servidor respondeu sem a projeção. Ele pode estar numa versão antiga: reinicie o servidor e recarregue a página.');
+    return result;
+  }
+
+  async function loadCashflow() {
+    if (!hasPermission('finance') || cashflowState.loading) return;
+    cashflowState.loading = true;
+    if (!cashflowState.data) renderCashflow();
+    try {
+      cashflowState.data = checkedCashflow(await salesAdminRequest('GET', '?view=cashflow'));
+      cashflowState.error = '';
+    } catch (error) {
+      cashflowState.error = `Não foi possível calcular o fluxo de caixa: ${error.message}`;
+    } finally {
+      cashflowState.loading = false;
+      renderCashflow();
+    }
+  }
+
+  async function showCashflow() {
+    if (!hasPermission('finance')) {
+      showAccessDenied('Financeiro');
+      return;
+    }
+    closeSidebar();
+    homePage.hidden = true;
+    financePage.hidden = true;
+    elements.peoplePage.hidden = true;
+    elements.supplierPage.hidden = true;
+    moduleView.hidden = true;
+    elements.invoicePage.hidden = true;
+    elements.timesheetPage.hidden = true;
+    elements.payrollPage.hidden = true;
+    elements.contractsPage.hidden = true;
+    elements.accountPage.hidden = true;
+    elements.home.hidden = false;
+    setSidebarSelection('cashflow');
+    setError('');
+    setCashflowStatus('');
+    renderCashflow();
+    document.getElementById('cashflowHeading').focus();
+    await loadCashflow();
+  }
+
+  async function submitCashflow(button, payload, successMessage) {
+    button.disabled = true;
+    setCashflowStatus('Salvando…');
+    try {
+      cashflowState.data = checkedCashflow(await salesAdminRequest('POST', '', payload));
+      cashflowState.error = '';
+      setCashflowStatus(successMessage);
+      renderCashflow();
+      return true;
+    } catch (error) {
+      setCashflowStatus(error.message, false);
+      return false;
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  cashflowEl.range.addEventListener('change', () => {
+    cashflowState.range = Number(cashflowEl.range.value) || 30;
+    cashflowState.open.clear();
+    if (cashflowState.data) renderCashflow();
+  });
+  cashflowEl.body.addEventListener('click', event => {
+    const toggle = event.target.closest('[data-cashflow-key]');
+    const row = toggle || event.target.closest('tr.cashflow-day-row')?.querySelector('[data-cashflow-key]');
+    if (!row || row.disabled) return;
+    const key = row.dataset.cashflowKey;
+    if (cashflowState.open.has(key)) cashflowState.open.delete(key); else cashflowState.open.add(key);
+    renderCashflow();
+    cashflowEl.body.querySelector(`[data-cashflow-key="${key}"]`)?.focus();
+  });
+  // Um só botão Salvar: grava o saldo (se algo foi digitado) e o prazo (se mudou).
+  cashflowEl.settingsForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    const data = cashflowState.data;
+    const typed = cashflowEl.balanceAmount.value.trim();
+    const days = Number(cashflowEl.receivableDays.value);
+    if (!Number.isInteger(days) || days < 0 || days > 365) {
+      setCashflowStatus('O prazo deve ser de 0 a 365 dias.', false);
+      cashflowEl.receivableDays.focus();
+      return;
+    }
+    const amount = typed ? parseMoneyInput(typed) : null;
+    if (typed && !Number.isFinite(amount)) {
+      setCashflowStatus('Informe o valor do saldo (pode ser negativo).', false);
+      cashflowEl.balanceAmount.focus();
+      return;
+    }
+    if (typed && !cashflowEl.balanceDate.value) {
+      setCashflowStatus('Informe a data do saldo.', false);
+      return;
+    }
+    const daysChanged = !data || data.receivableDays !== days;
+    if (!typed && !daysChanged) {
+      setCashflowStatus('Nada para salvar: preencha o saldo ou mude o prazo.', false);
+      return;
+    }
+    const button = cashflowEl.settingsSave;
+    if (typed && !await submitCashflow(button, { action: 'saveCashflowBalance', amount, date: cashflowEl.balanceDate.value }, 'Salvo.')) return;
+    if (typed) cashflowEl.balanceAmount.value = '';
+    if (daysChanged) await submitCashflow(button, { action: 'saveCashflowSettings', receivableDays: days }, 'Salvo.');
+  });
 
   // ---------- Despesas: despesas lançadas no painel ----------
   // Três origens na mesma lista: despesas digitadas ou importadas (guardadas em datasets.expenses),
