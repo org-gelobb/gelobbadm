@@ -208,6 +208,8 @@
     contractCompensationType: document.getElementById('contractCompensationType'),
     contractPaymentScheduleField: document.getElementById('contractPaymentScheduleField'),
     contractPaymentSchedule: document.getElementById('contractPaymentSchedule'),
+    contractAdvancePercentField: document.getElementById('contractAdvancePercentField'),
+    contractAdvancePercent: document.getElementById('contractAdvancePercent'),
     contractWorkload: document.getElementById('contractWorkload'),
     workloadField: document.getElementById('workloadField'),
     contractPaymentFrequency: document.getElementById('contractPaymentFrequency'),
@@ -2878,7 +2880,11 @@
   // ---------- Contas a pagar (tela própria; o sino mostra só o que pede atenção) ----------
   const BILL_COLUMNS_BASE = 'id, title, amount, due_date, paid_at, paid_on, paid_amount';
   // Sem a migração das séries, as colunas series_id/occurrence não existem: o painel volta às colunas básicas.
-  let BILL_COLUMNS = `${BILL_COLUMNS_BASE}, series_id, occurrence`;
+  const BILL_COLUMNS_SERIES = `${BILL_COLUMNS_BASE}, series_id, occurrence`;
+  // Sem a migração da folha (20261214120000_payroll_close.sql), as colunas de fechamento não existem.
+  const BILL_COLUMNS_PAYROLL = `${BILL_COLUMNS_SERIES}, kind, payroll_contract_id, payroll_month, payroll_part`;
+  let BILL_COLUMNS = BILL_COLUMNS_PAYROLL;
+  let payrollCloseAvailable = true;
   const SERIES_COLUMNS = 'id, title, amount, rule, starts_on, ends_on, max_count, occurrence_offset, last_occurrence, last_due_on, active';
   const billElements = {
     bell: document.getElementById('billsBellButton'),
@@ -3548,7 +3554,12 @@
     name.textContent = bill.title;
     block.append(name);
     const series = bill.series_id ? seriesById(bill.series_id) : null;
-    if (bill.forecast) {
+    if (isPayrollBill(bill)) {
+      const meta = document.createElement('span');
+      meta.className = 'bills-row-meta';
+      meta.textContent = `Folha de pagamentos · ${payrollMonthLabel(bill.payroll_month.slice(0, 7))}`;
+      block.append(meta);
+    } else if (bill.forecast) {
       const meta = document.createElement('span');
       meta.className = 'bills-row-meta';
       meta.textContent = `${series && series.max_count ? `Parcela ${bill.occurrence} de ${series.max_count} · ` : ''}será criada quando a anterior for paga ou vencer`;
@@ -3675,12 +3686,14 @@
       actionsCell.append(bill.paid_at
         ? billActionButton('Desmarcar', 'undo', bill, 'contract-edit-button')
         : billActionButton('Marcar paga', 'pay', bill, 'contract-edit-button bills-pay-button'));
-      actionsCell.append(billActionButton('Editar', 'edit', bill, 'contract-edit-button'));
+      // Conta da folha não tem o que editar até ser paga (valor e vencimento vêm do fechamento).
+      if (!isPayrollBill(bill) || bill.paid_at) actionsCell.append(billActionButton('Editar', 'edit', bill, 'contract-edit-button'));
       if (!bill.paid_at) {
         const agenda = calendarLink(bill, 'bills-row-icon bills-agenda-link');
         agenda.innerHTML = BILL_ICONS.calendar;
         actionsCell.append(agenda);
       }
+      if (isPayrollBill(bill)) return;
       const remove = billActionButton('Excluir', 'delete', bill, 'bills-row-icon bills-row-delete');
       remove.innerHTML = BILL_ICONS.trash;
       remove.title = 'Excluir conta';
@@ -3815,6 +3828,7 @@
     renderBellList();
     renderBillsPage();
     refreshExpensesView();
+    if (currentUser && hasPermission('people')) renderPayrollPage();
   }
 
   async function loadBills({ ensure = true } = {}) {
@@ -3825,12 +3839,22 @@
       .limit(2000);
     try {
       let result = await fetchBills(BILL_COLUMNS);
+      if (result.error && payrollCloseAvailable) {
+        const fallback = await fetchBills(BILL_COLUMNS_SERIES);
+        if (!fallback.error) {
+          console.warn('Folha: fechamento indisponível (rode 20261214120000_payroll_close.sql).', result.error);
+          payrollCloseAvailable = false;
+          BILL_COLUMNS = BILL_COLUMNS_SERIES;
+          result = fallback;
+        }
+      }
       if (result.error && recurrenceAvailable) {
         // Migração das séries ainda não rodou: segue sem recorrência.
         const fallback = await fetchBills(BILL_COLUMNS_BASE);
         if (!fallback.error) {
           console.warn('Contas a pagar: recorrência indisponível (rode 20261210130000_bill_series.sql).', result.error);
           recurrenceAvailable = false;
+          payrollCloseAvailable = false;
           BILL_COLUMNS = BILL_COLUMNS_BASE;
           result = fallback;
         }
@@ -4127,6 +4151,11 @@
     billsPage.editPaidAmount.value = isPaid ? formatMoneyInput(billPaidAmount(bill)) : '';
     fillRepeatForm(bill && bill.series_id ? seriesById(bill.series_id) : null, billsPage.editDueDate.value || localIsoDate());
     syncRepeatForm();
+    // Conta da folha: só o pagamento pode ser corrigido aqui; valor, título e vencimento vêm do fechamento.
+    const payroll = isPayrollBill(bill);
+    [billsPage.editTitle, billsPage.editAmount, billsPage.editDueDate].forEach(field => { field.disabled = payroll; });
+    if (payroll) billsPage.repeatField.hidden = true;
+    document.getElementById('billPayrollEditNote').hidden = !payroll;
     setBillsActionStatus('');
     renderBillsTable();
     billsPage.editForm.hidden = false;
@@ -4199,6 +4228,12 @@
     if (!parseIsoDate(dueDate)) return fail('Informe a data de vencimento.', billsPage.editDueDate);
     const payload = { title: title.slice(0, 120), amount, due_date: dueDate };
     const bill = editingBillId ? bills.find(entry => entry.id === editingBillId) : null;
+    if (isPayrollBill(bill)) {
+      // Só os dados do pagamento mudam; o resto é protegido também no banco.
+      delete payload.title;
+      delete payload.amount;
+      delete payload.due_date;
+    }
     if (bill && bill.paid_at) {
       const paidAmount = parseMoneyInput(billsPage.editPaidAmount.value);
       if (!parseIsoDate(billsPage.editPaidOn.value)) return fail('Informe a data do pagamento.', billsPage.editPaidOn);
@@ -4206,7 +4241,7 @@
       payload.paid_on = billsPage.editPaidOn.value;
       payload.paid_amount = paidAmount;
     }
-    const repeat = readRepeatForm(dueDate);
+    const repeat = isPayrollBill(bill) ? { rule: null } : readRepeatForm(dueDate);
     if (repeat.error) return fail(repeat.error, repeat.field);
     const draft = repeat.rule ? draftSeries(bill, dueDate, repeat) : null;
     if (draft && !bill && !nextUpcoming(draft)) return fail('Essa repetição não tem nenhum vencimento a partir dessa data. Confira a regra e o término.', billsPage.repeat);
@@ -4239,7 +4274,7 @@
         saved = data;
       }
       replaceBill(saved);
-      if (bill) await saveBillRepeat(saved, repeat, draft);
+      if (bill && !isPayrollBill(bill)) await saveBillRepeat(saved, repeat, draft);
       await ensureSeriesOccurrences();
       closeBillEditor();
       renderBills();
@@ -4678,6 +4713,7 @@
     elements.contractCompensationType.disabled = !isCollaborator;
     elements.contractPaymentScheduleField.hidden = !isCollaborator;
     elements.contractPaymentSchedule.disabled = !isCollaborator;
+    syncAdvancePercentField();
     elements.contractStatus.disabled = false;
     elements.workloadField.hidden = !isCollaborator;
     elements.contractWorkload.disabled = !isCollaborator;
@@ -4831,6 +4867,8 @@
     elements.contractAmount.value = contract.amount;
     elements.contractCompensationType.value = contract.compensationType || 'monthly';
     elements.contractPaymentSchedule.value = getPaymentScheduleValue(contract);
+    elements.contractAdvancePercent.value = getAdvancePercent(contract) === null ? '' : String(getAdvancePercent(contract));
+    syncAdvancePercentField();
     elements.contractWorkload.value = contract.workload || '';
     elements.contractPaymentFrequency.value = contract.paymentFrequency ||
       paymentFrequencyValues[contract.paymentFrequencyLabel] || 'monthly';
@@ -4985,6 +5023,13 @@
     return paymentScheduleOptions.some(option => option.value === contract.paymentSchedule)
       ? contract.paymentSchedule
       : 'monthly';
+  }
+
+  // O percentual do adiantamento só aparece quando a forma de pagamento é o adiantamento quinzenal.
+  function syncAdvancePercentField() {
+    const show = !elements.contractPaymentSchedule.disabled && elements.contractPaymentSchedule.value === 'advance-20-5';
+    elements.contractAdvancePercentField.hidden = !show;
+    elements.contractAdvancePercent.disabled = !show;
   }
 
   function getPaymentScheduleLabel(contract) {
@@ -5223,6 +5268,296 @@
     return counts;
   }
 
+
+  // ---------- Fechamento da folha: gera as contas a pagar do mês ----------
+  // Dias de vencimento do fechamento. Ficam aqui, num só lugar, porque podem mudar.
+  const PAYROLL_ADVANCE_DAY = 20; // adiantamento: dia 20 do próprio mês
+  const PAYROLL_BALANCE_DAY = 5; // pagamento mensal e saldo: dia 5 do mês seguinte
+
+  function isPayrollBill(bill) {
+    return Boolean(bill && bill.kind === 'payroll');
+  }
+
+  function payrollMonthName(month) {
+    const [year, monthNumber] = month.split('-').map(Number);
+    return `${monthNames[monthNumber - 1].toLocaleLowerCase('pt-BR')}/${year}`;
+  }
+
+  function payrollMonthLabel(month) {
+    return profitMonthLabel(month).toLocaleLowerCase('pt-BR');
+  }
+
+  function payrollBillsForMonth(month) {
+    return bills.filter(bill => isPayrollBill(bill) && bill.payroll_month && bill.payroll_month.slice(0, 7) === month);
+  }
+
+  function payrollCalculatedAmount(contract, month) {
+    const attendance = getPayrollAttendance(contract, month);
+    const amount = Number(contract.amount) || 0;
+    return roundMoney(contract.compensationType === 'daily' ? attendance.present * amount : amount);
+  }
+
+  function payrollDueDate(month, day, nextMonth) {
+    const key = nextMonth ? shiftMonthKey(month, 1) : month;
+    return `${key}-${String(day).padStart(2, '0')}`;
+  }
+
+  function getAdvancePercent(contract) {
+    const value = contract.advancePercent;
+    return value === null || value === undefined || value === '' || !Number.isFinite(Number(value)) ? null : Number(value);
+  }
+
+  // Monta o que o fechamento vai gerar. overrides: { [contractId]: texto do percentual digitado no diálogo }.
+  function planPayrollClose(month, overrides = {}) {
+    const entries = getCollaboratorsForMonth(month).map(contract => {
+      const name = contract.party.name;
+      const total = payrollCalculatedAmount(contract, month);
+      const entry = { contract, name, total, schedule: getPaymentScheduleValue(contract), items: [], note: '', blocked: false, skipped: false, percent: null };
+      if (total <= 0) {
+        entry.skipped = true;
+        entry.note = 'Pulado: valor zero neste mês.';
+        return entry;
+      }
+      const base = `Folha ${payrollMonthName(month)} · ${name}`;
+      if (entry.schedule !== 'advance-20-5') {
+        entry.items.push({ part: 'full', title: base, amount: total, dueDate: payrollDueDate(month, PAYROLL_BALANCE_DAY, true), label: 'Pagamento' });
+        return entry;
+      }
+      const typed = overrides[contract.id];
+      const percent = typed !== undefined && typed !== '' ? Number(String(typed).replace(',', '.')) : getAdvancePercent(contract);
+      entry.percent = typed !== undefined ? typed : percent;
+      if (percent === null || !Number.isFinite(percent)) {
+        entry.blocked = true;
+        entry.note = 'Informe o percentual do adiantamento.';
+        return entry;
+      }
+      if (percent < 0 || percent > 100) {
+        entry.blocked = true;
+        entry.note = 'O percentual deve ficar entre 0 e 100.';
+        return entry;
+      }
+      const advance = roundMoney(total * percent / 100);
+      const balance = roundMoney(total - advance);
+      if (advance > 0) entry.items.push({ part: 'advance', title: `${base} · Adiantamento`, amount: advance, dueDate: payrollDueDate(month, PAYROLL_ADVANCE_DAY, false), label: 'Adiantamento' });
+      if (balance > 0) entry.items.push({ part: 'balance', title: `${base} · Saldo`, amount: balance, dueDate: payrollDueDate(month, PAYROLL_BALANCE_DAY, true), label: 'Saldo' });
+      return entry;
+    });
+    return entries;
+  }
+
+  function payrollManualExpenseCount(month) {
+    const keys = [month, shiftMonthKey(month, 1)];
+    return datasets.expenses.filter(entry => entry.category === 'Salários/pagamentos'
+      && entry.date instanceof Date && !Number.isNaN(entry.date.getTime())
+      && keys.includes(profitMonthKey(entry.date))).length;
+  }
+
+  const payrollClose = {
+    dialog: document.getElementById('payrollCloseDialog'),
+    summary: document.getElementById('payrollCloseSummary'),
+    warnings: document.getElementById('payrollCloseWarnings'),
+    rows: document.getElementById('payrollCloseRows'),
+    total: document.getElementById('payrollCloseTotal'),
+    status: document.getElementById('payrollCloseStatus'),
+    confirm: document.getElementById('payrollCloseConfirm'),
+    cancel: document.getElementById('payrollCloseCancel'),
+    openButton: document.getElementById('payrollCloseButton'),
+    reopenButton: document.getElementById('payrollReopenButton'),
+    note: document.getElementById('payrollClosedNote'),
+    overrides: {},
+    month: ''
+  };
+
+  function renderPayrollCloseDialog() {
+    const month = payrollClose.month;
+    const entries = planPayrollClose(month, payrollClose.overrides);
+    payrollClose.rows.replaceChildren();
+    let totalGenerated = 0;
+    let blocked = 0;
+    let generated = 0;
+    entries.forEach(entry => {
+      const row = payrollClose.rows.insertRow();
+      row.dataset.payrollCloseRow = entry.contract.id;
+      row.insertCell().textContent = entry.name;
+      row.insertCell().textContent = entry.schedule === 'advance-20-5' ? 'Adiantamento quinzenal' : 'Pagamento mensal';
+      row.insertCell().textContent = money.format(entry.total);
+      const percentCell = row.insertCell();
+      if (entry.schedule === 'advance-20-5') {
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.inputMode = 'decimal';
+        input.className = 'payroll-percent-input';
+        input.dataset.payrollPercent = entry.contract.id;
+        input.setAttribute('aria-label', `Percentual do adiantamento de ${entry.name}`);
+        input.placeholder = '0 a 100';
+        input.value = entry.percent === null || entry.percent === undefined ? '' : String(entry.percent).replace('.', ',');
+        if (entry.blocked) {
+          input.setAttribute('aria-invalid', 'true');
+          input.setAttribute('aria-describedby', 'payrollCloseStatus');
+        }
+        percentCell.className = 'payroll-percent-cell';
+        percentCell.append(input, document.createTextNode(' %'));
+      } else {
+        percentCell.textContent = '—';
+      }
+      const resultCell = row.insertCell();
+      if (entry.items.length) {
+        entry.items.forEach(item => {
+          const line = document.createElement('div');
+          line.textContent = `${item.label}: ${money.format(item.amount)} · vence ${formatIsoDate(item.dueDate)}`;
+          resultCell.append(line);
+          totalGenerated += item.amount;
+        });
+        generated += entry.items.length;
+      }
+      if (entry.note) {
+        const note = document.createElement('div');
+        note.className = entry.blocked ? 'payroll-close-blocked' : 'payroll-close-skipped';
+        note.textContent = entry.note;
+        resultCell.append(note);
+      }
+      if (entry.blocked) blocked += 1;
+    });
+    const unmarked = entries.reduce((sum, entry) => sum + (getPayrollAttendance(entry.contract, month).unmarked ? 1 : 0), 0);
+    const manual = payrollManualExpenseCount(month);
+    payrollClose.warnings.replaceChildren();
+    if (unmarked) {
+      const item = document.createElement('li');
+      item.textContent = `${plural(unmarked, 'colaborador tem', 'colaboradores têm')} dias sem marcação na folha de ponto. Os valores diários consideram só os dias marcados como presentes.`;
+      payrollClose.warnings.append(item);
+    }
+    if (manual) {
+      const item = document.createElement('li');
+      item.textContent = `Há ${plural(manual, 'despesa', 'despesas')} de “Salários/pagamentos” lançada(s) à mão em Compras em ${payrollMonthLabel(month)} ou no mês seguinte. Confira para não contar o mesmo custo duas vezes.`;
+      payrollClose.warnings.append(item);
+    }
+    payrollClose.warnings.hidden = !payrollClose.warnings.children.length;
+    payrollClose.summary.textContent = `${plural(generated, 'conta será gerada', 'contas serão geradas')} para ${payrollMonthLabel(month)}.`;
+    payrollClose.total.textContent = `Total a pagar: ${money.format(roundMoney(totalGenerated))}`;
+    payrollClose.confirm.disabled = blocked > 0 || generated === 0;
+    payrollClose.status.textContent = blocked ? 'Corrija os percentuais indicados para fechar a folha.' : generated === 0 ? 'Não há valores a pagar neste mês.' : '';
+    payrollClose.status.classList.toggle('is-error', blocked > 0 || generated === 0);
+  }
+
+  function openPayrollCloseDialog() {
+    const month = elements.payrollMonth.value;
+    if (!month || payrollBillsForMonth(month).length) return;
+    payrollClose.month = month;
+    payrollClose.overrides = {};
+    renderPayrollCloseDialog();
+    payrollClose.dialog.showModal();
+    // Botão desabilitado não recebe foco: vai para o primeiro percentual a corrigir, ou para o botão de fechar.
+    const firstInvalid = payrollClose.rows.querySelector('[data-payroll-percent][aria-invalid]');
+    const blockedEntry = planPayrollClose(month, {}).some(entry => entry.blocked);
+    (blockedEntry && firstInvalid ? firstInvalid : payrollClose.confirm.disabled ? payrollClose.cancel : payrollClose.confirm).focus();
+  }
+
+  payrollClose.rows.addEventListener('input', event => {
+    const input = event.target.closest('[data-payroll-percent]');
+    if (!input) return;
+    payrollClose.overrides[input.dataset.payrollPercent] = input.value.trim();
+    const caret = input.selectionStart;
+    renderPayrollCloseDialog();
+    const again = payrollClose.rows.querySelector(`[data-payroll-percent="${CSS.escape(input.dataset.payrollPercent)}"]`);
+    if (again) {
+      again.focus();
+      again.setSelectionRange(caret, caret);
+    }
+  });
+  payrollClose.cancel.addEventListener('click', () => payrollClose.dialog.close());
+  payrollClose.openButton.addEventListener('click', openPayrollCloseDialog);
+
+  payrollClose.confirm.addEventListener('click', async () => {
+    const month = payrollClose.month;
+    const entries = planPayrollClose(month, payrollClose.overrides);
+    if (entries.some(entry => entry.blocked)) return renderPayrollCloseDialog();
+    const items = entries.flatMap(entry => entry.items.map(item => ({
+      contract_id: entry.contract.id, part: item.part, title: item.title, amount: item.amount, due_date: item.dueDate
+    })));
+    if (!items.length) return;
+    payrollClose.confirm.disabled = true;
+    payrollClose.status.textContent = 'Fechando a folha…';
+    try {
+      const { data, error } = await supabaseClient.rpc('close_payroll_month', { p_month: `${month}-01`, p_items: items });
+      if (error) throw error;
+      (data || []).forEach(replaceBill);
+      payrollClose.dialog.close();
+      renderBills();
+      payrollClose.reopenButton.focus();
+      elements.payrollScheduleMessage.textContent = `Folha de ${payrollMonthLabel(month)} fechada: ${plural(items.length, 'conta gerada', 'contas geradas')} em Contas a pagar.`;
+    } catch (error) {
+      console.error('Folha: falha ao fechar o mês', error);
+      payrollClose.status.textContent = error && error.message && /já está fechado/.test(error.message)
+        ? 'Este mês já foi fechado. Atualize a página.'
+        : 'Não foi possível fechar a folha. Nada foi gerado; tente novamente.';
+      payrollClose.confirm.disabled = false;
+    }
+  });
+
+  payrollClose.reopenButton.addEventListener('click', async () => {
+    const month = elements.payrollMonth.value;
+    const monthBills = payrollBillsForMonth(month);
+    if (!monthBills.length) return;
+    if (monthBills.some(bill => bill.paid_at)) {
+      elements.payrollScheduleMessage.textContent = 'Há contas da folha já pagas. Desfaça os pagamentos em Contas a pagar antes de reabrir o mês.';
+      return;
+    }
+    if (!window.confirm(`Reabrir a folha de ${payrollMonthLabel(month)}? As ${monthBills.length} contas geradas serão apagadas de Contas a pagar.`)) return;
+    payrollClose.reopenButton.disabled = true;
+    try {
+      const { error } = await supabaseClient.rpc('reopen_payroll_month', { p_month: `${month}-01` });
+      if (error) throw error;
+      bills = bills.filter(bill => !monthBills.includes(bill));
+      renderBills();
+      payrollClose.openButton.focus();
+      elements.payrollScheduleMessage.textContent = `Folha de ${payrollMonthLabel(month)} reaberta. As contas geradas foram apagadas.`;
+    } catch (error) {
+      console.error('Folha: falha ao reabrir o mês', error);
+      elements.payrollScheduleMessage.textContent = error && error.message && /já pagas/.test(error.message)
+        ? 'Há contas da folha já pagas. Desfaça os pagamentos antes de reabrir o mês.'
+        : 'Não foi possível reabrir a folha. Tente novamente.';
+    } finally {
+      payrollClose.reopenButton.disabled = false;
+    }
+  });
+
+  function renderPayrollCloseState(month) {
+    const monthBills = payrollBillsForMonth(month);
+    const canClose = hasPermission('finance') && payrollCloseAvailable && billsLoaded && !billsLoadError;
+    payrollClose.openButton.hidden = monthBills.length > 0;
+    payrollClose.reopenButton.hidden = monthBills.length === 0;
+    payrollClose.openButton.disabled = !canClose;
+    payrollClose.reopenButton.disabled = !canClose;
+    if (monthBills.length) {
+      const paid = monthBills.filter(bill => bill.paid_at).length;
+      const total = monthBills.reduce((sum, bill) => sum + (Number(bill.amount) || 0), 0);
+      payrollClose.note.textContent = `Mês fechado: ${plural(monthBills.length, 'conta gerada', 'contas geradas')} (${money.format(roundMoney(total))}), ${plural(paid, 'paga', 'pagas')}.`;
+    } else if (!hasPermission('finance')) {
+      payrollClose.note.textContent = 'Fechar a folha gera contas a pagar e exige acesso ao Financeiro.';
+    } else if (!payrollCloseAvailable) {
+      payrollClose.note.textContent = 'Fechamento indisponível: rode a migração 20261214120000_payroll_close.sql.';
+    } else {
+      payrollClose.note.textContent = 'Mês aberto: o valor ainda não virou conta a pagar.';
+    }
+    payrollClose.note.classList.toggle('is-closed', monthBills.length > 0);
+  }
+
+  // Compara o que está fechado com o cálculo de hoje (presença ou contrato podem ter mudado depois).
+  function payrollClosedDifference(contract, month, calculated) {
+    const monthBills = payrollBillsForMonth(month);
+    if (!monthBills.length) return null;
+    const closed = monthBills.filter(bill => bill.payroll_contract_id === contract.id);
+    const closedTotal = roundMoney(closed.reduce((sum, bill) => sum + (Number(bill.amount) || 0), 0));
+    // Sem conta no fechamento (valor zero na época, ou contrato novo): só diverge se hoje há valor a pagar.
+    const advance = closed.find(bill => bill.payroll_part === 'advance');
+    return {
+      closedTotal,
+      missing: !closed.length,
+      diverges: closedTotal !== calculated,
+      advancePercent: advance && closedTotal > 0 ? roundMoney(Number(advance.amount) / closedTotal * 100) : null
+    };
+  }
+
   function renderPayrollPage() {
     if (!elements.payrollMonth.value) {
       elements.payrollMonth.value = todayDateValue().slice(0, 7);
@@ -5286,10 +5621,35 @@
       row.insertCell().textContent = String(attendance.present);
       row.insertCell().textContent = String(attendance.absent);
       row.insertCell().textContent = String(attendance.unmarked);
-      row.insertCell().textContent = money.format(calculatedAmount);
+      const amountCell = row.insertCell();
+      amountCell.textContent = money.format(calculatedAmount);
+      const closedInfo = payrollClosedDifference(contract, month, calculatedAmount);
+      const advanceNote = text => nameNote.append(document.createElement('br'), document.createTextNode(text));
+      if (closedInfo && !(closedInfo.missing && calculatedAmount === 0)) {
+        // O estado do fechamento fica sob o nome, sempre visível sem rolar a tabela.
+        const closedNote = document.createElement('span');
+        closedNote.className = `payroll-row-note payroll-closed-state${closedInfo.diverges ? ' payroll-closed-diverges' : ''}`;
+        closedNote.textContent = closedInfo.missing
+          ? `Sem conta no fechamento; valor atual ${money.format(calculatedAmount)}. Reabra o mês para incluir.`
+          : closedInfo.diverges
+            ? `Valor divergente do fechado (${money.format(closedInfo.closedTotal)}). Reabra o mês para recalcular.`
+            : 'Fechado';
+        nameCell.append(closedNote);
+      }
+      if (closedInfo && closedInfo.advancePercent !== null) {
+        advanceNote(`Adiantamento de ${String(closedInfo.advancePercent).replace('.', ',')}% no dia ${PAYROLL_ADVANCE_DAY} (fechado)`);
+      } else if (getPaymentScheduleValue(contract) === 'advance-20-5' && !closedInfo) {
+        const percent = getAdvancePercent(contract);
+        advanceNote(percent === null
+          ? 'Adiantamento: percentual a definir no contrato ou no fechamento'
+          : `Adiantamento de ${String(percent).replace('.', ',')}% no dia ${PAYROLL_ADVANCE_DAY}`);
+      }
+      // Com o mês fechado, trocar a forma de pagamento não muda as contas já geradas.
+      scheduleSelect.disabled = Boolean(closedInfo);
       elements.payrollRows.append(row);
     });
     elements.payrollTotal.textContent = `Total calculado: ${money.format(total)}`;
+    renderPayrollCloseState(month);
     elements.payrollMessage.textContent = collaboratorsWithUnmarkedDays
       ? `${collaboratorsWithUnmarkedDays} colaborador(es) têm dias sem marcação; valores diários consideram somente os dias já marcados como presentes.`
       : 'Todas as datas de vigência do mês estão marcadas na folha de ponto.';
@@ -5617,6 +5977,9 @@
       amount: Number(elements.contractAmount.value),
       compensationType: isCollaborator ? elements.contractCompensationType.value : '',
       paymentSchedule: isCollaborator ? elements.contractPaymentSchedule.value : '',
+      advancePercent: isCollaborator && elements.contractPaymentSchedule.value === 'advance-20-5' && elements.contractAdvancePercent.value !== ''
+        ? Number(elements.contractAdvancePercent.value)
+        : null,
       workload: isCollaborator ? elements.contractWorkload.value.trim() : '',
       paymentFrequency: isCollaborator ? '' : elements.contractPaymentFrequency.value,
       paymentFrequencyLabel: isCollaborator ? '' : paymentFrequencyLabels[elements.contractPaymentFrequency.value],
@@ -5820,6 +6183,8 @@
     button.addEventListener('click', () => setContractFormTab(button.dataset.contractTab));
   });
   elements.contractForm.addEventListener('submit', handleContractFormSubmit);
+  elements.contractPaymentSchedule.addEventListener('change', syncAdvancePercentField);
+  elements.contractForm.addEventListener('reset', () => setTimeout(syncAdvancePercentField));
   document.querySelectorAll('[data-termination-tab]').forEach(button => {
     button.addEventListener('click', () => setTerminationTab(button.dataset.terminationTab));
   });
@@ -7480,7 +7845,7 @@
         source: 'bill',
         date,
         description: bill.title,
-        category: override.category || 'Contas',
+        category: override.category || (bill.kind === 'payroll' ? 'Salários/pagamentos' : 'Contas'),
         payment: override.payment || '',
         amount: billPaidAmount(bill) ?? 0,
         payee: override.payee || '',

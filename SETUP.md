@@ -20,6 +20,7 @@ No SQL Editor, execute **nesta ordem**:
 12. `supabase/migrations/20261211170000_invoice_state_server_only.sql` (segurança: os dados de Notas Fiscais só podem ser gravados pelo servidor)
 13. `supabase/migrations/20261212120000_people.sql` (cadastro único de **Pessoas**; **atenção:** zera os contratos/ponto/pagamentos de teste e os funcionários do app, e liga cada acesso ao app a uma pessoa; rode antes de publicar o painel e o app de vendas)
 14. `supabase/migrations/20261212130000_sales_employees_drop_name.sql` (remove a coluna `name` antiga; rode **depois** de publicar o painel e o app de vendas desta mudança)
+15. `supabase/migrations/20261214120000_payroll_close.sql` (fechamento da folha: gera as contas a pagar do mês e protege essas contas contra edição e exclusão; sem ela o botão **Fechar folha do mês** fica indisponível)
 
 A segunda migração faz o banco recusar qualquer sessão que não tenha sido criada pelo login com Google, mesmo que alguém consiga entrar por outro método. Ela também limita os arquivos enviados a 20 MB e a PDF, Word e imagens.
 
