@@ -1052,16 +1052,17 @@
           <p>Vendas menos despesas do mês, quanto custa cada saco de 5 kg e quantos sacos pagam as despesas fixas.</p>
         </div>
         <div class="sales-area-actions">
+          <label class="filter-field"><span>Meta de margem (%)</span><input id="profitTarget" type="text" inputmode="decimal" autocomplete="off" placeholder="Sem meta"></label>
           <label class="filter-field"><span>Mês</span><select id="profitMonth" aria-label="Mês do lucro"></select></label>
         </div>
       </div>
       <p class="profit-notice" id="profitNotice" role="status" aria-live="polite" hidden></p>
 
       <section class="grid-kpis profit-kpis" aria-label="Resultado do mês">
-        <article class="card kpi"><div class="kpi-top"><span>Lucro do mês</span></div><div class="kpi-value" id="profitValue">—</div><div class="kpi-sub" id="profitValueSub">—</div></article>
-        <article class="card kpi"><div class="kpi-top"><span>Margem</span></div><div class="kpi-value" id="profitMargin">—</div><div class="kpi-sub">Lucro ÷ vendas</div></article>
-        <article class="card kpi"><div class="kpi-top"><span>Vendas</span></div><div class="kpi-value" id="profitSales">—</div><div class="kpi-sub" id="profitSalesSub">—</div></article>
-        <article class="card kpi"><div class="kpi-top"><span>Despesas</span></div><div class="kpi-value" id="profitExpenses">—</div><div class="kpi-sub" id="profitExpensesSub">—</div></article>
+        <article class="card kpi"><div class="kpi-top"><span>Lucro do mês</span></div><div class="kpi-value" id="profitValue">—</div><div class="kpi-sub" id="profitValueSub">—</div><div class="kpi-delta" id="profitValueDelta"></div></article>
+        <article class="card kpi"><div class="kpi-top"><span>Margem</span></div><div class="kpi-value" id="profitMargin">—</div><div class="kpi-sub" id="profitMarginSub" aria-live="polite">Lucro ÷ vendas</div><div class="kpi-delta" id="profitMarginDelta"></div></article>
+        <article class="card kpi"><div class="kpi-top"><span>Vendas</span></div><div class="kpi-value" id="profitSales">—</div><div class="kpi-sub" id="profitSalesSub">—</div><div class="kpi-delta" id="profitSalesDelta"></div></article>
+        <article class="card kpi"><div class="kpi-top"><span>Despesas</span></div><div class="kpi-value" id="profitExpenses">—</div><div class="kpi-sub" id="profitExpensesSub">—</div><div class="kpi-delta" id="profitExpensesDelta"></div></article>
       </section>
 
       <div class="profit-grid">
