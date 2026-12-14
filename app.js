@@ -7856,6 +7856,60 @@
     return rows;
   }
 
+  // Detalhe de um dia (ou semana): entradas e saídas em blocos separados, com subtotal, origem e situação de cada lançamento.
+  function cashflowDetail(items, showDate) {
+    const wrap = document.createElement('div');
+    wrap.className = 'cashflow-detail';
+    [['in', 'Entradas'], ['out', 'Saídas']].forEach(([direction, title]) => {
+      const group = items.filter(item => item.direction === direction);
+      if (!group.length) return;
+      const section = document.createElement('section');
+      section.className = `cashflow-group ${direction}`;
+      const head = document.createElement('header');
+      const name = document.createElement('h4');
+      name.textContent = `${title} · ${plural(group.length, 'lançamento', 'lançamentos')}`;
+      const total = document.createElement('strong');
+      total.textContent = money.format(group.reduce((sum, item) => sum + item.amount, 0));
+      head.append(name, total);
+      const list = document.createElement('ul');
+      group.forEach(item => {
+        const li = document.createElement('li');
+        const text = document.createElement('span');
+        text.className = 'cashflow-item-text';
+        const label = document.createElement('span');
+        label.className = 'cashflow-item-label';
+        label.textContent = item.label;
+        const meta = document.createElement('span');
+        meta.className = 'cashflow-item-meta';
+        const origin = document.createElement('span');
+        origin.className = `cashflow-chip origin-${item.source}`;
+        origin.textContent = CASHFLOW_ORIGINS[item.source] || item.source;
+        meta.append(origin);
+        if (item.late) {
+          const late = document.createElement('span');
+          late.className = 'cashflow-chip is-late';
+          late.textContent = `Atrasado · venceu em ${cashflowDateLabel(item.dueDate)}`;
+          meta.append(late);
+        }
+        if (showDate) {
+          const day = document.createElement('span');
+          day.className = 'cashflow-item-day';
+          day.textContent = `${direction === 'in' ? 'Entra' : 'Sai'} no dia ${cashflowDateLabel(item.date)}`;
+          meta.append(day);
+        }
+        text.append(label, meta);
+        const amount = document.createElement('strong');
+        amount.className = 'cashflow-item-amount';
+        amount.textContent = money.format(item.amount);
+        li.append(text, amount);
+        list.append(li);
+      });
+      section.append(head, list);
+      wrap.append(section);
+    });
+    return wrap;
+  }
+
   function renderCashflowRows(data) {
     const alertDate = data.projectedNegative ? data.projectedNegative.date : '';
     const rows = cashflowRows(cashflowSlice());
@@ -7887,22 +7941,7 @@
         detail.className = 'cashflow-detail-row';
         const cell = document.createElement('td');
         cell.colSpan = 4;
-        const list = document.createElement('ul');
-        list.className = 'cashflow-items';
-        items.forEach(item => {
-          const li = document.createElement('li');
-          const label = document.createElement('span');
-          const origin = document.createElement('span');
-          origin.className = 'origin';
-          origin.textContent = ` · ${CASHFLOW_ORIGINS[item.source] || item.source}${item.late ? ` · atrasado, venceu em ${cashflowDateLabel(item.dueDate)}` : ''}${row.days.length > 1 ? ` · ${cashflowDateLabel(item.date)}` : ''}`;
-          label.append(item.label, origin);
-          const amount = document.createElement('strong');
-          amount.className = item.direction;
-          amount.textContent = `${item.direction === 'in' ? '+' : '−'} ${money.format(item.amount)}`;
-          li.append(label, amount);
-          list.append(li);
-        });
-        cell.append(list);
+        cell.append(cashflowDetail(items, row.days.length > 1));
         detail.append(cell);
         nodes.push(detail);
       }
