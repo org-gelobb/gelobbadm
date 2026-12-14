@@ -60,12 +60,23 @@ alter table public.audit_log enable row level security;
 
 -- Admin vê tudo. Quem tem "people" vê contratos, ponto, pessoas e folha; permissões de usuários e acessos
 -- ao app (como na tela Acessos ao app) são só do administrador.
+-- A regra lê user_profiles direto (cada um enxerga o próprio perfil), sem depender de is_dashboard_admin()
+-- nem de has_dashboard_access(), para esta migração rodar mesmo se o banco tiver essas funções diferentes.
 drop policy if exists "Read audit log" on public.audit_log;
 create policy "Read audit log"
 on public.audit_log for select to authenticated
 using (
-  public.is_dashboard_admin()
-  or (public.has_dashboard_access('people') and entity_type in ('contract', 'timesheet', 'person', 'payroll', 'audit'))
+  exists (
+    select 1 from public.user_profiles as profile
+    where profile.user_id = auth.uid()
+      and (
+        profile.is_admin
+        or (
+          coalesce((profile.permissions ->> 'people')::boolean, false)
+          and audit_log.entity_type in ('contract', 'timesheet', 'person', 'payroll', 'audit')
+        )
+      )
+  )
 );
 
 revoke all on public.audit_log from anon, authenticated;
