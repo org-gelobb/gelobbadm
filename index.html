@@ -795,6 +795,7 @@
             </div>
           </fieldset>
           <p class="bills-repeat-preview full-width" id="billRepeatPreview" aria-live="polite" hidden></p>
+          <p class="bills-repeat-note full-width" id="billPayrollEditNote" hidden>Conta gerada pela folha de pagamentos: só os dados do pagamento podem ser alterados. Para mudar o valor ou o vencimento, reabra o mês na folha.</p>
           <p class="bills-repeat-note full-width" id="billSeriesEditNote" hidden>Descrição, valor e vencimento mudam só esta conta. Se esta for a conta mais recente, a descrição e o valor também valem para as próximas. Mudar a repetição vale da próxima conta em diante.</p>
           <label class="contract-field" for="billEditPaidOn" data-paid-field hidden><span>Data do pagamento <small class="field-hint">(obrigatório)</small></span><input id="billEditPaidOn" type="date"></label>
           <label class="contract-field" for="billEditPaidAmount" data-paid-field hidden><span>Valor pago (R$) <small class="field-hint">(opcional)</small></span><input id="billEditPaidAmount" type="text" inputmode="decimal" autocomplete="off" placeholder="Ex.: 1.840,50"></label>
@@ -1457,12 +1458,17 @@
         <div class="contract-panel-heading">
           <div>
             <h2 id="payrollMonthLabel">Resumo mensal</h2>
-            <p>O valor diário é multiplicado pelos dias marcados como “Presente”. O valor mensal fixo não sofre desconto por faltas. A forma de pagamento registra a preferência e não divide o valor calculado entre as datas.</p>
+            <p>O valor diário é multiplicado pelos dias marcados como “Presente”. O valor mensal fixo não sofre desconto por faltas. Ao fechar o mês, cada colaborador vira uma conta a pagar (duas no adiantamento quinzenal: adiantamento no dia 20 e saldo no dia 5 do mês seguinte).</p>
           </div>
           <span class="contract-count" id="payrollTotal">Total: R$ 0,00</span>
         </div>
         <p class="contract-action-status" id="payrollScheduleMessage" role="status" aria-live="polite"></p>
         <p class="contract-action-status" id="payrollMessage" role="status" aria-live="polite"></p>
+        <div class="payroll-close-bar">
+          <p class="payroll-closed-note" id="payrollClosedNote" role="status" aria-live="polite"></p>
+          <button class="button button-primary" id="payrollCloseButton" type="button">Fechar folha do mês</button>
+          <button class="button" id="payrollReopenButton" type="button" hidden>Reabrir mês</button>
+        </div>
         <div class="timesheet-table-wrap">
           <table class="payroll-table">
             <thead>
@@ -1482,6 +1488,25 @@
         <p class="payroll-disclaimer">Valores brutos calculados conforme a remuneração cadastrada e o ponto; não incluem encargos, adicionais ou outros descontos.</p>
       </section>
     </section>
+    <dialog class="contract-dialog payroll-close-dialog" id="payrollCloseDialog" aria-labelledby="payrollCloseHeading">
+      <div class="contract-dialog-content">
+        <h2 class="contract-dialog-heading" id="payrollCloseHeading">Fechar folha do mês</h2>
+        <p class="contract-dialog-description" id="payrollCloseSummary"></p>
+        <ul class="payroll-close-warnings" id="payrollCloseWarnings" hidden></ul>
+        <div class="timesheet-table-wrap">
+          <table class="payroll-table">
+            <thead><tr><th>Colaborador</th><th>Forma de pagamento</th><th>Valor calculado</th><th>Adiantamento</th><th>Contas a gerar</th></tr></thead>
+            <tbody id="payrollCloseRows"></tbody>
+          </table>
+        </div>
+        <p class="payroll-close-total" id="payrollCloseTotal"></p>
+        <p class="contract-action-status" id="payrollCloseStatus" role="status" aria-live="polite"></p>
+        <div class="contract-dialog-footer">
+          <button class="button" id="payrollCloseCancel" type="button">Cancelar</button>
+          <button class="button button-primary" id="payrollCloseConfirm" type="button">Fechar folha</button>
+        </div>
+      </div>
+    </dialog>
     <section class="contracts-page" id="contractsPage" aria-labelledby="contractsHeading" hidden>
       <header class="contracts-heading">
         <h1 id="contractsHeading">Contratos</h1>
@@ -1548,6 +1573,10 @@
                   <option value="advance-20-5">Adiantamento quinzenal</option>
                 </select>
                 <small>A preferência também pode ser alterada na folha de pagamentos.</small>
+              </label>
+              <label class="contract-field" id="contractAdvancePercentField" for="contractAdvancePercent" hidden>Adiantamento (% do total)
+                <input id="contractAdvancePercent" type="number" min="0" max="100" step="0.01" inputmode="decimal" placeholder="Ex.: 40">
+                <small>Parte paga no dia 20; o saldo vence no dia 5 do mês seguinte. Pode ser ajustado ao fechar a folha.</small>
               </label>
               <label class="contract-field" for="contractAmount">
                 <span id="contractAmountLabel">Salário mensal (R$)</span>

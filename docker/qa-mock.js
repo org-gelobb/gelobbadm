@@ -36,7 +36,9 @@ const accessDb = [
 ];
 const wk = (i, status, nature, personIndex, role, amount, comp) => ({ id: `c${i}`, status, natureLabel: nature, startDate: '2026-01-01', endDate: status === 'ended' ? '2026-06-30' : '', amount, compensationType: comp, paymentSchedule: 'monthly', workload: '44 horas semanais', paymentFrequencyLabel: '', notes: i === 1 ? 'Motorista da rota centro.' : '', personId: peopleDb[personIndex].id, role, department: 'Operação', files: [] });
 const people = {
-  contracts: [wk(1, 'active', 'CLT', 0, 'Motorista entregador', 2400, 'monthly'), wk(2, 'active', 'Diarista', 1, 'Auxiliar de produção', 120, 'daily'), wk(3, 'suspended', 'CLT', 2, 'Ajudante', 1900, 'monthly'), wk(4, 'ended', 'PJ', 3, 'Atendimento', 2100, 'monthly')],
+  contracts: [wk(1, 'active', 'CLT', 0, 'Motorista entregador', 2400, 'monthly'), wk(2, 'active', 'Diarista', 1, 'Auxiliar de produção', 120, 'daily'), wk(3, 'suspended', 'CLT', 2, 'Ajudante', 1900, 'monthly'), wk(4, 'ended', 'PJ', 3, 'Atendimento', 2100, 'monthly'),
+    { ...wk(5, 'active', 'CLT', 4, 'Auxiliar de expedição', 1800, 'monthly'), paymentSchedule: 'advance-20-5', advancePercent: 40 },
+    { ...wk(6, 'active', 'CLT', 5, 'Conferente', 2000.01, 'monthly'), paymentSchedule: 'advance-20-5' }],
   timesheets: [['2026-12:c1', { attendance: { '2026-12-01': 'present', '2026-12-02': 'present', '2026-12-03': 'absent' }, attachment: null }]]
 };
 const suppliers = { contracts: [1, 2].map(i => ({ id: `s${i}`, status: 'active', natureLabel: 'Fornecimento', startDate: '2026-02-01', endDate: '', amount: 4800 * i, compensationType: 'monthly', paymentSchedule: 'monthly', workload: '', paymentFrequencyLabel: 'Mensal', notes: '', party: { name: i === 1 ? 'Água Pura Distribuidora Ltda' : 'Embalagens Paulista S.A.', document: '00.000.000/0001-00', contact: 'Carla', phone: '(11) 3000-0000', email: 'contato@example.invalid', service: i === 1 ? 'Água filtrada' : 'Sacos plásticos' }, files: [] })) };
@@ -64,7 +66,7 @@ const series = [
 ];
 Object.assign(bills.find(b => b.id === 'b2'), { series_id: 'sr1', occurrence: 1 });
 Object.assign(bills.find(b => b.id === 'b9'), { series_id: 'sr2', occurrence: 5 });
-bills.forEach(b => { if (!('series_id' in b)) Object.assign(b, { series_id: null, occurrence: null }); });
+bills.forEach(b => { if (!('series_id' in b)) Object.assign(b, { series_id: null, occurrence: null }); Object.assign(b, { kind: 'bill', payroll_contract_id: null, payroll_month: null, payroll_part: null }); });
 const profile = { user_id: 'u-admin', email: 'admin@example.invalid', username: 'Amanda', is_admin: true, permissions: {}, full_name: 'Amanda Dias de Souza', birth_date: '1992-12-10', profile_photo_path: null };
 const users = [{ ...profile }, { user_id: 'u2', email: 'financeiro@example.invalid', username: 'Financeiro', is_admin: false, permissions: { finance: true, invoice: true } }, { user_id: 'u3', email: 'rh@example.invalid', username: 'Gestão RH', is_admin: false, permissions: { people: true } }];
 const sales = rows.slice(0, 24).map((r, i) => ({ id: `v${i}`, saleDate: iso(2026, today.getMonth() + 1, (i % 27) + 1), sellerName: pick(['Marcos', 'Juliana', 'João M.'], i), address: r[1], iceQty: 2 + i % 6, iceUnit: 10, waterQty: i % 3 ? 0 : 2, waterUnit: 15, total: r[2], payment: r[4], sheetStatus: i % 9 === 4 ? 'error' : i % 7 === 3 ? 'pending' : 'synced', sheetTab: 'SAÍDA - DEZ26' }));
@@ -81,8 +83,17 @@ const stub = `(() => {
   const table = (rows, q, defaults, prefix) => {
     if (q.op === 'insert') { const row = { id: newId(prefix), ...defaults, ...q.payload }; rows.push(row); return ok({ ...row }); }
     const hit = rows.filter(row => matches(row, q.filters));
-    if (q.op === 'update') { if (!hit.length) return err(); hit.forEach(row => Object.assign(row, q.payload)); return ok({ ...hit[0] }); }
-    if (q.op === 'delete') { hit.forEach(row => rows.splice(rows.indexOf(row), 1)); return ok(null); }
+    // Mesma trava do banco (guard_payroll_bill): conta da folha só muda o pagamento e não se exclui.
+    const protectedHit = hit.some(row => row.kind === 'payroll');
+    if (q.op === 'update') {
+      if (!hit.length) return err();
+      if (protectedHit && ['title', 'amount', 'due_date', 'series_id', 'occurrence', 'kind'].some(key => key in q.payload)) return Promise.resolve({ data: null, error: { message: 'Conta da folha de pagamentos: só o pagamento pode ser alterado.' } });
+      hit.forEach(row => Object.assign(row, q.payload)); return ok({ ...hit[0] });
+    }
+    if (q.op === 'delete') {
+      if (protectedHit) return Promise.resolve({ data: null, error: { message: 'Conta da folha de pagamentos: reabra o mês na folha para excluir.' } });
+      hit.forEach(row => rows.splice(rows.indexOf(row), 1)); return ok(null);
+    }
     return ok(rows.map(row => ({ ...row })));
   };
   const builder = name => {
@@ -94,7 +105,8 @@ const stub = `(() => {
         if (fail() === 'bills-load' && !q.op) return err();
         if (fail() === 'bills-write' && q.op) return err();
         if (fail() === 'series-missing' && /series_id/.test(q.columns || '')) return err();
-        return table(bills, q, { amount: null, paid_at: null, paid_on: null, paid_amount: null, series_id: null, occurrence: null }, 'b');
+        if (fail() === 'payroll-missing' && /payroll_month/.test(q.columns || '')) return err();
+        return table(bills, q, { amount: null, paid_at: null, paid_on: null, paid_amount: null, series_id: null, occurrence: null, kind: 'bill', payroll_contract_id: null, payroll_month: null, payroll_part: null }, 'b');
       }
       if (name === 'bill_series') {
         if (fail() === 'series-missing') return err();
@@ -126,10 +138,34 @@ const stub = `(() => {
     Object.assign(s, { last_occurrence: p_occurrence, last_due_on: p_due_date });
     return ok({ ...row });
   };
+  // Mesmas regras de close_payroll_month / reopen_payroll_month (supabase/migrations/20261214120000_payroll_close.sql).
+  const rpcError = message => Promise.resolve({ data: null, error: { message } });
+  const closePayroll = ({ p_month, p_items }) => {
+    if (fail() === 'bills-write') return err();
+    const month = p_month.slice(0, 7) + '-01';
+    if (!Array.isArray(p_items) || !p_items.length) return rpcError('Nenhuma conta para gerar.');
+    if (bills.some(row => row.kind === 'payroll' && row.payroll_month === month)) return rpcError('Este mês já está fechado.');
+    const keys = new Set();
+    for (const item of p_items) {
+      const key = [item.contract_id, item.part].join('|');
+      if (keys.has(key) || !(item.amount > 0)) return rpcError('Falha simulada: parcela repetida ou valor inválido.');
+      keys.add(key);
+    }
+    const created = p_items.map(item => ({ id: newId('b'), title: item.title, amount: item.amount, due_date: item.due_date, paid_at: null, paid_on: null, paid_amount: null, series_id: null, occurrence: null, kind: 'payroll', payroll_contract_id: item.contract_id, payroll_month: month, payroll_part: item.part }));
+    created.forEach(row => bills.push(row));
+    return ok(created.map(row => ({ ...row })));
+  };
+  const reopenPayroll = ({ p_month }) => {
+    const month = p_month.slice(0, 7) + '-01';
+    const hit = bills.filter(row => row.kind === 'payroll' && row.payroll_month === month);
+    if (hit.some(row => row.paid_at)) return rpcError('Há contas da folha já pagas. Desfaça os pagamentos antes de reabrir o mês.');
+    hit.forEach(row => bills.splice(bills.indexOf(row), 1));
+    return ok(hit.length);
+  };
   window.supabase = { createClient: () => ({
     auth: { getSession: () => ok({ session }), onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }), signOut: () => ok({}), signInWithOAuth: () => ok({}) },
     from: builder,
-    rpc: (fn, args) => fn === 'create_bill_occurrence' ? createOccurrence(args) : ok(2),
+    rpc: (fn, args) => fn === 'create_bill_occurrence' ? createOccurrence(args) : fn === 'close_payroll_month' ? closePayroll(args) : fn === 'reopen_payroll_month' ? reopenPayroll(args) : ok(2),
     storage: { from: () => ({ createSignedUrl: () => ok({ signedUrl: '#' }), upload: () => ok({}), remove: () => ok({}) }) }
   }) };
 })();`;
