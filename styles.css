@@ -806,6 +806,20 @@ footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8p
 .profit-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .profit-kpis .kpi-value.profit-negative { color: var(--red); }
 .profit-kpis .kpi:first-child .kpi-value.profit-negative { color: #ffb4ab; }
+.profit-page .sales-area-actions .filter-field input { min-width: 150px; }
+.kpi-delta { font-size: 12px; font-weight: 700; color: var(--muted); }
+.kpi-delta:empty { display: none; }
+.kpi-delta.delta-good { color: var(--green); }
+.kpi-delta.delta-bad { color: var(--red); }
+.profit-kpis .kpi:first-child .kpi-delta { color: #c9d6f5; }
+.profit-kpis .kpi:first-child .kpi-delta.delta-good { color: #9be3bf; }
+.profit-kpis .kpi:first-child .kpi-delta.delta-bad { color: #ffb4ab; }
+.profit-kpis .kpi.margin-below-target .kpi-sub { color: var(--red); font-weight: 700; }
+.profit-kpis .kpi.margin-above-target .kpi-sub { color: var(--green); font-weight: 700; }
+.profit-table td.profit-below-target { color: var(--red); font-weight: 700; background: var(--red-soft); }
+.profit-table td.amount { white-space: nowrap; }
+.profit-table th, .profit-table td { padding-left: 8px; padding-right: 8px; }
+.profit-table tr.profit-row-selected td.profit-below-target { color: var(--red); background: var(--red-soft); box-shadow: inset 0 0 0 1px var(--red); }
 .profit-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .profit-panel { display: flex; flex-direction: column; gap: 14px; }
 .profit-lines { display: grid; margin: 0; }

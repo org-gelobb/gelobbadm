@@ -139,6 +139,15 @@ const stub = `(() => {
     return ok({ ...row });
   };
   // Mesmas regras de close_payroll_month / reopen_payroll_month (supabase/migrations/20261214120000_payroll_close.sql).
+  // Grava o estado de uma área (ex.: finance) e o mantém ao recarregar a página (sessionStorage).
+  const saved = (() => { try { return JSON.parse(sessionStorage.getItem('qa-dashboard-states') || '{}'); } catch (e) { return {}; } })();
+  Object.assign(state, saved);
+  const saveState = args => {
+    state[args.requested_area] = args.requested_payload;
+    saved[args.requested_area] = args.requested_payload;
+    try { sessionStorage.setItem('qa-dashboard-states', JSON.stringify(saved)); } catch (e) {}
+    return ok(2);
+  };
   const rpcError = message => Promise.resolve({ data: null, error: { message } });
   const closePayroll = ({ p_month, p_items }) => {
     if (fail() === 'bills-write') return err();
@@ -165,7 +174,7 @@ const stub = `(() => {
   window.supabase = { createClient: () => ({
     auth: { getSession: () => ok({ session }), onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }), signOut: () => ok({}), signInWithOAuth: () => ok({}) },
     from: builder,
-    rpc: (fn, args) => fn === 'create_bill_occurrence' ? createOccurrence(args) : fn === 'close_payroll_month' ? closePayroll(args) : fn === 'reopen_payroll_month' ? reopenPayroll(args) : ok(2),
+    rpc: (fn, args) => fn === 'save_dashboard_state' ? saveState(args) : fn === 'create_bill_occurrence' ? createOccurrence(args) : fn === 'close_payroll_month' ? closePayroll(args) : fn === 'reopen_payroll_month' ? reopenPayroll(args) : ok(2),
     storage: { from: () => ({ createSignedUrl: () => ok({ signedUrl: '#' }), upload: () => ok({}), remove: () => ok({}) }) }
   }) };
 })();`;
