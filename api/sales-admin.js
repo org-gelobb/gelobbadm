@@ -32,6 +32,7 @@ const {
   handleFailure
 } = require('./_lib/sales');
 const { buildCashflow, DEFAULT_RECEIVABLE_DAYS } = require('./_lib/cashflow');
+const { recordAudit, diffFields } = require('./_lib/audit');
 
 
 function readTokenClaims(token) {
@@ -70,6 +71,7 @@ async function requireUser(request, client, area) {
   return {
     id: profile.user_id,
     isAdmin: profile.is_admin,
+    email: profile.email || authData.user.email || '',
     name: String(profile.full_name || profile.username || profile.email || '').trim().slice(0, 80)
   };
 }
@@ -346,6 +348,11 @@ function parsePerson(body, partial) {
   return fields;
 }
 
+// Campos do cadastro que vão para o histórico (sem nada que não seja da pessoa).
+function personSnapshot(person) {
+  return { name: person.name, document: person.document, email: person.email, phone: person.phone, birth_date: person.birth_date, archived: person.archived };
+}
+
 function publicPerson(person, access) {
   return {
     id: person.id,
@@ -405,54 +412,66 @@ async function personHasContracts(client, personId) {
 
 // Desativa o acesso da pessoa ao app e derruba as sessões abertas.
 async function deactivateAccessOf(client, personId) {
-  const { data, error } = await client.from('sales_employees').select('id, session_version').eq('person_id', personId).maybeSingle();
+  const { data, error } = await client.from('sales_employees').select('id, session_version, active').eq('person_id', personId).maybeSingle();
   if (error) throw error;
-  if (!data) return;
+  if (!data) return false;
   const { error: updateError } = await client
     .from('sales_employees')
     .update({ active: false, session_version: data.session_version + 1 })
     .eq('id', data.id);
   if (updateError) throw updateError;
+  // Só conta como alteração se o acesso estava ativo.
+  return data.active !== false;
 }
 
 const actions = {
-  async createPerson(client, body) {
+  async createPerson(client, body, user) {
     const fields = parsePerson(body, false);
     const { data, error } = await client.from('people').insert(fields).select(PERSON_COLUMNS).single();
     if (duplicateKey(error)) throw new PublicError(409, 'Já existe uma pessoa com este CPF/CNPJ.');
     if (error) throw error;
+    await recordAudit(client, user, { entityType: 'person', entityId: data.id, personId: data.id, label: data.name, action: 'create', after: personSnapshot(data) });
     return { status: 201, body: { person: publicPerson(data, null) } };
   },
 
-  async updatePerson(client, body) {
+  async updatePerson(client, body, user) {
     const person = await getPerson(client, body.id);
     const fields = parsePerson(body, true);
     if (!Object.keys(fields).length) throw new PublicError(400, 'Nada para alterar.');
     const { error } = await client.from('people').update(fields).eq('id', person.id);
     if (duplicateKey(error)) throw new PublicError(409, 'Já existe uma pessoa com este CPF/CNPJ.');
     if (error) throw error;
+    const changes = diffFields(person, { ...person, ...fields }, ['name', 'document', 'email', 'phone', 'birth_date']);
+    await recordAudit(client, user, changes.map(change => ({
+      entityType: 'person', entityId: person.id, personId: person.id, label: fields.name || person.name, field: change.field, before: change.before, after: change.after
+    })));
     return { status: 200, body: { person: await personWithAccess(client, person.id) } };
   },
 
   // Arquivar tira a pessoa das listas, preserva contratos, ponto, pagamentos e vendas e desativa o acesso ao app.
-  async archivePerson(client, body) {
+  async archivePerson(client, body, user) {
     const person = await getPerson(client, body.id);
     const { error } = await client.from('people').update({ archived: true }).eq('id', person.id);
     if (error) throw error;
-    await deactivateAccessOf(client, person.id);
+    const deactivated = await deactivateAccessOf(client, person.id);
+    await recordAudit(client, user, [
+      !person.archived && { entityType: 'person', entityId: person.id, personId: person.id, label: person.name, field: 'archived', before: person.archived, after: true },
+      deactivated && { entityType: 'app_access', entityId: person.id, personId: person.id, label: person.name, field: 'active', before: true, after: false, meta: { reason: 'pessoa arquivada' } }
+    ]);
     return { status: 200, body: { person: await personWithAccess(client, person.id) } };
   },
 
   // Desarquivar não reativa o acesso ao app: isso é decisão do administrador.
-  async unarchivePerson(client, body) {
+  async unarchivePerson(client, body, user) {
     const person = await getPerson(client, body.id);
     const { error } = await client.from('people').update({ archived: false }).eq('id', person.id);
     if (error) throw error;
+    if (person.archived) await recordAudit(client, user, { entityType: 'person', entityId: person.id, personId: person.id, label: person.name, field: 'archived', before: person.archived, after: false });
     return { status: 200, body: { person: await personWithAccess(client, person.id) } };
   },
 
   // Exclusão definitiva só para cadastro feito por engano: sem contrato e sem vendas.
-  async deletePerson(client, body) {
+  async deletePerson(client, body, user) {
     const person = await getPerson(client, body.id);
     if (await personHasContracts(client, person.id)) {
       throw new PublicError(409, 'Esta pessoa tem contratos. Arquive em vez de excluir.');
@@ -469,6 +488,7 @@ const actions = {
     }
     const { error } = await client.from('people').delete().eq('id', person.id);
     if (error) throw error;
+    await recordAudit(client, user, { entityType: 'person', entityId: person.id, personId: person.id, label: person.name, action: 'delete', before: personSnapshot(person) });
     return { status: 200, body: { deleted: true } };
   },
 
@@ -481,6 +501,7 @@ const actions = {
     const { error } = await client.from('sales_employees').insert({ person_id: person.id, pin_hash: hashPin(body.pin) });
     if (duplicateKey(error)) throw new PublicError(409, 'Esta pessoa já tem acesso ao app. Use "Redefinir PIN".');
     if (error) throw error;
+    await recordAudit(client, user, { entityType: 'app_access', entityId: person.id, personId: person.id, label: person.name, action: 'create', after: { active: true } });
     return { status: 201, body: { person: await personWithAccess(client, person.id) } };
   },
 
@@ -488,7 +509,7 @@ const actions = {
     if (!user.isAdmin) throw new PublicError(403, 'Somente administradores gerenciam o acesso ao app.');
     if (typeof body.id !== 'string' || !uuidPattern.test(body.id)) throw new PublicError(400, 'Acesso inválido.');
     const { data: current, error: readError } = await client
-      .from('sales_employees').select('id, person_id, session_version').eq('id', body.id).maybeSingle();
+      .from('sales_employees').select('id, person_id, session_version, active').eq('id', body.id).maybeSingle();
     if (readError) throw readError;
     if (!current) throw new PublicError(404, 'Acesso não encontrado.');
 
@@ -515,6 +536,13 @@ const actions = {
 
     const { error } = await client.from('sales_employees').update(update).eq('id', body.id);
     if (error) throw error;
+    const accessPerson = await getPerson(client, current.person_id);
+    const accessBase = { entityType: 'app_access', entityId: current.person_id, personId: current.person_id, label: accessPerson.name };
+    await recordAudit(client, user, [
+      // O PIN nunca vai para o histórico, só o fato de ter sido redefinido.
+      body.pin !== undefined && { ...accessBase, field: 'pin', before: null, after: 'redefinido' },
+      body.active !== undefined && body.active !== current.active && { ...accessBase, field: 'active', before: current.active, after: body.active }
+    ]);
     return { status: 200, body: { person: await personWithAccess(client, current.person_id) } };
   },
 

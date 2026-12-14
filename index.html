@@ -93,6 +93,10 @@
               <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="9" cy="8" r="3" stroke="currentColor" stroke-width="1.7"/><path d="M3.5 19a5.5 5.5 0 0 1 11 0M16 11l2 2 3.5-4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
               Usuários e permissões
             </button>
+            <button class="profile-menu-item" id="profileMenuAudit" type="button" hidden>
+              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.7"/><path d="M12 7.5V12l3 1.8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              Histórico de alterações
+            </button>
             <button class="profile-menu-item" id="profileMenuSettings" type="button" hidden>
               <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="16" cy="7" r="2" stroke="currentColor" stroke-width="1.7"/><circle cx="8" cy="17" r="2" stroke="currentColor" stroke-width="1.7"/></svg>
               Configurações
@@ -1046,6 +1050,35 @@
       </section>
     </section>
 
+    <section class="bills-page" id="auditPage" aria-labelledby="auditHeading" hidden>
+      <div class="sales-app-heading">
+        <div class="contracts-heading">
+          <h1 id="auditHeading" tabindex="-1">Histórico de alterações</h1>
+          <p>Quem mudou contratos, valores, ponto, pessoas e a folha, com o valor antes e depois. O registro começa em <strong id="auditStartDate">—</strong>; o que mudou antes disso não foi guardado.</p>
+        </div>
+      </div>
+      <section class="card contract-panel" id="auditPanel">
+        <div class="contract-panel-heading">
+          <div><h2>Alterações registradas</h2><p>Filtre por pessoa, tipo, usuário e período.</p></div>
+          <span class="contract-count" id="auditCount">0 alterações</span>
+        </div>
+        <form class="audit-filters" id="auditFilters" novalidate>
+          <label class="filter-field"><span>Pessoa</span><select id="auditPerson"><option value="">Todas</option></select></label>
+          <label class="filter-field"><span>Tipo</span><select id="auditType"><option value="">Todos</option></select></label>
+          <label class="filter-field"><span>Usuário (e-mail)</span><input id="auditActor" type="search" autocomplete="off" placeholder="Qualquer usuário"></label>
+          <label class="filter-field"><span>De</span><input id="auditFrom" type="date"></label>
+          <label class="filter-field"><span>Até</span><input id="auditTo" type="date"></label>
+          <div class="audit-filter-actions">
+            <button class="button button-primary" id="auditApply" type="submit">Filtrar</button>
+            <button class="button" id="auditClear" type="button">Limpar</button>
+          </div>
+        </form>
+        <p class="account-status" id="auditStatus" role="status" aria-live="polite"></p>
+        <div class="audit-list" id="auditList"></div>
+        <div><button class="button" id="auditMore" type="button" hidden>Carregar mais</button></div>
+      </section>
+    </section>
+
     <section class="bills-page profit-page" id="profitPage" aria-labelledby="profitHeading" hidden>
       <div class="sales-app-heading">
         <div class="contracts-heading">
@@ -1494,6 +1527,10 @@
           Anexar folha finalizada
         </button>
         <input class="timesheet-file-input" id="timesheetAttachmentInput" type="file" accept=".pdf,.doc,.docx,.png,.jpg,.jpeg">
+        <button class="button" id="timesheetHistoryButton" type="button" aria-label="Ver histórico de alterações desta folha de ponto" title="Ver histórico de alterações desta folha de ponto">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.7"/><path d="M12 7.5V12l3 1.8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          Histórico
+        </button>
       </div>
       <div class="timesheet-empty" id="timesheetEmpty" role="status">Não há colaboradores com contrato vigente neste mês.</div>
       <section class="card timesheet-sheet" id="timesheetSheet" aria-labelledby="timesheetEmployeeHeading" hidden>
@@ -1592,6 +1629,18 @@
         <div class="contract-dialog-footer">
           <button class="button" id="payrollCloseCancel" type="button">Cancelar</button>
           <button class="button button-primary" id="payrollCloseConfirm" type="button">Fechar folha</button>
+        </div>
+      </div>
+    </dialog>
+    <dialog class="contract-dialog audit-dialog" id="auditDialog" aria-labelledby="auditDialogHeading">
+      <div class="contract-dialog-content">
+        <h2 class="contract-dialog-heading" id="auditDialogHeading">Histórico</h2>
+        <p class="contract-dialog-description" id="auditDialogSub"></p>
+        <p class="account-status" id="auditDialogStatus" role="status" aria-live="polite"></p>
+        <div class="audit-list" id="auditDialogList"></div>
+        <div class="contract-dialog-footer">
+          <button class="button" id="auditDialogMore" type="button" hidden>Carregar mais</button>
+          <button class="button button-primary" id="auditDialogClose" type="button">Fechar</button>
         </div>
       </div>
     </dialog>
@@ -1734,38 +1783,38 @@
           </div>
         </form>
       </section>
-      <dialog class="contract-dialog" id="terminateContractDialog" aria-labelledby="terminateContractHeading">
-        <div class="contract-dialog-content">
-          <h2 class="contract-dialog-heading" id="terminateContractHeading">Encerrar contrato</h2>
-          <p class="contract-dialog-description" id="terminateContractDescription"></p>
-          <form id="terminationForm" novalidate>
-            <div class="contract-subtabs" role="tablist" aria-label="Encerramento do contrato">
-              <button class="contract-subtab" id="terminationReasonTab" type="button" role="tab" aria-selected="true" aria-controls="terminationReasonPanel" data-termination-tab="reason">Justificativa</button>
-              <button class="contract-subtab" id="terminationFilesTab" type="button" role="tab" aria-selected="false" aria-controls="terminationFilesPanel" data-termination-tab="files">Anexos</button>
-            </div>
-            <section class="contract-form-panel" id="terminationReasonPanel" role="tabpanel" aria-labelledby="terminationReasonTab" data-termination-panel="reason">
-              <label class="contract-field" for="terminationReason">Justificativa do encerramento (obrigatória)
-                <textarea id="terminationReason" required placeholder="Descreva o motivo do encerramento"></textarea>
-              </label>
-            </section>
-            <section class="contract-form-panel" id="terminationFilesPanel" role="tabpanel" aria-labelledby="terminationFilesTab" data-termination-panel="files" hidden>
-              <div class="contract-upload">
-                <p>Anexe documentos relacionados ao encerramento, se houver.</p>
-                <label class="contract-field" for="terminationFiles">Anexar documentos (PDF, Word ou imagem)
-                  <input id="terminationFiles" type="file" accept=".pdf,.doc,.docx,.png,.jpg,.jpeg" multiple>
-                </label>
-                <div class="contract-file-list" id="terminationFileList" aria-live="polite"></div>
-              </div>
-            </section>
-            <div class="contract-form-status" id="terminationFormStatus" role="status" aria-live="polite"></div>
-            <div class="contract-dialog-footer">
-              <button class="button" id="cancelTerminationButton" type="button">Cancelar</button>
-              <button class="button button-primary" type="submit">Confirmar encerramento</button>
-            </div>
-          </form>
-        </div>
-      </dialog>
     </section>
+    <dialog class="contract-dialog" id="terminateContractDialog" aria-labelledby="terminateContractHeading">
+      <div class="contract-dialog-content">
+        <h2 class="contract-dialog-heading" id="terminateContractHeading">Encerrar contrato</h2>
+        <p class="contract-dialog-description" id="terminateContractDescription"></p>
+        <form id="terminationForm" novalidate>
+          <div class="contract-subtabs" role="tablist" aria-label="Encerramento do contrato">
+            <button class="contract-subtab" id="terminationReasonTab" type="button" role="tab" aria-selected="true" aria-controls="terminationReasonPanel" data-termination-tab="reason">Justificativa</button>
+            <button class="contract-subtab" id="terminationFilesTab" type="button" role="tab" aria-selected="false" aria-controls="terminationFilesPanel" data-termination-tab="files">Anexos</button>
+          </div>
+          <section class="contract-form-panel" id="terminationReasonPanel" role="tabpanel" aria-labelledby="terminationReasonTab" data-termination-panel="reason">
+            <label class="contract-field" for="terminationReason">Justificativa do encerramento (obrigatória)
+              <textarea id="terminationReason" required placeholder="Descreva o motivo do encerramento"></textarea>
+            </label>
+          </section>
+          <section class="contract-form-panel" id="terminationFilesPanel" role="tabpanel" aria-labelledby="terminationFilesTab" data-termination-panel="files" hidden>
+            <div class="contract-upload">
+              <p>Anexe documentos relacionados ao encerramento, se houver.</p>
+              <label class="contract-field" for="terminationFiles">Anexar documentos (PDF, Word ou imagem)
+                <input id="terminationFiles" type="file" accept=".pdf,.doc,.docx,.png,.jpg,.jpeg" multiple>
+              </label>
+              <div class="contract-file-list" id="terminationFileList" aria-live="polite"></div>
+            </div>
+          </section>
+          <div class="contract-form-status" id="terminationFormStatus" role="status" aria-live="polite"></div>
+          <div class="contract-dialog-footer">
+            <button class="button" id="cancelTerminationButton" type="button">Cancelar</button>
+            <button class="button button-primary" type="submit">Confirmar encerramento</button>
+          </div>
+        </form>
+      </div>
+    </dialog>
       </div>
     </div>
     <div class="drop-overlay" id="dropOverlay">Solte a planilha para importar</div>

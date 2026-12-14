@@ -1,4 +1,5 @@
 const { createClient } = require('@supabase/supabase-js');
+const { recordAudit } = require('./_lib/audit');
 
 const permissionKeys = ['finance', 'invoice', 'people', 'suppliers'];
 const profileColumns = 'user_id, email, username, is_admin, permissions, full_name, birth_date, profile_photo_path';
@@ -85,6 +86,10 @@ async function getAdminContext(request, response, clients) {
   return { user: authData.user, profile };
 }
 
+function auditActor(context) {
+  return { id: context.user.id, email: context.user.email || '' };
+}
+
 function parsePermissions(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const permissions = {};
@@ -107,7 +112,7 @@ async function getEditableTarget(response, clients, context, userId) {
   }
   const { data: target, error } = await clients.adminClient
     .from('user_profiles')
-    .select('user_id, is_admin, permissions')
+    .select('user_id, is_admin, permissions, email, username')
     .eq('user_id', userId)
     .maybeSingle();
   if (error) throw error;
@@ -213,6 +218,10 @@ module.exports = async function handler(request, response) {
         throw profileError;
       }
 
+      await recordAudit(clients.adminClient, auditActor(context), {
+        entityType: 'user', entityId: created.user.id, label: username, action: 'create',
+        after: { email, username, permissions }, meta: { email }
+      });
       response.status(201).json({ user: profile });
       return;
     }
@@ -237,6 +246,13 @@ module.exports = async function handler(request, response) {
         .select('user_id, permissions')
         .single();
       if (error) throw error;
+      const before = Boolean(target.permissions && target.permissions[body.area]);
+      if (before !== body.allowed) {
+        await recordAudit(clients.adminClient, auditActor(context), {
+          entityType: 'user', entityId: target.user_id, label: target.username || target.email || '',
+          field: `permissions.${body.area}`, before, after: body.allowed, meta: { email: target.email }
+        });
+      }
       response.status(200).json({ user });
       return;
     }
@@ -250,6 +266,10 @@ module.exports = async function handler(request, response) {
       }
       throw deleteError;
     }
+    await recordAudit(clients.adminClient, auditActor(context), {
+      entityType: 'user', entityId: target.user_id, label: target.username || target.email || '', action: 'delete',
+      before: { email: target.email, username: target.username, permissions: target.permissions }, meta: { email: target.email }
+    });
     response.status(200).json({ deleted: true });
   } catch (error) {
     console.error('User management request failed:', step, error);

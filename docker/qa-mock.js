@@ -39,7 +39,7 @@ const people = {
   contracts: [wk(1, 'active', 'CLT', 0, 'Motorista entregador', 2400, 'monthly'), wk(2, 'active', 'Diarista', 1, 'Auxiliar de produção', 120, 'daily'), wk(3, 'suspended', 'CLT', 2, 'Ajudante', 1900, 'monthly'), wk(4, 'ended', 'PJ', 3, 'Atendimento', 2100, 'monthly'),
     { ...wk(5, 'active', 'CLT', 4, 'Auxiliar de expedição', 1800, 'monthly'), paymentSchedule: 'advance-20-5', advancePercent: 40 },
     { ...wk(6, 'active', 'CLT', 5, 'Conferente', 2000.01, 'monthly'), paymentSchedule: 'advance-20-5' }],
-  timesheets: [['2026-12:c1', { attendance: { '2026-12-01': 'present', '2026-12-02': 'present', '2026-12-03': 'absent' }, attachment: null }]]
+  timesheets: [['c1|2026-12', { attendance: { '2026-12-01': 'present', '2026-12-02': 'present', '2026-12-03': 'absent' }, attachment: null }]]
 };
 const suppliers = { contracts: [1, 2].map(i => ({ id: `s${i}`, status: 'active', natureLabel: 'Fornecimento', startDate: '2026-02-01', endDate: '', amount: 4800 * i, compensationType: 'monthly', paymentSchedule: 'monthly', workload: '', paymentFrequencyLabel: 'Mensal', notes: '', party: { name: i === 1 ? 'Água Pura Distribuidora Ltda' : 'Embalagens Paulista S.A.', document: '00.000.000/0001-00', contact: 'Carla', phone: '(11) 3000-0000', email: 'contato@example.invalid', service: i === 1 ? 'Água filtrada' : 'Sacos plásticos' }, files: [] })) };
 const states = { finance: { datasets: { expenses, sales: [] }, salesSources: sources }, people, suppliers };
@@ -72,6 +72,7 @@ const users = [{ ...profile }, { user_id: 'u2', email: 'financeiro@example.inval
 const sales = rows.slice(0, 24).map((r, i) => ({ id: `v${i}`, saleDate: iso(2026, today.getMonth() + 1, (i % 27) + 1), sellerName: pick(['Marcos', 'Juliana', 'João M.'], i), address: r[1], iceQty: 2 + i % 6, iceUnit: 10, waterQty: i % 3 ? 0 : 2, waterUnit: 15, total: r[2], payment: r[4], sheetStatus: i % 9 === 4 ? 'error' : i % 7 === 3 ? 'pending' : 'synced', sheetTab: 'SAÍDA - DEZ26' }));
 
 const stub = `(() => {
+  const peopleNames = ${JSON.stringify(Object.fromEntries(peopleDb.map(person => [person.id, person.name])))};
   const state = ${JSON.stringify(states)}, bills = ${JSON.stringify(bills)}, series = ${JSON.stringify(series)}, profile = ${JSON.stringify(profile)};
   const session = { access_token: ${JSON.stringify(token)}, user: { id: 'u-admin', email: profile.email } };
   const ok = data => Promise.resolve({ data, error: null });
@@ -100,7 +101,8 @@ const stub = `(() => {
     const q = { filters: [] };
     const done = () => {
       if (name === 'user_profiles') return ok(profile);
-      if (name === 'dashboard_states') return ok(q.area && state[q.area] ? { payload: state[q.area], version: 1 } : null);
+      if (name === 'audit_log') return auditQuery(q);
+      if (name === 'dashboard_states') return ok(q.area && state[q.area] ? { payload: JSON.parse(JSON.stringify(state[q.area])), version: 1 } : null);
       if (name === 'bill_reminders') {
         if (fail() === 'bills-load' && !q.op) return err();
         if (fail() === 'bills-write' && q.op) return err();
@@ -119,6 +121,10 @@ const stub = `(() => {
       if (key === 'then') return (res, rej) => done().then(res, rej);
       if (key === 'eq') return (col, val) => { if (col === 'area') q.area = val; q.filters.push([col, 'eq', val]); return chain; };
       if (key === 'gte') return (col, val) => { q.filters.push([col, 'gte', val]); return chain; };
+      if (key === 'lte') return (col, val) => { q.filters.push([col, 'lte', val]); return chain; };
+      if (key === 'ilike') return (col, val) => { q.filters.push([col, 'ilike', val]); return chain; };
+      if (key === 'order') return (col, opts) => { (q.orders = q.orders || []).push([col, !opts || opts.ascending !== false]); return chain; };
+      if (key === 'range') return (from, to) => { q.range = [from, to]; return chain; };
       if (key === 'select') return cols => { q.columns = cols; return chain; };
       if (key === 'insert' || key === 'update') return payload => { q.op = key; q.payload = payload; return chain; };
       if (key === 'delete') return () => { q.op = 'delete'; return chain; };
@@ -139,11 +145,78 @@ const stub = `(() => {
     return ok({ ...row });
   };
   // Mesmas regras de close_payroll_month / reopen_payroll_month (supabase/migrations/20261214120000_payroll_close.sql).
+
+  // Histórico de alterações (audit_log): mesma regra de supabase/migrations/20261215120000_audit_log.sql,
+  // em memória (sessionStorage). A lógica de verdade é testada contra um Postgres, não aqui.
+  const auditAdminTypes = ['app_access', 'user'];
+  const seedAudit = () => {
+    const ago = hours => new Date(Date.now() - hours * 36e5).toISOString();
+    const base = { actor_id: 'u-admin', actor_email: 'amanda@example.invalid', area: 'people', action: 'update', field: null, before: null, after: null, person_id: null, label: '', meta: {} };
+    const rows = [
+      { ...base, created_at: ago(720), actor_email: '', action: 'create', entity_type: 'audit', entity_id: 'start', label: 'Início do registro de alterações', batch_id: 'seed-0' },
+      { ...base, created_at: ago(30), entity_type: 'person', entity_id: Object.keys(peopleNames)[0], person_id: Object.keys(peopleNames)[0], label: Object.values(peopleNames)[0], field: 'phone', before: '(11) 90000-0000', after: '(11) 90000-0001', batch_id: 'seed-1' },
+      { ...base, created_at: ago(20), entity_type: 'app_access', entity_id: Object.keys(peopleNames)[1], person_id: Object.keys(peopleNames)[1], label: Object.values(peopleNames)[1], field: 'pin', after: 'redefinido', batch_id: 'seed-2' },
+      { ...base, created_at: ago(10), entity_type: 'user', entity_id: 'u3', label: 'RH', field: 'permissions.people', before: false, after: true, batch_id: 'seed-3', meta: { email: 'rh@example.invalid' } }
+    ];
+    return rows.map((row, index) => ({ id: index + 1, ...row }));
+  };
+  const auditRows = (() => { try { return JSON.parse(sessionStorage.getItem('qa-audit') || 'null') || seedAudit(); } catch (e) { return seedAudit(); } })();
+  const pushAudit = rows => {
+    const batch = 'b' + Date.now() + Math.random().toString(36).slice(2, 6);
+    rows.forEach(row => auditRows.push({ id: auditRows.length + 1, created_at: new Date().toISOString(), actor_id: 'u-admin', actor_email: profile.email, area: 'people', action: 'update', field: null, before: null, after: null, person_id: null, label: '', meta: {}, batch_id: batch, ...row }));
+    try { sessionStorage.setItem('qa-audit', JSON.stringify(auditRows)); } catch (e) {}
+  };
+  const norm = value => (value === undefined || value === null) ? null : value;
+  const sameValue = (a, b) => JSON.stringify(norm(a)) === JSON.stringify(norm(b));
+  const recordPeopleAudit = (previous, next) => {
+    const rows = [];
+    const oldContracts = new Map(((previous && previous.contracts) || []).map(item => [item.id, item]));
+    const newContracts = new Map(((next && next.contracts) || []).map(item => [item.id, item]));
+    const nameOf = id => peopleNames[id] || '';
+    newContracts.forEach((contract, id) => {
+      const before = oldContracts.get(id);
+      if (!before) { rows.push({ entity_type: 'contract', entity_id: id, action: 'create', after: contract, person_id: contract.personId, label: nameOf(contract.personId), meta: { contract_id: id } }); return; }
+      new Set([...Object.keys(before), ...Object.keys(contract)]).forEach(key => {
+        if (!sameValue(before[key], contract[key])) rows.push({ entity_type: 'contract', entity_id: id, field: key, before: norm(before[key]), after: norm(contract[key]), person_id: contract.personId, label: nameOf(contract.personId), meta: { contract_id: id } });
+      });
+    });
+    oldContracts.forEach((contract, id) => { if (!newContracts.has(id)) rows.push({ entity_type: 'contract', entity_id: id, action: 'delete', before: contract, person_id: contract.personId, label: nameOf(contract.personId), meta: { contract_id: id } }); });
+    const oldSheets = new Map(((previous && previous.timesheets) || []));
+    const newSheets = new Map(((next && next.timesheets) || []));
+    const personOf = contractId => { const contract = newContracts.get(contractId) || oldContracts.get(contractId); return contract ? contract.personId : null; };
+    new Set([...oldSheets.keys(), ...newSheets.keys()]).forEach(key => {
+      const [contractId, month] = key.split('|');
+      const before = oldSheets.get(key) || {}, after = newSheets.get(key) || {};
+      const base = { entity_type: 'timesheet', entity_id: key, person_id: personOf(contractId), label: nameOf(personOf(contractId)), meta: { contract_id: contractId, month } };
+      const oldDays = before.attendance || {}, newDays = after.attendance || {};
+      new Set([...Object.keys(oldDays), ...Object.keys(newDays)]).forEach(day => {
+        if (!sameValue(oldDays[day], newDays[day])) rows.push({ ...base, field: day, before: norm(oldDays[day]), after: norm(newDays[day]) });
+      });
+      if (!sameValue(before.attachment, after.attachment)) rows.push({ ...base, field: 'attachment', before: norm(before.attachment), after: norm(after.attachment) });
+    });
+    if (rows.length) pushAudit(rows);
+  };
+  const auditQuery = q => {
+    let rows = auditRows.filter(row => q.filters.every(([col, op, val]) => {
+      if (op === 'eq') return row[col] === val;
+      if (op === 'gte') return row[col] >= val;
+      if (op === 'lte') return row[col] <= val;
+      if (op === 'ilike') return String(row[col] || '').toLowerCase().includes(String(val).replace(/^%|%$/g, '').replace(/\\\\([\\\\%_])/g, '$1').toLowerCase());
+      return true;
+    }));
+    // Mesma regra de leitura do banco: tipos de administrador só para o administrador.
+    if (!profile.is_admin) rows = rows.filter(row => !auditAdminTypes.includes(row.entity_type));
+    (q.orders || []).slice().reverse().forEach(([col, asc]) => { rows = rows.slice().sort((a, b) => (a[col] < b[col] ? -1 : a[col] > b[col] ? 1 : 0) * (asc ? 1 : -1)); });
+    if (q.range) rows = rows.slice(q.range[0], q.range[1] + 1);
+    if (fail() === 'audit-load') return err();
+    return ok(rows.map(row => ({ ...row })));
+  };
   // Grava o estado de uma área (ex.: finance) e o mantém ao recarregar a página (sessionStorage).
   const saved = (() => { try { return JSON.parse(sessionStorage.getItem('qa-dashboard-states') || '{}'); } catch (e) { return {}; } })();
   Object.assign(state, saved);
   const saveState = args => {
-    state[args.requested_area] = args.requested_payload;
+    if (args.requested_area === 'people') recordPeopleAudit(state.people, args.requested_payload);
+    state[args.requested_area] = JSON.parse(JSON.stringify(args.requested_payload));
     saved[args.requested_area] = args.requested_payload;
     try { sessionStorage.setItem('qa-dashboard-states', JSON.stringify(saved)); } catch (e) {}
     return ok(2);
@@ -162,6 +235,7 @@ const stub = `(() => {
     }
     const created = p_items.map(item => ({ id: newId('b'), title: item.title, amount: item.amount, due_date: item.due_date, paid_at: null, paid_on: null, paid_amount: null, series_id: null, occurrence: null, kind: 'payroll', payroll_contract_id: item.contract_id, payroll_month: month, payroll_part: item.part }));
     created.forEach(row => bills.push(row));
+    pushAudit([{ entity_type: 'payroll', entity_id: month.slice(0, 7), field: 'status', before: 'aberta', after: 'fechada', label: 'Folha ' + month.slice(5, 7) + '/' + month.slice(0, 4), meta: { month: month.slice(0, 7), total: p_items.reduce((sum, item) => sum + item.amount, 0), items: p_items.length } }]);
     return ok(created.map(row => ({ ...row })));
   };
   const reopenPayroll = ({ p_month }) => {
@@ -169,6 +243,7 @@ const stub = `(() => {
     const hit = bills.filter(row => row.kind === 'payroll' && row.payroll_month === month);
     if (hit.some(row => row.paid_at)) return rpcError('Há contas da folha já pagas. Desfaça os pagamentos antes de reabrir o mês.');
     hit.forEach(row => bills.splice(bills.indexOf(row), 1));
+    if (hit.length) pushAudit([{ entity_type: 'payroll', entity_id: month.slice(0, 7), field: 'status', before: 'fechada', after: 'aberta', label: 'Folha ' + month.slice(5, 7) + '/' + month.slice(0, 4), meta: { month: month.slice(0, 7), total: hit.reduce((sum, row) => sum + row.amount, 0), items: hit.length } }]);
     return ok(hit.length);
   };
   window.supabase = { createClient: () => ({

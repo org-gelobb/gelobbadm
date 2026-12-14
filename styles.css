@@ -1206,3 +1206,15 @@ label.button:focus-within { outline: 2px solid var(--marinho); outline-offset: 2
 .bills-dialog-form .bills-form-error.is-error { color: var(--red); }
 .bills-dialog-form .bills-form-error.is-warning { color: var(--amber); }
 .bills-dialog-form .button { min-height: 40px; }
+
+/* Histórico de alterações */
+.audit-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; align-items: end; margin-bottom: 12px; }
+.audit-filters .filter-field input, .audit-filters .filter-field select { width: 100%; min-width: 0; }
+.audit-filter-actions { display: flex; gap: 8px; }
+.audit-list { display: grid; gap: 10px; margin-bottom: 12px; }
+.audit-entry { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; background: var(--surface); }
+.audit-entry-head { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: baseline; font-size: .86rem; color: var(--muted); margin-bottom: 6px; }
+.audit-entry-head time { font-weight: 700; color: inherit; }
+.audit-entry-lines { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; font-size: .95rem; overflow-wrap: anywhere; }
+.audit-tag { display: inline-block; font-size: .74rem; font-weight: 700; padding: 1px 8px; border-radius: 999px; background: var(--gelo); color: var(--ink); }
+.audit-dialog .audit-list { max-height: 60vh; overflow-y: auto; }
