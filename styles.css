@@ -1198,3 +1198,7 @@ label.button:focus-within { outline: 2px solid var(--marinho); outline-offset: 2
 @media (max-width: 760px) {
   .cashflow-setup, .cashflow-kpis { grid-template-columns: minmax(0, 1fr); }
 }
+.expense-row-flag { color: var(--amber); font-weight: 700; margin-top: 2px; }
+.expense-dup-actions { flex-direction: column; align-items: stretch; margin-top: 6px; max-width: 220px; white-space: normal; }
+.expense-dup-actions button { white-space: normal; text-align: left; height: auto; min-height: 40px; }
+.bills-form-error.is-warning { color: var(--amber); }

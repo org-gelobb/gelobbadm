@@ -278,6 +278,9 @@
   let expenseOverrides = {};
   // Meta de margem do Lucro mensal (fração, ex.: 0,15 = 15%); uma só para todos os meses. null = sem meta.
   let marginTarget = null;
+  // Conta paga (id do aviso) → id da despesa lançada que representa o mesmo pagamento. Valor '' = "não é duplicada".
+  // A lançada fica no Lucro e a conta derivada some (ver derivedExpenses).
+  let billLinks = {};
   let expenseParcels = [];
   let expenseLinkedBills = new Set();
   let expenseParcelsError = '';
@@ -368,6 +371,7 @@
         expenseCategories,
         expenseOverrides,
         marginTarget,
+        billLinks,
         // Formato compacto: cada planilha pode ter milhares de vendas.
         salesSources: salesSources.map(({ id, name, addedAt, entries }) => ({
           id,
@@ -458,6 +462,7 @@
         ? canonicalExpenseCategories(data.payload.expenseCategories.filter(item => typeof item === 'string' && item.trim()))
         : [...DEFAULT_EXPENSE_CATEGORIES];
       expenseOverrides = data.payload.expenseOverrides && typeof data.payload.expenseOverrides === 'object' ? data.payload.expenseOverrides : {};
+      billLinks = data.payload.billLinks && typeof data.payload.billLinks === 'object' ? data.payload.billLinks : {};
       marginTarget = Number.isFinite(data.payload.marginTarget) && data.payload.marginTarget >= 0.001 && data.payload.marginTarget <= 0.999 ? data.payload.marginTarget : null;
       salesSources = (data.payload.salesSources || []).map(source => ({
         id: source.id,
@@ -3013,6 +3018,7 @@
   let billsLoaded = false;
   let editingBillId = null;
   let payingBillId = null;
+  let payingValueConfirmed = false;
   let billFocusReturn = null; // { id, action }: botão que abriu o formulário, para devolver o foco.
   let billSeries = [];
   let recurrenceAvailable = true;
@@ -4178,7 +4184,9 @@
     billsPage.payForm.reset();
     clearInvalid(billsPage.payForm);
     billsPage.payStatus.textContent = '';
+    billsPage.payStatus.classList.remove('is-warning');
     payingBillId = null;
+    payingValueConfirmed = false;
   }
 
   function openBillEditor(bill) {
@@ -4218,6 +4226,7 @@
       .filter(Boolean).join(' · ');
     billsPage.payDate.value = localIsoDate();
     billsPage.payAmount.value = formatMoneyInput(bill.amount);
+    payingValueConfirmed = false;
     setBillsActionStatus('');
     renderBillsTable();
     billsPage.payForm.hidden = false;
@@ -4321,6 +4330,11 @@
         saved = data;
       }
       replaceBill(saved);
+      if (bill && bill.paid_at) {
+        // Data ou valor pago mudaram: refaz a checagem de duplicidade com os dados novos.
+        await dropBillLink(saved.id);
+        try { await autoLinkBills([saved]); } catch { /* fica como possível duplicada */ }
+      }
       if (bill && !isPayrollBill(bill)) await saveBillRepeat(saved, repeat, draft);
       await ensureSeriesOccurrences();
       closeBillEditor();
@@ -4391,7 +4405,17 @@
     clearInvalid(billsPage.payForm);
     if (!parseIsoDate(paidOn)) return markInvalid(billsPage.payDate, 'Informe a data do pagamento.', billsPage.payStatus);
     if (Number.isNaN(paidAmount)) return markInvalid(billsPage.payAmount, 'Informe um valor pago válido, como 1.840,50, ou deixe em branco.', billsPage.payStatus);
+    // Conta sem valor e sem valor pago: pede o valor antes; confirmar de novo marca como paga mesmo assim.
+    const noValue = paidAmount === null && (bill.amount === null || bill.amount === undefined);
+    if (noValue && !payingValueConfirmed) {
+      payingValueConfirmed = true;
+      billsPage.payStatus.classList.add('is-warning');
+      billsPage.payStatus.textContent = 'Esta conta não tem valor. Informe o valor pago. Se confirmar assim mesmo, ela entra como R$ 0,00 no Lucro até você informar o valor.';
+      billsPage.payAmount.focus();
+      return;
+    }
     billsPage.paySubmit.disabled = true;
+    billsPage.payStatus.classList.remove('is-warning');
     billsPage.payStatus.textContent = '';
     try {
       const { data, error } = await supabaseClient
@@ -4406,7 +4430,18 @@
       const created = bills.length;
       await ensureSeriesOccurrences();
       renderBills();
-      setBillsActionStatus(`Conta “${data.title}” marcada como paga.${bills.length > created ? ' A próxima conta da repetição foi criada.' : ''}`);
+      // Mesma conta já lançada em Despesas? Liga (uma candidata só) ou avisa que há dúvida.
+      let linkNote = '';
+      let attention = false;
+      try {
+        const result = await autoLinkBills([data]);
+        if (result.linked.length) linkNote = ` Ligada à despesa lançada “${result.linked[0][1].description || 'lançamento'}”: conta uma vez só no Lucro.`;
+        else if (result.ambiguous) { linkNote = ' Atenção: há mais de uma despesa lançada parecida em Despesas. Confira qual é a certa.'; attention = true; }
+        refreshProfitView();
+      } catch {
+        linkNote = ' Não foi possível checar duplicidade com Despesas agora.';
+      }
+      setBillsActionStatus(`Conta “${data.title}” marcada como paga.${bills.length > created ? ' A próxima conta da repetição foi criada.' : ''}${linkNote}`, !attention);
       focusBillReturn();
     } catch (error) {
       billsPage.payStatus.textContent = 'Não foi possível registrar o pagamento. Tente novamente.';
@@ -4451,6 +4486,8 @@
           .single();
         if (error) throw error;
         replaceBill(data);
+        await dropBillLink(bill.id);
+        refreshProfitView();
         setBillsActionStatus(`Pagamento de “${bill.title}” desmarcado. A conta voltou a ficar pendente.`);
       } else if (action === 'delete' && deleteScope === 'following') {
         // Esta e as próximas: apaga as contas da série a partir desta e para a repetição.
@@ -6599,8 +6636,20 @@
         datasets.expenses = previousData;
         throw saveError;
       }
+      // Compara com as contas pagas: par sem dúvida liga sozinho; o resto fica como "possível duplicada".
+      let linkNote = '';
+      try {
+        const { linked } = await autoLinkBills(bills.filter(bill => bill.paid_at), added);
+        if (linked.length) linkNote = `; ${number.format(linked.length)} ligada(s) a contas já pagas (contam uma vez só)`;
+      } catch {
+        linkNote = '; não foi possível ligar às contas pagas agora';
+      }
+      const possible = possibleDuplicates();
+      const stillPossible = added.filter(entry => (possible.byExpense.get(entry.id) || []).length).length;
+      if (stillPossible) linkNote += `; ${number.format(stillPossible)} parece(m) duplicada(s) de contas pagas, confira em Despesas`;
       if (activeModule === 'expenses') syncModule();
-      setInfo(`${number.format(added.length)} despesa(s) importada(s)${parsed.length > added.length ? `; ${number.format(parsed.length - added.length)} já estavam no painel` : ''}.`);
+      refreshProfitView();
+      setInfo(`${number.format(added.length)} despesa(s) importada(s)${parsed.length > added.length ? `; ${number.format(parsed.length - added.length)} já estavam no painel` : ''}${linkNote}.`);
     } catch (error) {
       setError(error instanceof Error ? error.message : 'Ocorreu um erro ao ler a planilha.');
     } finally {
@@ -7209,6 +7258,7 @@
         ? 'As vendas do app e das planilhas anexadas aparecem aqui.'
         : 'Nenhuma despesa ainda. Use “Nova despesa” ou importe a planilha.';
     } else if (!isSales) {
+      duplicateCache = null;
       visible.forEach(entry => renderExpenseRow(entry));
     } else {
       visible.forEach(entry => {
@@ -7613,6 +7663,10 @@
     if (profitState.loading) notices.push('Lendo a planilha do app de vendas… os números podem mudar em instantes.');
     else if (!appSheet.loaded && salesApp.sheetStatus.textContent) notices.push(`As vendas do app não entraram: ${salesApp.sheetStatus.textContent}`);
     if (profitState.targetError) notices.push(profitState.targetError);
+    const noValueBills = bills.filter(bill => bill.paid_at && billPaidAmount(bill) === null && !billLinkedExpense(bill) && billPaidDate(bill).startsWith(key));
+    if (noValueBills.length) {
+      notices.push(`${number.format(noValueBills.length)} ${noValueBills.length === 1 ? 'conta paga está sem valor' : 'contas pagas estão sem valor'} em ${profitMonthLabel(key)} e entra${noValueBills.length === 1 ? '' : 'm'} como R$ 0,00 no lucro (${noValueBills.slice(0, 3).map(bill => bill.title).join(', ')}${noValueBills.length > 3 ? '…' : ''}). Informe o valor em Contas a pagar.`);
+    }
     if (isCurrent) notices.push('Mês em andamento: o resultado ainda vai mudar até o fim do mês.');
     if (item.unknownQty) {
       notices.push(`${number.format(item.unknownQty)} ${item.unknownQty === 1 ? 'venda está' : 'vendas estão'} sem a quantidade de sacos (planilha anexada sem a coluna “Quantidade Gelo”, ou Apps Script da planilha ainda na versão antiga). O custo por saco e o equilíbrio usam só as vendas com quantidade.`);
@@ -7880,7 +7934,8 @@
   };
   const CASHFLOW_ORIGINS = { invoice: 'Nota fiscal', sale: 'Venda á receber', bill: 'Conta a pagar', forecast: 'Conta recorrente prevista', parcel: 'Parcela de nota de entrada' };
 
-  function parseMoneyInput(text) {
+  // Valor obrigatório (vazio = inválido). Não confundir com parseMoneyInput, que aceita campo em branco.
+  function parseRequiredMoney(text) {
     const clean = String(text || '').trim().replace(/R\$\s*/i, '').replace(/\s/g, '');
     if (!clean) return NaN;
     const normalized = clean.includes(',') ? clean.replace(/\./g, '').replace(',', '.') : clean;
@@ -8189,7 +8244,7 @@
       cashflowEl.receivableDays.focus();
       return;
     }
-    const amount = typed ? parseMoneyInput(typed) : null;
+    const amount = typed ? parseRequiredMoney(typed) : null;
     if (typed && !Number.isFinite(amount)) {
       setCashflowStatus('Informe o valor do saldo (pode ser negativo).', false);
       cashflowEl.balanceAmount.focus();
@@ -8310,6 +8365,100 @@
     return bill.paid_at ? serializeDateOnly(new Date(bill.paid_at)) : '';
   }
 
+  // ---------- Conta paga x despesa lançada ----------
+  // Mesmo valor e data a até 3 dias: é o mesmo pagamento lançado duas vezes. Uma só candidata liga sozinho;
+  // com mais de uma (ou nenhuma certeza) fica "possível duplicada" e a pessoa decide.
+  const BILL_MATCH_DAYS = 3;
+  const toCents = value => Math.round(Number(value) * 100);
+
+  function billLinkedExpense(bill) {
+    const id = bill.paid_at ? billLinks[bill.id] : '';
+    return id ? datasets.expenses.find(entry => entry.id === id) || null : null;
+  }
+
+  function billsLinkedTo(expenseId) {
+    return bills.filter(bill => bill.paid_at && billLinks[bill.id] === expenseId);
+  }
+
+  // taken/byCents podem vir prontos (possibleDuplicates calcula uma vez para todas as contas).
+  function billMatchCandidates(bill, taken = null, byCents = null) {
+    if (!bill.paid_at || billLinks[bill.id] === '' || expenseLinkedBills.has(bill.id) || billLinkedExpense(bill)) return [];
+    const amount = billPaidAmount(bill);
+    if (!(amount > 0)) return [];
+    let date;
+    try {
+      date = restoreDashboardDate(billPaidDate(bill));
+    } catch {
+      return [];
+    }
+    taken = taken || new Set(Object.values(billLinks).filter(Boolean));
+    const pool = byCents ? byCents.get(toCents(amount)) || [] : datasets.expenses;
+    const gap = entry => Math.abs(Math.round((entry.date - date) / 864e5));
+    return pool
+      .filter(entry => entry.date instanceof Date && !taken.has(entry.id) && toCents(entry.amount) === toCents(amount) && gap(entry) <= BILL_MATCH_DAYS)
+      .sort((a, b) => gap(a) - gap(b));
+  }
+
+  // Pares ainda sem decisão: { 'bill:ID': [lançadas], lançadaId: [contas] }.
+  function possibleDuplicates() {
+    const byBill = new Map();
+    const byExpense = new Map();
+    const taken = new Set(Object.values(billLinks).filter(Boolean));
+    const byCents = new Map();
+    datasets.expenses.forEach(entry => {
+      const key = toCents(entry.amount);
+      byCents.set(key, [...(byCents.get(key) || []), entry]);
+    });
+    bills.forEach(bill => {
+      const candidates = billMatchCandidates(bill, taken, byCents);
+      if (!candidates.length) return;
+      byBill.set(`bill:${bill.id}`, candidates);
+      candidates.forEach(entry => byExpense.set(entry.id, [...(byExpense.get(entry.id) || []), bill]));
+    });
+    return { byBill, byExpense };
+  }
+
+  // Liga sozinho os pares sem dúvida: a conta tem uma só candidata e essa candidata só serve a essa conta.
+  async function autoLinkBills(candidateBills, onlyExpenses = null) {
+    const { byBill, byExpense } = possibleDuplicates();
+    const pairs = [];
+    candidateBills.forEach(bill => {
+      const matches = byBill.get(`bill:${bill.id}`) || [];
+      if (matches.length !== 1) return;
+      const [entry] = matches;
+      if (onlyExpenses && !onlyExpenses.includes(entry)) return;
+      if ((byExpense.get(entry.id) || []).length !== 1) return;
+      pairs.push([bill, entry]);
+    });
+    if (!pairs.length) return { linked: [], ambiguous: candidateBills.filter(bill => (byBill.get(`bill:${bill.id}`) || []).length > 1).length };
+    await saveExpenseChange(() => { pairs.forEach(([bill, entry]) => { billLinks[bill.id] = entry.id; }); });
+    return { linked: pairs, ambiguous: 0 };
+  }
+
+  // Pagamento desmarcado ou editado: o vínculo/decisão antigo não vale mais para o novo valor e data.
+  async function dropBillLink(billId) {
+    if (!(billId in billLinks)) return;
+    try {
+      await saveExpenseChange(() => { delete billLinks[billId]; });
+    } catch {
+      // Sem salvar o vínculo some só da memória; billLinkedExpense já ignora conta pendente.
+      delete billLinks[billId];
+    }
+  }
+
+  function setBillLink(billId, expenseId, focusId = '') {
+    return saveExpenseChange(() => {
+      if (expenseId === null) delete billLinks[billId];
+      else billLinks[billId] = expenseId;
+    }).then(() => {
+      refreshExpensesView();
+      focusExpenseRow(focusId);
+      setInfo(expenseId === null ? 'Vínculo desfeito: a conta paga voltou a contar como despesa.'
+        : expenseId === '' ? 'Marcado como “não é duplicada”.'
+          : 'Conta paga ligada à despesa lançada: agora conta uma vez só no Lucro.');
+    });
+  }
+
   function derivedExpenses() {
     const out = [];
     expenseParcels.forEach(parcel => {
@@ -8342,7 +8491,7 @@
       });
     });
     bills.forEach(bill => {
-      if (!bill.paid_at || expenseLinkedBills.has(bill.id)) return;
+      if (!bill.paid_at || expenseLinkedBills.has(bill.id) || billLinkedExpense(bill)) return;
       const id = `bill:${bill.id}`;
       const override = expenseOverrides[id] || {};
       const paidOn = billPaidDate(bill);
@@ -8425,11 +8574,13 @@
     const snapshot = {
       expenses: datasets.expenses,
       overrides: expenseOverrides,
-      categories: expenseCategories
+      categories: expenseCategories,
+      links: billLinks
     };
     datasets.expenses = datasets.expenses.map(entry => ({ ...entry }));
     expenseOverrides = JSON.parse(JSON.stringify(expenseOverrides));
     expenseCategories = [...expenseCategories];
+    billLinks = { ...billLinks };
     change();
     try {
       await saveDashboardArea('finance');
@@ -8437,6 +8588,7 @@
       datasets.expenses = snapshot.expenses;
       expenseOverrides = snapshot.overrides;
       expenseCategories = snapshot.categories;
+      billLinks = snapshot.links;
       throw error;
     }
   }
@@ -8510,19 +8662,93 @@
     }
   }
 
+  let duplicateCache = null;
+
+  // Depois de ligar/desfazer a tabela é redesenhada: devolve o foco ao primeiro botão da linha (ou à tabela).
+  function focusExpenseRow(id) {
+    const row = id && [...elements.rows.rows].find(item => item.dataset.expenseId === id);
+    const target = row ? row.querySelector('.sales-actions button') : null;
+    if (target) target.focus();
+  }
+
+  function linkAction(promise) {
+    promise.catch(error => setError(error instanceof Error ? error.message : 'Não foi possível salvar o vínculo.'));
+  }
+
+  const shortText = (text, max = 28) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
+
+  // Conta paga x lançada: avisos e ações da linha (ligar, "não é duplicada", desfazer).
+  function renderDuplicateActions(entry, description, cell) {
+    duplicateCache = duplicateCache || possibleDuplicates();
+    const group = document.createElement('div');
+    group.className = 'sales-actions-group expense-dup-actions';
+    const note = text => {
+      const flag = document.createElement('small');
+      flag.className = 'expense-row-meta expense-row-flag';
+      flag.textContent = text;
+      description.append(flag);
+    };
+    const derivedBill = entry.source === 'bill';
+    if (entry.source === 'nfe') return;
+    const done = () => { if (group.children.length) cell.append(group); };
+    if (derivedBill) {
+      const candidates = duplicateCache.byBill.get(entry.id) || [];
+      if (!candidates.length) return;
+      const billId = entry.id.slice('bill:'.length);
+      note(`Possível duplicada: ${candidates.length === 1 ? 'há uma despesa lançada' : `há ${candidates.length} despesas lançadas`} com o mesmo valor e data próxima. Enquanto não ligar, o valor entra duas vezes no Lucro.`);
+      candidates.slice(0, 3).forEach(candidate => {
+        const link = smallActionButton(`Ligar a “${shortText(candidate.description || 'lançamento')}” (${candidate.date.toLocaleDateString('pt-BR')})`);
+        link.setAttribute('aria-label', `Ligar esta conta paga (${entry.description}) à despesa lançada “${candidate.description || 'lançamento'}” de ${candidate.date.toLocaleDateString('pt-BR')}`);
+        link.addEventListener('click', () => linkAction(setBillLink(billId, candidate.id, candidate.id)));
+        group.append(link);
+      });
+      const ignore = smallActionButton('Não é duplicada');
+      ignore.setAttribute('aria-label', `Não é duplicada: manter a conta paga “${entry.description}” separada das despesas lançadas`);
+      ignore.addEventListener('click', () => linkAction(setBillLink(billId, '', entry.id)));
+      group.append(ignore);
+      done();
+      return;
+    }
+    billsLinkedTo(entry.id).forEach(bill => {
+      note(`Ligada à conta paga “${bill.title}”: conta só uma vez no Lucro.`);
+      const undo = smallActionButton('Desfazer vínculo');
+      undo.setAttribute('aria-label', `Desfazer vínculo da despesa “${entry.description}” com a conta paga “${bill.title}”`);
+      undo.addEventListener('click', () => linkAction(setBillLink(bill.id, null, entry.id)));
+      group.append(undo);
+    });
+    const pending = duplicateCache.byExpense.get(entry.id) || [];
+    if (pending.length) {
+      note(`Possível duplicada de ${pending.length === 1 ? 'uma conta paga' : `${pending.length} contas pagas`} com o mesmo valor e data próxima. Enquanto não ligar, o valor entra duas vezes no Lucro.`);
+      pending.slice(0, 3).forEach(bill => {
+        const link = smallActionButton(`Ligar à conta “${shortText(bill.title)}”`);
+        link.setAttribute('aria-label', `Ligar a despesa “${entry.description}” de ${entry.date.toLocaleDateString('pt-BR')} à conta paga “${bill.title}”`);
+        link.addEventListener('click', () => linkAction(setBillLink(bill.id, entry.id, entry.id)));
+        group.append(link);
+      });
+      const ignore = smallActionButton('Não é duplicada');
+      ignore.setAttribute('aria-label', `Não é duplicada: a despesa “${entry.description}” é diferente de ${pending.length === 1 ? 'a conta paga' : 'as contas pagas'} “${pending.map(bill => bill.title).join('”, “')}”`);
+      ignore.addEventListener('click', () => linkAction(saveExpenseChange(() => { pending.forEach(bill => { billLinks[bill.id] = ''; }); }).then(() => { refreshExpensesView(); focusExpenseRow(entry.id); setInfo('Marcado como “não é duplicada”.'); })));
+      group.append(ignore);
+    }
+    done();
+  }
+
   function renderExpenseRow(entry) {
     const row = elements.rows.insertRow();
     row.insertCell().textContent = entry.date.toLocaleDateString('pt-BR');
+    row.dataset.expenseId = entry.id;
     const description = row.insertCell();
+    const body = document.createElement('div');
+    description.append(body);
     const title = document.createElement('div');
     title.textContent = entry.description || '—';
-    description.append(title);
+    body.append(title);
     const extra = [entry.payee, sourceLabel(entry)].filter(Boolean).join(' · ');
     if (extra) {
       const small = document.createElement('small');
       small.className = 'expense-row-meta';
       small.textContent = extra;
-      description.append(small);
+      body.append(small);
     }
     const category = row.insertCell();
     const badge = document.createElement('span');
@@ -8542,6 +8768,7 @@
     edit.addEventListener('click', () => openExpenseForm(entry));
     group.append(edit);
     actions.append(group);
+    renderDuplicateActions(entry, body, actions);
   }
 
   function renderExpenseReceipts(entries) {
@@ -8716,7 +8943,7 @@
     if (!derived) {
       date = expense.date.value ? parseDate(expense.date.value) : null;
       if (!date) return say('Informe a data.', 'error');
-      amount = parseMoneyInput(expense.amount.value);
+      amount = parseRequiredMoney(expense.amount.value);
       if (!(amount > 0)) return say('Informe um valor maior que zero.', 'error');
       if (!description) return say('Informe a descrição.', 'error');
     }
