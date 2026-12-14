@@ -37,7 +37,7 @@
     { value: 'advance-20-5', label: 'Adiantamento quinzenal' }
   ];
   const permissionAreas = [
-    { key: 'finance', label: 'Financeiro (compras e vendas)' },
+    { key: 'finance', label: 'Financeiro (despesas e vendas)' },
     { key: 'invoice', label: 'Notas Fiscais' },
     { key: 'people', label: 'Gestão de pessoas' },
     { key: 'suppliers', label: 'Gestão de fornecedores' }
@@ -258,10 +258,19 @@
     nextPage: document.getElementById('nextEntriesPage')
   };
   const datasets = { expenses: [], sales: [] };
-  // Compras: categorias (lista única, também usada nas notas de entrada) e ajustes das despesas que vêm
+  // Despesas: categorias (lista única, também usada nas notas de entrada) e ajustes das despesas que vêm
   // de outro lugar (avisos pagos e parcelas de notas de entrada), guardados por id.
   const DEFAULT_EXPENSE_CATEGORIES = ['Contas', 'Alimentação', 'Compras', 'Transporte', 'Assinaturas', 'Embalagens', 'Matéria-prima',
     'Manutenção', 'Combustível', 'Aluguel', 'Salários/pagamentos', 'Impostos', 'Outros'];
+  // "Salários" (lançamentos antigos/manuais) e "Salários/pagamentos" (folha) são a mesma categoria.
+  const PAYROLL_EXPENSE_CATEGORY = 'Salários/pagamentos';
+  function canonicalExpenseCategory(name) {
+    if (typeof name !== 'string') return name;
+    return name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase() === 'salarios' ? PAYROLL_EXPENSE_CATEGORY : name;
+  }
+  function canonicalExpenseCategories(list) {
+    return [...new Set(list.map(canonicalExpenseCategory))];
+  }
   let expenseCategories = [...DEFAULT_EXPENSE_CATEGORIES];
   let expenseOverrides = {};
   let expenseParcels = [];
@@ -440,7 +449,7 @@
       const saved = data.payload.datasets || {};
       datasets.expenses = (saved.expenses || []).map(restoreExpense);
       expenseCategories = Array.isArray(data.payload.expenseCategories) && data.payload.expenseCategories.length
-        ? data.payload.expenseCategories.filter(item => typeof item === 'string' && item.trim())
+        ? canonicalExpenseCategories(data.payload.expenseCategories.filter(item => typeof item === 'string' && item.trim()))
         : [...DEFAULT_EXPENSE_CATEGORIES];
       expenseOverrides = data.payload.expenseOverrides && typeof data.payload.expenseOverrides === 'object' ? data.payload.expenseOverrides : {};
       salesSources = (data.payload.salesSources || []).map(source => ({
@@ -744,13 +753,13 @@
     billElements.sidebarLink.hidden = !canFinance;
     billsPage.homeCard.hidden = !canFinance;
     document.getElementById('financeDescription').textContent = canFinance
-      ? (canInvoice ? 'Selecione compras, vendas, contas a pagar ou notas fiscais.' : 'Selecione compras, vendas ou contas a pagar.')
+      ? (canInvoice ? 'Selecione despesas, vendas, contas a pagar ou notas fiscais.' : 'Selecione despesas, vendas ou contas a pagar.')
       : 'Acesse as notas fiscais.';
     if (!canFinance) setBillsOpen(false);
     elements.sidebarPeopleGroup.hidden = !canPeople;
     elements.sidebarSupplierGroup.hidden = !canSuppliers;
     elements.homeFinance.querySelector('.home-choice-description').textContent = canFinance
-      ? (canInvoice ? 'Compras, vendas e notas fiscais.' : 'Compras e vendas.')
+      ? (canInvoice ? 'Despesas, vendas e notas fiscais.' : 'Despesas e vendas.')
       : 'Acesse as notas fiscais.';
     elements.accountUsersTab.hidden = !currentUser || !currentUser.isAdmin;
     if (!currentUser || !currentUser.isAdmin) setAccountView('details');
@@ -1332,7 +1341,7 @@
   const sectionTrails = {
     main: ['Início'],
     finance: ['Financeiro'],
-    purchases: ['Financeiro', 'Compras'],
+    purchases: ['Financeiro', 'Despesas'],
     sales: ['Financeiro', 'Vendas'],
     bills: ['Financeiro', 'Contas a pagar'],
     profit: ['Financeiro', 'Lucro mensal'],
@@ -5347,7 +5356,7 @@
 
   function payrollManualExpenseCount(month) {
     const keys = [month, shiftMonthKey(month, 1)];
-    return datasets.expenses.filter(entry => entry.category === 'Salários/pagamentos'
+    return datasets.expenses.filter(entry => entry.category === PAYROLL_EXPENSE_CATEGORY
       && entry.date instanceof Date && !Number.isNaN(entry.date.getTime())
       && keys.includes(profitMonthKey(entry.date))).length;
   }
@@ -5428,7 +5437,7 @@
     }
     if (manual) {
       const item = document.createElement('li');
-      item.textContent = `Há ${plural(manual, 'despesa', 'despesas')} de “Salários/pagamentos” lançada(s) à mão em Compras em ${payrollMonthLabel(month)} ou no mês seguinte. Confira para não contar o mesmo custo duas vezes.`;
+      item.textContent = `Há ${plural(manual, 'despesa', 'despesas')} de “Salários/pagamentos” lançada(s) à mão em Despesas em ${payrollMonthLabel(month)} ou no mês seguinte. Confira para não contar o mesmo custo duas vezes.`;
       payrollClose.warnings.append(item);
     }
     payrollClose.warnings.hidden = !payrollClose.warnings.children.length;
@@ -6477,7 +6486,7 @@
           source: 'import',
           date,
           description: valueAt(row, indexes.description),
-          category: valueAt(row, indexes.category) || 'Outros',
+          category: canonicalExpenseCategory(valueAt(row, indexes.category)) || 'Outros',
           payment: valueAt(row, indexes.payment),
           amount,
           payee: isLink ? '' : receiptText,
@@ -7353,7 +7362,7 @@
 
   // ---------- Lucro mensal ----------
   // Junta as vendas (planilha do app + planilhas anexadas, as mesmas da tela Vendas) e as despesas
-  // (as mesmas de Compras: lançadas, avisos pagos e parcelas das notas de entrada).
+  // (as mesmas de Despesas: lançadas, avisos pagos e parcelas das notas de entrada).
   // Custo do saco = matéria-prima + embalagem + energia; todo o resto é despesa fixa.
   const profitState = { loading: false };
 
@@ -7699,7 +7708,7 @@
     }
   }
 
-  // ---------- Compras: despesas lançadas no painel ----------
+  // ---------- Despesas: despesas lançadas no painel ----------
   // Três origens na mesma lista: despesas digitadas ou importadas (guardadas em datasets.expenses),
   // avisos de contas pagos (bill_reminders) e parcelas das notas de entrada lançadas (Notas fiscais > Lançadas).
   // As duas últimas são calculadas na hora; o que o usuário ajusta nelas fica em expenseOverrides.
@@ -7763,6 +7772,7 @@
     const receiptIsLink = /^https?:\/\//i.test(entry.receipt || '');
     return {
       ...entry,
+      category: canonicalExpenseCategory(entry.category),
       id: entry.id || newExpenseId(),
       source: entry.source || 'import',
       date: restoreDashboardDate(entry.date),
@@ -7816,7 +7826,7 @@
         source: 'nfe',
         date,
         description: `NF-e ${parcel.number ?? '—'} · ${parcel.supplierName || 'Fornecedor'}${parcel.installments > 1 ? ` (${parcel.installment}/${parcel.installments})` : ''}`,
-        category: override.category || parcel.category || 'Outros',
+        category: canonicalExpenseCategory(override.category || parcel.category || 'Outros'),
         payment: override.payment || '',
         amount: paidOn && paidAmount !== null ? paidAmount : Number(parcel.value) || 0,
         dueAmount: Number(parcel.value) || 0,
@@ -7845,7 +7855,7 @@
         source: 'bill',
         date,
         description: bill.title,
-        category: override.category || (bill.kind === 'payroll' ? 'Salários/pagamentos' : 'Contas'),
+        category: canonicalExpenseCategory(override.category) || (bill.kind === 'payroll' ? PAYROLL_EXPENSE_CATEGORY : 'Contas'),
         payment: override.payment || '',
         amount: billPaidAmount(bill) ?? 0,
         payee: override.payee || '',
@@ -8408,7 +8418,7 @@
   expense.categoriesClose.addEventListener('click', () => { expense.categoriesPanel.hidden = true; });
   expense.categoryForm.addEventListener('submit', event => {
     event.preventDefault();
-    const value = expense.categoryInput.value.trim().replace(/\s+/g, ' ');
+    const value = canonicalExpenseCategory(expense.categoryInput.value.trim().replace(/\s+/g, ' '));
     if (!value) return;
     if (expenseCategories.some(item => normalize(item) === normalize(value))) {
       expense.categoriesStatus.textContent = `“${value}” já está na lista.`;
