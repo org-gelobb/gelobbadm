@@ -11,7 +11,7 @@
 // GET  ?view=control&year=AAAA              notas do ano inteiro e recebimentos (aba Controle)
 // GET  ?view=incoming&month=AAAA-MM         notas de entrada do mês, manifestação e lançamento (aba Lançadas)
 // GET  ?view=incomingDetail&key=CHAVE       itens, duplicatas e totais lidos do XML da nota de entrada
-// GET  ?view=expenseParcels                 parcelas das notas de entrada lançadas (Financeiro > Compras;
+// GET  ?view=expenseParcels                 parcelas das notas de entrada lançadas (Financeiro > Despesas;
 //                                           também para quem só tem acesso ao Financeiro)
 // GET  ?view=corrections&key=CHAVE          cartas de correção (CC-e) já enviadas para a nota
 // GET  ?view=correctionFile&key=…&protocol=…&type=pdf|xml   PDF ou XML de uma CC-e
@@ -57,7 +57,7 @@ const {
 // Guardados pelo servidor com a chave service-role; o acesso já foi conferido em requireInvoiceUser.
 const DEFERRED_METHODS = new Set(['05', '14', '15']);
 
-// Lista única de categorias de despesa (Financeiro > Compras), usada também nas notas de entrada.
+// Lista única de categorias de despesa (Financeiro > Despesas), usada também nas notas de entrada.
 const DEFAULT_EXPENSE_CATEGORIES = ['Contas', 'Alimentação', 'Compras', 'Transporte', 'Assinaturas', 'Embalagens', 'Matéria-prima',
   'Manutenção', 'Combustível', 'Aluguel', 'Salários/pagamentos', 'Impostos', 'Outros'];
 
@@ -580,7 +580,7 @@ const views = {
     return { notes, warnings, categories };
   },
 
-  // Cada vencimento de nota de entrada lançada vira uma despesa em Compras, na data de vencimento.
+  // Cada vencimento de nota de entrada lançada vira uma despesa em Despesas, na data de vencimento.
   async expenseParcels() {
     const { payload } = await loadInvoiceState();
     const incoming = payload.incoming && typeof payload.incoming === 'object' ? payload.incoming : {};
@@ -589,7 +589,7 @@ const views = {
     Object.values(incoming).forEach(record => {
       const launch = record && record.launch;
       if (!launch || !Array.isArray(launch.dueDates)) return;
-      // Avisos criados pela nota: em Compras eles completam a parcela, não viram outra despesa.
+      // Avisos criados pela nota: em Despesas eles completam a parcela, não viram outra despesa.
       if (Array.isArray(launch.billIds)) linkedBillIds.push(...launch.billIds);
       const total = launch.dueDates.length;
       launch.dueDates.forEach((due, index) => {

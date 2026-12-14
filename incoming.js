@@ -143,7 +143,7 @@
     return badge(note.launch.paidAt ? `Lançada · paga` : `Lançada · ${note.launch.category}`, '');
   }
 
-  // ---------- Categorias: a mesma lista de Financeiro > Compras ----------
+  // ---------- Categorias: a mesma lista de Financeiro > Despesas ----------
   function fillCategories(selected) {
     const list = [...categories];
     if (selected && !list.includes(selected)) list.push(selected);
