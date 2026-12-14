@@ -534,6 +534,7 @@
       <div class="expense-tools">
         <button class="button button-quiet" id="uploadButton" type="button" title="Importar a aba “Lançamentos” do modelo de planilha de gastos"><span id="uploadLabel">Importar planilha</span></button>
         <button class="button button-quiet" id="expenseExportButton" type="button">Exportar Excel</button>
+        <button class="button button-quiet" id="accountantExportButton" type="button" title="Resumo, despesas, notas e folha de um mês, num Excel só">Exportar mês para o contador</button>
         <button class="button button-quiet" id="expenseCategoriesButton" type="button">Categorias</button>
       </div>
     </div>
@@ -1770,10 +1771,25 @@
     <div class="drop-overlay" id="dropOverlay">Solte a planilha para importar</div>
   </div>
 
+  <dialog class="bills-dialog" id="accountantDialog" aria-labelledby="accountantHeading">
+    <form class="bills-dialog-form" id="accountantForm" novalidate>
+      <h2 id="accountantHeading">Exportar mês para o contador</h2>
+      <p>Gera um único Excel com o resumo, as despesas, as notas emitidas, as notas de entrada e a folha do mês escolhido.</p>
+      <label class="contract-field" for="accountantMonth"><span>Mês</span><input id="accountantMonth" type="month" required aria-describedby="accountantHint"></label>
+      <small class="field-hint" id="accountantHint">Se o seu navegador não mostrar um seletor, digite no formato AAAA-MM, por exemplo 2026-11.</small>
+      <p class="bills-form-error" id="accountantStatus" role="status" aria-live="polite"></p>
+      <div class="bills-dialog-actions">
+        <button class="button button-quiet" type="button" id="accountantCancel">Cancelar</button>
+        <button class="button" type="submit" id="accountantSubmit">Gerar Excel</button>
+      </div>
+    </form>
+  </dialog>
+
   <script src="/api/config"></script>
   <script src="/vendor/supabase-2.120.0.js"></script>
   <script async id="xlsxLibrary" src="/vendor/xlsx-0.20.3.full.min.js"></script>
   <script src="/vendor/echarts-5.6.0.min.js"></script>
+  <script src="/accountant-export.js"></script>
   <script src="/app.js"></script>
   <script src="/fiscal.js"></script>
   <script src="/control.js"></script>

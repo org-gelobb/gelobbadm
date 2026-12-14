@@ -389,6 +389,15 @@ function fiscal(url, json) {
   if (view === 'config') return json({ configured: true, environment: 2, environmentLabel: 'Homologação', paymentMethods: [['01', 'Dinheiro'], ['03', 'Cartão de crédito'], ['04', 'Cartão de débito'], ['15', 'Boleto'], ['17', 'PIX dinâmico'], ['20', 'PIX estático'], ['90', 'Sem pagamento'], ['99', 'Outros']].map(([code, label]) => ({ code, label })) });
   if (view === 'sefaz') return json({ environmentLabel: 'Homologação', services: [{ model: 55, ok: true, code: 107, message: 'Serviço em Operação', state: 'SP' }, { model: 65, ok: true, code: 107, message: 'Serviço em Operação', state: 'SP' }] });
   if (view === 'notes') return json({ environmentLabel: 'Homologação', notes: fiscalNotes, total: fiscalNotes.filter(n => n.status === 1).reduce((s, n) => s + n.value, 0), warnings: [] });
+  if (view === 'incoming') {
+    // Notas de entrada fictícias do mês pedido (a 2ª já foi lançada em Despesas).
+    const month = url.searchParams.get('month') || '';
+    const incoming = [
+      { key: '3526121370339500013055001000000501100000501'.padEnd(44, '0'), number: 501, series: '1', supplierName: 'Embalagens Paulista S.A.', supplierDocument: '12345678000190', value: 1840.5, issuedAt: `${month}-05T09:00:00`, status: 1, source: 'brasilnfe', manifestation: null, launch: null },
+      { key: '3526121370339500013055001000000502100000502'.padEnd(44, '0'), number: 502, series: '1', supplierName: 'Água Pura Distribuidora Ltda', supplierDocument: '98765432000110', value: 960, issuedAt: `${month}-12T14:30:00`, status: 1, source: 'brasilnfe', manifestation: null, launch: { dueDates: [] } }
+    ];
+    return json({ notes: incoming, warnings: [], categories: [] });
+  }
   if (view === 'taxes') return json({ emitterUf: 'SP', taxes: url.searchParams.get('model') === '65' ? [] : [{ code: '66471edd11', cfop: 5102, description: 'Venda de mercadoria - Estadual', cstIcms: '00' }, { code: '467df3c382', cfop: 6102, description: 'Venda de mercadoria - Interestadual', cstIcms: '00' }, { code: '0b57b39665', cfop: 6108, description: 'Venda interestadual - Nao contribuinte', cstIcms: '00' }] });
   if (view === 'products') return json({ products: [{ code: 'GELO5', description: 'GELO EM CUBOS 5KG', ncm: '22019000', unit: 'PCT', price: 10 }, { code: 'AGUA20', description: 'ÁGUA MINERAL 20L', ncm: '22011000', unit: 'UN', price: 15 }] });
   if (view === 'customers') {

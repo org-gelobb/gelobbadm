@@ -1202,3 +1202,7 @@ label.button:focus-within { outline: 2px solid var(--marinho); outline-offset: 2
 .expense-dup-actions { flex-direction: column; align-items: stretch; margin-top: 6px; max-width: 220px; white-space: normal; }
 .expense-dup-actions button { white-space: normal; text-align: left; height: auto; min-height: 40px; }
 .bills-form-error.is-warning { color: var(--amber); }
+.bills-form-error.is-error { color: var(--red); font-weight: 600; }
+.bills-dialog-form .bills-form-error.is-error { color: var(--red); }
+.bills-dialog-form .bills-form-error.is-warning { color: var(--amber); }
+.bills-dialog-form .button { min-height: 40px; }
