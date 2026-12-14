@@ -211,6 +211,45 @@ function receivablesAction(body) {
   return [200, {}];
 }
 
+// Fluxo de caixa: usa a mesma função de projeção do servidor, com os dados fictícios acima (contas, séries, vendas á receber).
+const { buildCashflow } = require('../api/_lib/cashflow.js');
+const cashflowDb = { balances: [], receivableDays: 30 };
+const mockNoteReceivables = [
+  { key: 'n1', number: 101, customerName: 'Bar do Zé Ltda', value: 1800, dueDate: day(6), paidAt: '' },
+  { key: 'n2', number: 102, customerName: 'Buffet Alegria', value: 950, dueDate: day(-3), paidAt: '' },
+  { key: 'n3', number: 103, customerName: 'Mercadinho Bom Preço', value: 640, dueDate: day(25), paidAt: '' }
+];
+function cashflowView() {
+  const active = new Set(settlements.filter(row => !row.undoneAt).map(row => row.saleId));
+  const latest = cashflowDb.balances[cashflowDb.balances.length - 1];
+  return buildCashflow({
+    today: day(0),
+    balance: latest || null,
+    receivableDays: cashflowDb.receivableDays,
+    bills: bills.filter(item => !item.paid_at),
+    seriesBills: bills.filter(item => item.series_id),
+    series: series.filter(item => item.active),
+    sales: receivableSales.filter(sale => !active.has(sale.id)).map(sale => ({ id: sale.id, sale_date: sale.saleDate, seller_name: sale.sellerName, address: sale.address, total: sale.total, payment: 'a_receber' })),
+    noteReceivables: mockNoteReceivables,
+    incoming: {}
+  });
+}
+function cashflowAction(body) {
+  if (body.action === 'saveCashflowBalance') {
+    if (typeof body.amount !== 'number' || !Number.isFinite(body.amount)) return [400, { error: 'Informe o valor do saldo.' }];
+    const date = body.date || day(0);
+    if (date > day(0)) return [400, { error: 'A data do saldo não pode ser depois de hoje.' }];
+    cashflowDb.balances.push({ amount: Math.round(body.amount * 100) / 100, date, setByName: profile.full_name, setAt: new Date().toISOString() });
+    return [201, cashflowView()];
+  }
+  if (body.action === 'saveCashflowSettings') {
+    if (!Number.isInteger(body.receivableDays) || body.receivableDays < 0 || body.receivableDays > 365) return [400, { error: 'O prazo deve ser de 0 a 365 dias.' }];
+    cashflowDb.receivableDays = body.receivableDays;
+    return [200, cashflowView()];
+  }
+  return null;
+}
+
 // Mesma regra de nome do app (api/_lib/sales.js): primeiro nome, com a inicial do sobrenome se houver igual.
 const { displayNames } = require(require('path').join(process.env.APP_ROOT || process.cwd(), 'api/_lib/sales.js'));
 const PEOPLE_ACTIONS = ['createPerson', 'updatePerson', 'archivePerson', 'unarchivePerson', 'deletePerson', 'grantAccess', 'updateAccess'];
@@ -297,13 +336,14 @@ function handle(req, res, url) {
     if (view === 'sales') return json({ sales, total: sales.reduce((s, x) => s + x.total, 0) });
     if (view === 'people') return json({ people: peopleView(), isAdmin: true });
     if (view === 'receivables') return json(receivablesView());
+    if (view === 'cashflow') return json(cashflowView());
     if (req.method === 'POST') {
       let raw = '';
       req.on('data', chunk => { raw += chunk; });
       req.on('end', () => {
         let body = {};
         try { body = JSON.parse(raw || '{}'); } catch {}
-        const [code, result] = PEOPLE_ACTIONS.includes(body.action) ? peopleAction(body) : receivablesAction(body);
+        const [code, result] = cashflowAction(body) || (PEOPLE_ACTIONS.includes(body.action) ? peopleAction(body) : receivablesAction(body));
         send('application/json', JSON.stringify(result), code);
       });
       return true;

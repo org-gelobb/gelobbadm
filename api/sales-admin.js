@@ -1,7 +1,7 @@
 // Vendas do painel (login Google). Acesso master do app: só administradores.
 // A leitura da planilha do app (view=rows) e o fechamento do dia (view=closing, confirmClosing,
 // pendingClosings, reopenClosing) e a baixa das vendas á receber (view=receivables, settleSale,
-// undoSettlement) valem também para quem tem acesso ao Financeiro.
+// undoSettlement) e o fluxo de caixa (view=cashflow, saveCashflowBalance, saveCashflowSettings) valem também para quem tem acesso ao Financeiro.
 // Pessoas (cadastro, arquivar, excluir) valem também para quem tem acesso à Gestão de pessoas;
 // liberar e gerenciar o acesso de uma pessoa ao app (PIN, ativar/desativar) é só de administrador.
 const {
@@ -31,6 +31,7 @@ const {
   employeeDirectory,
   handleFailure
 } = require('./_lib/sales');
+const { buildCashflow, DEFAULT_RECEIVABLE_DAYS } = require('./_lib/cashflow');
 
 
 function readTokenClaims(token) {
@@ -249,6 +250,55 @@ async function listReceivables(client) {
   settled.sort((a, b) => (a.settlement.settledAt < b.settlement.settledAt ? 1 : -1));
   const cents = list => list.reduce((sum, sale) => sum + Math.round(sale.total * 100), 0) / 100;
   return { today, open, openTotal: cents(open), settled, settledDays: RECENT_SETTLEMENT_DAYS };
+}
+
+// ---------- Fluxo de caixa (Financeiro) ----------
+const BALANCE_COLUMNS = 'amount, balance_date, set_by_name, created_at';
+
+async function cashflowTables(client) {
+  const { error } = await client.from('cashflow_settings').select('id').limit(1);
+  if (missingTable(error)) throw new PublicError(503, 'Falta rodar a migração do fluxo de caixa no Supabase (20261214130000_cashflow.sql).');
+  if (error) throw error;
+}
+
+async function cashflowSettings(client) {
+  const { data, error } = await client.from('cashflow_settings').select('receivable_days').eq('id', true).maybeSingle();
+  if (error) throw error;
+  return { receivableDays: data ? data.receivable_days : DEFAULT_RECEIVABLE_DAYS };
+}
+
+async function listCashflow(client) {
+  await cashflowTables(client);
+  const today = todayInSaoPaulo();
+  const [balanceResult, settings, billsResult, seriesBillsResult, seriesResult, salesResult, settlementsResult, stateResult] = await Promise.all([
+    client.from('cashflow_balances').select(BALANCE_COLUMNS).order('balance_date', { ascending: false }).order('created_at', { ascending: false }).limit(1),
+    cashflowSettings(client),
+    client.from('bill_reminders').select('id, title, amount, due_date, paid_at').is('paid_at', null).limit(5000),
+    client.from('bill_reminders').select('series_id, occurrence, amount').not('series_id', 'is', null).limit(10000),
+    client.from('bill_series').select('id, title, amount, rule, starts_on, ends_on, max_count, occurrence_offset, last_occurrence, last_due_on, active').eq('active', true).limit(500),
+    client.from('sales').select(SALE_COLUMNS).in('payment', ['a_receber', 'boleto']).limit(20000),
+    client.from('sale_settlements').select('sale_id').is('undone_at', null).limit(20000),
+    client.from('dashboard_states').select('payload').eq('area', 'invoice').maybeSingle()
+  ]);
+  for (const result of [balanceResult, billsResult, seriesBillsResult, salesResult, settlementsResult, stateResult]) if (result.error) throw result.error;
+  // Contas recorrentes são opcionais: sem a migração das séries, a projeção segue sem elas.
+  const series = seriesResult.error ? [] : seriesResult.data;
+  const seriesBills = seriesBillsResult.data;
+  const settled = new Set(settlementsResult.data.map(row => row.sale_id));
+  const payload = stateResult.data && stateResult.data.payload && typeof stateResult.data.payload === 'object' ? stateResult.data.payload : {};
+  const latest = balanceResult.data[0];
+  const result = buildCashflow({
+    today,
+    balance: latest ? { amount: Number(latest.amount), date: latest.balance_date, setByName: latest.set_by_name, setAt: latest.created_at } : null,
+    receivableDays: settings.receivableDays,
+    bills: billsResult.data,
+    seriesBills,
+    series,
+    sales: salesResult.data.filter(sale => !settled.has(sale.id)).map(sale => ({ ...sale, total: saleTotal(sale) })),
+    noteReceivables: Object.values(payload.receivables && typeof payload.receivables === 'object' ? payload.receivables : {}),
+    incoming: payload.incoming && typeof payload.incoming === 'object' ? payload.incoming : {}
+  });
+  return result;
 }
 
 function duplicateKey(error) {
@@ -581,6 +631,30 @@ const actions = {
     return { status: 201, body: { settlement: { id: data.id, saleId: data.sale_id, receivedOn: data.received_on, method: data.method, settledByName: data.settled_by_name, settledAt: data.settled_at } } };
   },
 
+  // Saldo de hoje (caixa + banco), com a data a que ele se refere. Cada lançamento fica no histórico.
+  async saveCashflowBalance(client, body, user) {
+    const amount = typeof body.amount === 'number' ? Math.round(body.amount * 100) / 100 : NaN;
+    if (!Number.isFinite(amount) || Math.abs(amount) >= 1e11) throw new PublicError(400, 'Informe o valor do saldo.');
+    const date = body.date === undefined ? todayInSaoPaulo() : body.date;
+    if (!isValidIsoDate(date)) throw new PublicError(400, 'Data do saldo inválida.');
+    if (date > todayInSaoPaulo()) throw new PublicError(400, 'A data do saldo não pode ser depois de hoje.');
+    await cashflowTables(client);
+    const { error } = await client.from('cashflow_balances')
+      .insert({ amount, balance_date: date, set_by: user.id, set_by_name: user.name });
+    if (error) throw error;
+    return { status: 201, body: await listCashflow(client) };
+  },
+
+  async saveCashflowSettings(client, body, user) {
+    const days = body.receivableDays;
+    if (!Number.isInteger(days) || days < 0 || days > 365) throw new PublicError(400, 'O prazo deve ser de 0 a 365 dias.');
+    await cashflowTables(client);
+    const { error } = await client.from('cashflow_settings')
+      .upsert({ id: true, receivable_days: days, updated_by_name: user.name, updated_at: new Date().toISOString() });
+    if (error) throw error;
+    return { status: 200, body: await listCashflow(client) };
+  },
+
   // Desfaz uma baixa dada por engano. A linha fica guardada, com quem desfez e quando.
   async undoSettlement(client, body, user) {
     if (typeof body.id !== 'string' || !uuidPattern.test(body.id)) throw new PublicError(400, 'Baixa inválida.');
@@ -607,7 +681,7 @@ const actions = {
   }
 };
 
-const FINANCE_ACTIONS = new Set(['confirmClosing', 'reopenClosing', 'settleSale', 'undoSettlement']);
+const FINANCE_ACTIONS = new Set(['confirmClosing', 'reopenClosing', 'settleSale', 'undoSettlement', 'saveCashflowBalance', 'saveCashflowSettings']);
 const PEOPLE_ACTIONS = new Set(['createPerson', 'updatePerson', 'archivePerson', 'unarchivePerson', 'deletePerson']);
 
 async function listSales(client, month) {
@@ -653,13 +727,17 @@ module.exports = async function handler(request, response) {
     const view = request.query && typeof request.query.view === 'string' ? request.query.view : '';
     const body = request.body && typeof request.body === 'object' && !Array.isArray(request.body) ? request.body : {};
     const area = request.method === 'GET'
-      ? (view === 'rows' || view === 'closing' || view === 'pendingClosings' || view === 'receivables' ? 'finance' : view === 'people' ? 'people' : null)
+      ? (view === 'rows' || view === 'closing' || view === 'pendingClosings' || view === 'receivables' || view === 'cashflow' ? 'finance' : view === 'people' ? 'people' : null)
       : (FINANCE_ACTIONS.has(body.action) ? 'finance' : PEOPLE_ACTIONS.has(body.action) ? 'people' : null);
     const user = await requireUser(request, client, area);
 
     if (request.method === 'GET') {
       if (view === 'people') {
         response.status(200).json({ people: await listPeople(client), isAdmin: user.isAdmin });
+        return;
+      }
+      if (view === 'cashflow') {
+        response.status(200).json(await listCashflow(client));
         return;
       }
       if (view === 'receivables') {
