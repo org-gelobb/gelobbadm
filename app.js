@@ -9137,6 +9137,101 @@
   });
   expense.receiptInput.addEventListener('change', attachReceiptFromTable);
   expense.exportButton.addEventListener('click', exportExpenses);
+
+  // ---------- Exportar o mês para o contador (um Excel: Resumo, Despesas, Notas emitidas, Notas de entrada, Folha) ----------
+  const accountant = {
+    dialog: document.getElementById('accountantDialog'),
+    form: document.getElementById('accountantForm'),
+    month: document.getElementById('accountantMonth'),
+    status: document.getElementById('accountantStatus'),
+    submit: document.getElementById('accountantSubmit'),
+    cancel: document.getElementById('accountantCancel'),
+    button: document.getElementById('accountantExportButton')
+  };
+
+  // Mês sugerido: o filtro de Despesas, se um mês estiver escolhido; senão o mês passado (o que o contador costuma pedir).
+  function accountantDefaultMonth() {
+    if (elements.year.value && elements.month.value !== '') return `${elements.year.value}-${String(Number(elements.month.value) + 1).padStart(2, '0')}`;
+    const now = new Date();
+    return profitMonthKey(new Date(now.getFullYear(), now.getMonth() - 1, 1));
+  }
+
+  async function fetchFiscalMonth(view, month) {
+    const token = await window.gelobbPanel.accessToken();
+    const response = await fetch(`/api/fiscal?view=${view}&month=${encodeURIComponent(month)}`, {
+      headers: { Authorization: `Bearer ${token}` },
+      credentials: 'same-origin',
+      cache: 'no-store'
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error || 'sem resposta');
+    // Só as notas do mês pedido (não depende de a API filtrar).
+    return (Array.isArray(result.notes) ? result.notes : []).filter(note => String(note.issuedAt || '').slice(0, 7) === month);
+  }
+
+  async function buildAccountantWorkbook(month) {
+    if (!window.XLSX && !(await xlsxReady)) throw new Error('Não foi possível carregar o gerador de planilhas. Tente de novo.');
+    if (!window.AccountantExport) throw new Error('O módulo de exportação não carregou. Recarregue a página.');
+    const warnings = [];
+    const [issuedResult, incomingResult] = await Promise.allSettled([fetchFiscalMonth('notes', month), fetchFiscalMonth('incoming', month)]);
+    if (issuedResult.status === 'rejected') warnings.push(`Notas emitidas não entraram (${issuedResult.reason.message}).`);
+    if (incomingResult.status === 'rejected') warnings.push(`Notas de entrada não entraram (${incomingResult.reason.message}).`);
+    if (expenseParcelsError) warnings.push(expenseParcelsError);
+    const pack = window.AccountantExport.buildMonthPackage({
+      month,
+      expenses: [...datasets.expenses, ...derivedExpenses()],
+      issued: issuedResult.status === 'fulfilled' ? issuedResult.value : null,
+      incoming: incomingResult.status === 'fulfilled' ? incomingResult.value : null,
+      payroll: payrollBillsForMonth(month),
+      warnings,
+      generatedAt: new Date()
+    });
+    const book = XLSX.utils.book_new();
+    pack.sheets.forEach(item => {
+      const sheet = item.aoa ? XLSX.utils.aoa_to_sheet(item.aoa) : XLSX.utils.json_to_sheet(item.rows, { cellDates: true });
+      if (item.widths) sheet['!cols'] = item.widths.map(wch => ({ wch }));
+      if (item.dateColumn) Object.keys(sheet).filter(ref => new RegExp(`^${item.dateColumn}\\d+$`).test(ref) && ref !== `${item.dateColumn}1`).forEach(ref => { sheet[ref].z = 'dd/mm/yyyy'; });
+      XLSX.utils.book_append_sheet(book, sheet, item.name);
+    });
+    XLSX.writeFile(book, pack.fileName);
+    return pack;
+  }
+
+  accountant.button.addEventListener('click', () => {
+    accountant.status.textContent = '';
+    accountant.status.classList.remove('is-error');
+    accountant.month.value = accountantDefaultMonth();
+    accountant.dialog.showModal();
+    accountant.month.focus();
+  });
+  accountant.cancel.addEventListener('click', () => accountant.dialog.close());
+  accountant.form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const month = accountant.month.value.trim();
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
+      accountant.month.setAttribute('aria-invalid', 'true');
+      accountant.status.classList.add('is-error');
+      accountant.status.textContent = 'Informe o mês no formato AAAA-MM, por exemplo 2026-11.';
+      accountant.month.focus();
+      return;
+    }
+    accountant.month.removeAttribute('aria-invalid');
+    accountant.submit.disabled = true;
+    accountant.status.classList.remove('is-error');
+    accountant.status.textContent = 'Gerando o Excel…';
+    try {
+      const pack = await buildAccountantWorkbook(month);
+      accountant.dialog.close();
+      const counts = pack.counts;
+      const part = (value, singular, plural) => (value === null ? `${plural} indisponíveis` : plural && value !== 1 ? `${number.format(value)} ${plural}` : `${number.format(value)} ${singular}`);
+      setInfo(`Fechamento de ${window.AccountantExport.monthLabel(month)} gerado (${pack.fileName}): ${part(counts.expenses, 'despesa', 'despesas')}, ${part(counts.issued, 'nota emitida', 'notas emitidas')}, ${part(counts.incoming, 'nota de entrada', 'notas de entrada')} e ${part(counts.payroll, 'conta da folha', 'contas da folha')}.${pack.warnings.length ? ` Atenção: ${pack.warnings.join(' ')}` : ''}`);
+    } catch (error) {
+      accountant.status.classList.add('is-error');
+      accountant.status.textContent = error instanceof Error ? error.message : 'Não foi possível gerar o Excel.';
+    } finally {
+      accountant.submit.disabled = false;
+    }
+  });
   expense.categoriesButton.addEventListener('click', () => {
     closeExpenseForm();
     expense.categoriesStatus.textContent = '';
