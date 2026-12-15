@@ -1753,6 +1753,9 @@
     return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
   }
 
+  // Dia sem venda em dinheiro e sem conferência: não há dinheiro para conferir (PIX, cartão e boleto não passam pela mão do entregador).
+  const noCashToCheck = seller => seller.closing.status === 'pendente' && !seller.closing.reopened && seller.byPayment.dinheiro.count === 0;
+
   const closingStatusLabel = closing => closing.status === 'conferido'
     ? 'Conferido'
     : closing.status === 'diferenca'
@@ -1806,16 +1809,17 @@
       return;
     }
     const sellers = salesClosing.sellers;
-    const pending = sellers.filter(seller => seller.employeeId && seller.closing.status === 'pendente').length;
+    const pending = sellers.filter(seller => seller.employeeId && seller.closing.status === 'pendente' && !noCashToCheck(seller)).length;
     salesApp.closingSummary.textContent = `${formatIsoDate(salesClosing.date)} · ${money.format(salesClosing.cash)} em dinheiro de ${plural(sellers.length, 'vendedor', 'vendedores')} · ${pending ? plural(pending, 'pendente', 'pendentes') : 'tudo conferido'}`;
 
     sellers.forEach(seller => {
       const closing = seller.closing;
-      const card = closingElement('article', `closing-card is-${closing.status}`);
+      const noCash = noCashToCheck(seller);
+      const card = closingElement('article', `closing-card is-${noCash ? 'conferido' : closing.status}`);
       const head = closingElement('header', 'closing-card-head');
       const title = closingElement('div');
       title.append(closingElement('h3', '', seller.name), closingElement('p', '', `${plural(seller.count, 'venda', 'vendas')} · ${money.format(seller.total)} no total`));
-      head.append(title, closingElement('span', `contract-status ${closingStatusClass(closing)}`.trim(), closingStatusLabel(closing)));
+      head.append(title, closingElement('span', `contract-status ${noCash ? '' : closingStatusClass(closing)}`.trim(), noCash ? 'Sem dinheiro' : closingStatusLabel(closing)));
       card.append(head);
 
       const by = seller.byPayment;
