@@ -227,27 +227,28 @@ function upsertMany(ss, sales) {
   var lastRow = table.getLastRow();
   var ids = {};
   var duplicates = [];
-  var nextRow = 2;
+  // Linha "usada" = tem data ou endereço. Código solto na coluna L de uma linha sem dados (alguém limpou
+  // as colunas visíveis e a coluna oculta ficou) é lixo: a linha conta como livre e o código é ignorado.
+  var freeRows = [];
   if (lastRow >= 2) {
-    var idValues = table.getRange(2, ID_COLUMN, lastRow - 1, 1).getValues();
-    for (var i = 0; i < idValues.length; i++) {
-      var id = String(idValues[i][0]).trim();
-      if (!id) continue;
-      if (!ids[id]) ids[id] = i + 2;
-      else duplicates.push({ id: id, row: i + 2 });
-    }
-    var cells = table.getRange(2, 1, lastRow - 1, 2).getValues();
-    for (var j = cells.length - 1; j >= 0; j--) {
-      if (String(cells[j][0]).trim() !== '' || String(cells[j][1]).trim() !== '' || String(idValues[j][0]).trim() !== '') {
-        nextRow = j + 3;
-        break;
+    var block = table.getRange(2, 1, lastRow - 1, ID_COLUMN).getValues();
+    for (var i = 0; i < block.length; i++) {
+      var rowNumber = i + 2;
+      var used = String(block[i][0]).trim() !== '' || String(block[i][1]).trim() !== '';
+      if (!used) {
+        freeRows.push(rowNumber);
+        continue;
       }
+      var id = String(block[i][ID_COLUMN - 1]).trim();
+      if (!id) continue;
+      if (!ids[id]) ids[id] = rowNumber;
+      else duplicates.push({ id: id, row: rowNumber });
     }
   }
-
+  // Vendas novas ocupam primeiro as linhas livres que já existem (dentro da tabela) e só depois vão para o fim.
+  var appendStart = Math.max(lastRow + 1, 2);
   var appendValues = [];
   var appendIds = [];
-  var appendResults = [];
   sales.forEach(function (sale) {
     try {
       if (!sale || !/^[0-9a-f-]{36}$/i.test(sale.id || '') || !/^\d{4}-\d{2}-\d{2}$/.test(sale.date || '') || !sale.fields) {
@@ -261,28 +262,30 @@ function upsertMany(ss, sales) {
       var values = tableRowValues(ss, sale);
       if (ids[sale.id]) {
         table.getRange(ids[sale.id], 1, 1, 11).setValues([values]);
-        results.push({ id: sale.id, ok: true, tab: table.getName(), row: ids[sale.id] });
+      } else if (freeRows.length) {
+        var gap = freeRows.shift();
+        table.getRange(gap, 1, 1, 11).setValues([values]);
+        table.getRange(gap, ID_COLUMN).setValue(sale.id);
+        ids[sale.id] = gap;
       } else {
         appendValues.push(values);
         appendIds.push([sale.id]);
-        var result = { id: sale.id, ok: true, tab: table.getName(), row: nextRow + appendValues.length - 1 };
-        appendResults.push(result);
-        results.push(result);
-        ids[sale.id] = result.row;
+        ids[sale.id] = appendStart + appendValues.length - 1;
       }
+      results.push({ id: sale.id, ok: true, tab: table.getName(), row: ids[sale.id] });
     } catch (error) {
       results.push({ id: sale && sale.id, ok: false, error: String((error && error.message) || error) });
     }
   });
   if (appendValues.length) {
-    table.getRange(nextRow, 1, appendValues.length, 11).setValues(appendValues);
-    table.getRange(nextRow, ID_COLUMN, appendIds.length, 1).setValues(appendIds);
+    table.getRange(appendStart, 1, appendValues.length, 11).setValues(appendValues);
+    table.getRange(appendStart, ID_COLUMN, appendIds.length, 1).setValues(appendIds);
   }
-  // Cópias da mesma venda (mesmo código em mais de uma linha): fica a linha gravada acima e as outras saem.
+  // Cópias da mesma venda (mesmo código em mais de uma linha com dados): fica a linha gravada acima e as outras saem.
   var written = {};
   results.forEach(function (result) { if (result.ok) written[result.id] = true; });
   duplicates.filter(function (copy) { return written[copy.id]; })
-    .sort(function (a, b) { return b.row - a.row; })
+    .sort(function (x, y) { return y.row - x.row; })
     .forEach(function (copy) { table.deleteRow(copy.row); });
   return { ok: true, results: results };
 }
@@ -338,6 +341,8 @@ function listSaleIds(ss) {
     var values = sheet.getRange(first, 1, lastRow - first + 1, ID_COLUMN).getValues();
     values.forEach(function (row) {
       var id = String(row[ID_COLUMN - 1]).trim();
+      // Código solto numa linha sem data nem endereço é resto de limpeza manual: não é venda.
+      if (id && String(row[0]).trim() === '' && String(row[1]).trim() === '') return;
       if (!id) {
         if (String(row[1]).trim() !== '' && String(row[0]).trim() !== '') legacy += 1;
         return;

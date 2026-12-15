@@ -162,3 +162,30 @@ test('upsertMany deixa uma linha só quando a mesma venda aparece duplicada na p
   assert.deepEqual(ids.sort(), [ID_A, ID_B].sort());
   assert.equal(table.cells.find(row => row[11] === ID_A)[1], 'Rua Corrigida');
 });
+
+test('código solto na coluna L de linhas sem dados (limpeza manual) é ignorado: a venda entra dentro da tabela', () => {
+  const table = entradas();
+  // Linhas 2 a 19 sem data nem endereço, mas com código antigo na coluna oculta L.
+  for (let row = 2; row <= 19; row += 1) {
+    table.cells[row - 1] = ['', '', '', '', '', '', '', '', '', '', '', `00000000-0000-4000-8000-${String(row).padStart(12, '0')}`];
+  }
+  const { ss, upsertMany, listSaleIds } = load([table]);
+  const result = upsertMany(ss, [sale(ID_A), sale(ID_B)]);
+  assert.deepEqual(result.results.map(r => r.row), [2, 3], 'ocupa as primeiras linhas livres, não o fim');
+  assert.equal(table.cells[1][11], ID_A);
+  assert.equal(table.cells[2][11], ID_B);
+  assert.equal(table.cells[1][1], 'Rua a');
+  // Os códigos soltos que sobraram (linhas 4 a 19) não viram vendas na reconciliação.
+  assert.deepEqual(listSaleIds(ss).rows.map(row => row.id).sort(), [ID_A, ID_B].sort());
+});
+
+test('linhas livres no meio da tabela são preenchidas antes de abrir linha nova no fim', () => {
+  const table = entradas();
+  const { ss, upsertMany } = load([table]);
+  upsertMany(ss, [sale(ID_A), sale(ID_B), sale(ID_C)]);
+  table.cells[2] = ['', '', '', '', '', '', '', '', '', '', '', ID_B];
+  const next = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+  const result = upsertMany(ss, [sale(next)]);
+  assert.equal(result.results[0].row, 3, 'a linha esvaziada à mão (3) é reaproveitada');
+  assert.equal(table.getLastRow(), 4);
+});
