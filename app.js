@@ -759,9 +759,9 @@
     elements.sidebarCompras.hidden = !canFinance;
     elements.sidebarVendas.hidden = !canFinance;
     document.getElementById('sidebarLucro').hidden = !canFinance;
-    document.getElementById('sidebarFluxo').hidden = !canFinance;
+    document.getElementById('sidebarFluxo').hidden = true; // Fluxo de caixa desabilitado (issue 64 cancelada)
     document.getElementById('homeProfitButton').hidden = !canFinance;
-    document.getElementById('homeCashflowButton').hidden = !canFinance;
+    document.getElementById('homeCashflowButton').hidden = true;
     elements.sidebarNotasFiscais.hidden = !canInvoice;
     billElements.bell.hidden = !canFinance;
     billElements.sidebarLink.hidden = !canFinance;
@@ -786,6 +786,7 @@
   const settingsLoaders = { settingsCashflow: () => loadCashflow(), settingsProducts: () => loadProducts({ force: true }).catch(error => salesStatusMessage(productForm.listStatus, error.message)), settingsCostAllocation: () => { renderProfitAllocations(); return loadProducts().then(renderProfitAllocations).catch(error => { document.getElementById('profitAllocationStatus').textContent = error.message || 'Não foi possível carregar os produtos.'; }); } };
 
   function settingsSectionAllowed(section) {
+    if (section.id === 'settingsCashflow') return false; // Fluxo de caixa desabilitado
     const area = section.dataset.settingsPermission;
     return area === 'admin' ? Boolean(currentUser && currentUser.isAdmin) : hasPermission(area);
   }
@@ -9123,6 +9124,7 @@
   }
 
   async function loadCashflow() {
+    return; // Fluxo de caixa desabilitado: sem chamada ao servidor, sem alertas no sino e no Início
     if (!hasPermission('finance') || cashflowState.loading) return;
     cashflowState.loading = true;
     if (!cashflowState.data) renderCashflow();
