@@ -1,13 +1,13 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { parseFilters, listQueue, listLog, resendItem, PAGE_SIZE } = require('../api/_lib/sheet-queue');
+const { parseSaleFilters, parseLogFilters, listQueue, listLog, resendItem, PAGE_SIZE } = require('../api/_lib/sheet-queue');
 
 const SALE = '00000000-0000-4000-8000-000000000001';
 const SALE2 = '00000000-0000-4000-8000-000000000002';
 
 // Cliente Supabase falso, em memória.
 function fakeClient({ outbox = [], sales = [], log = [], entity = false, auditFails = false } = {}) {
-  const tables = { sheet_outbox: outbox.map(row => ({ ...(entity ? {} : {}), ...row })), sales: sales.map(row => ({ ...row })), sheet_sync_log: log.map(row => ({ ...row })), audit_log: [] };
+  const tables = { sheet_outbox: outbox.map(row => ({ ...row })), sales: sales.map(row => ({ ...row })), sheet_sync_log: log.map(row => ({ ...row })), sales_employees: [], audit_log: [] };
   let nextId = 1000;
   class Query {
     constructor(table) { this.table = table; this.op = 'select'; this.filters = []; this.cols = '*'; this.opts = {}; this.range_ = null; this.mode = 'many'; }
@@ -17,10 +17,16 @@ function fakeClient({ outbox = [], sales = [], log = [], entity = false, auditFa
     eq(c, v) { this.filters.push(r => r[c] === v); return this; }
     neq(c, v) { this.filters.push(r => r[c] !== v); return this; }
     in(c, vs) { this.filters.push(r => vs.includes(r[c])); return this; }
+    or(expression) {
+      // "address.ilike.%x%,seller_name.ilike.%x%": basta o texto entre os % de cada parte.
+      const parts = String(expression).split(',').map(part => { const [column, , pattern] = [part.split('.')[0], 'ilike', part.slice(part.indexOf('.ilike.') + 7)]; return [column, pattern.replace(/%/g, '').toLowerCase()]; });
+      this.filters.push(r => parts.some(([column, text]) => String(r[column] || '').toLowerCase().includes(text)));
+      return this;
+    }
     lt(c, v) { this.filters.push(r => r[c] < v); return this; }
     gte(c, v) { this.filters.push(r => new Date(r[c]) >= new Date(v)); return this; }
     lte(c, v) { this.filters.push(r => new Date(r[c]) <= new Date(v)); return this; }
-    order() { return this; }
+    order(column, opts) { (this.orders = this.orders || []).push([column, !(opts && opts.ascending === false)]); return this; }
     limit() { return this; }
     range(from, to) { this.range_ = [from, to]; return this; }
     maybeSingle() { this.mode = 'maybe'; return this; }
@@ -38,7 +44,14 @@ function fakeClient({ outbox = [], sales = [], log = [], entity = false, auditFa
       let matched = rows.filter(r => this.filters.every(f => f(r)));
       if (this.op === 'update') { matched.forEach(r => Object.assign(r, this.payload)); return { data: null, error: null }; }
       if (this.opts.head) return { count: matched.length, error: null };
-      matched = matched.slice().sort((a, b) => b.id - a.id);
+      const orders = this.orders && this.orders.length ? this.orders : [['id', false]];
+      matched = matched.slice().sort((a, b) => {
+        for (const [column, ascending] of orders) {
+          if (a[column] === b[column]) continue;
+          return (a[column] > b[column] ? 1 : -1) * (ascending ? 1 : -1);
+        }
+        return 0;
+      });
       if (this.range_) matched = matched.slice(this.range_[0], this.range_[1] + 1);
       if (this.mode === 'maybe' || this.mode === 'single') return { data: matched[0] || null, error: null };
       return { data: matched, error: null };
@@ -50,65 +63,91 @@ function fakeClient({ outbox = [], sales = [], log = [], entity = false, auditFa
 const row = (id, extra = {}) => ({ id, sale_id: SALE, op: 'upsert', status: 'sent', attempts: 1, payload: {}, last_error: null, created_at: '2026-03-10T15:00:00Z', ...extra });
 const sale = (id, extra = {}) => ({ id, address: 'Rua A, 10', sale_date: '2026-03-10', seller_name: 'Ana', sheet_status: 'error', ...extra });
 
-test('parseFilters aceita filtros válidos e recusa os inválidos', () => {
-  assert.deepEqual(parseFilters({ status: 'dead', type: 'sale', from: '2026-03-01', to: '2026-03-31', offset: '50' }),
-    { status: 'dead', type: 'sale', from: '2026-03-01', to: '2026-03-31', offset: 50 });
-  assert.throws(() => parseFilters({ status: 'x' }), /Situação/);
-  assert.throws(() => parseFilters({ type: 'x' }), /Tipo/);
-  assert.throws(() => parseFilters({ from: '10/03/2026' }), /Data/);
-  assert.throws(() => parseFilters({ from: '2026-04-01', to: '2026-03-01' }), /depois/);
-  assert.equal(parseFilters({ offset: '-5' }).offset, 0);
+test('parseSaleFilters aceita filtros válidos, limpa a busca e recusa os inválidos', () => {
+  assert.deepEqual(parseSaleFilters({ status: 'error', from: '2026-03-01', to: '2026-03-31', offset: '50', q: 'Rua A' }),
+    { status: 'error', search: 'Rua A', from: '2026-03-01', to: '2026-03-31', offset: 50 });
+  assert.throws(() => parseSaleFilters({ status: 'dead' }), /Situação/);
+  assert.throws(() => parseSaleFilters({ from: '10/03/2026' }), /Data/);
+  // Formato certo, data que não existe: 400 em vez de erro do banco.
+  assert.throws(() => parseSaleFilters({ from: '2026-02-31' }), error => error.status === 400);
+  assert.throws(() => parseLogFilters({ to: '2026-13-45' }), error => error.status === 400);
+  assert.throws(() => parseSaleFilters({ from: '2026-04-01', to: '2026-03-01' }), /depois/);
+  assert.equal(parseSaleFilters({ offset: '-5' }).offset, 0);
+  // Vírgula, parênteses, aspas e curingas não entram no filtro "or" do PostgREST.
+  assert.equal(parseSaleFilters({ q: 'a,b(c)"d%e*f_g:h' }).search, 'a b c d e f g h');
+  assert.equal(parseSaleFilters({ q: 'x'.repeat(200) }).search.length, 60);
+  assert.deepEqual(parseLogFilters({ from: '2026-03-01', offset: '10' }), { from: '2026-03-01', to: '', offset: 10 });
 });
 
-test('listQueue mostra a venda pelo endereço e conta pendentes e falhas', async () => {
+test('listQueue lista vendas de todas as datas, com a situação do backup e os dados da fila', async () => {
   const client = fakeClient({
-    sales: [sale(SALE)],
-    outbox: [row(1, { status: 'dead', attempts: 5, last_error: 'Planilha ocupada.' }), row(2, { status: 'pending' }), row(3, { status: 'processing' }), row(4, { sale_id: SALE2, op: 'delete', status: 'sent' })]
+    sales: [
+      sale(SALE, { sheet_status: 'error', sheet_error: 'Planilha ocupada.' }),
+      sale(SALE2, { sale_date: '2020-01-15', sheet_status: 'synced', sheet_error: null, address: 'Rua Velha, 1' }),
+      sale('00000000-0000-4000-8000-000000000003', { sale_date: '2026-03-12', sheet_status: 'pending', sheet_error: null, address: 'Rua C, 3' })
+    ],
+    outbox: [
+      row(1, { status: 'dead', attempts: 5, last_error: 'Planilha ocupada.' }),
+      row(2, { sale_id: '00000000-0000-4000-8000-000000000003', status: 'pending', attempts: 1, next_try_at: '2026-03-12T10:05:00Z' })
+    ]
   });
   const result = await listQueue(client, {});
-  assert.equal(result.hasEntity, false);
-  assert.equal(result.pending, 2);
+  // Mais novas primeiro; a venda antiga continua na lista mesmo sem nenhum item na fila.
+  assert.deepEqual(result.items.map(item => item.address), ['Rua C, 3', 'Rua A, 10', 'Rua Velha, 1']);
+  assert.equal(result.pending, 1);
   assert.equal(result.dead, 1);
-  assert.deepEqual(result.items.map(item => item.id), [4, 3, 2, 1]);
-  const dead = result.items.find(item => item.id === 1);
-  assert.equal(dead.label, 'Rua A, 10 · 10/03/2026');
-  assert.equal(dead.entity, 'sale');
-  assert.equal(dead.canResend, true);
-  assert.equal(dead.lastError, 'Planilha ocupada.');
-  assert.equal(result.items.find(item => item.id === 4).label, 'Venda excluída');
-  assert.equal(result.items.find(item => item.id === 4).canResend, false);
+  const error = result.items.find(item => item.id === SALE);
+  assert.equal(error.sheetStatus, 'error');
+  assert.deepEqual(error.queue, { status: 'dead', attempts: 5, nextTryAt: null, lastError: 'Planilha ocupada.' });
+  assert.equal(error.canEdit, true);
+  const queued = result.items.find(item => item.address === 'Rua C, 3');
+  assert.equal(queued.queue.attempts, 1);
+  assert.equal(queued.queue.nextTryAt, '2026-03-12T10:05:00Z');
+  assert.equal(result.items.find(item => item.id === SALE2).queue, null);
+  assert.equal(result.hasMore, false);
 });
 
-test('listQueue filtra por situação e período e pagina de 50 em 50', async () => {
-  const outbox = Array.from({ length: PAGE_SIZE + 5 }, (_, index) => row(index + 1));
-  outbox.push(row(900, { status: 'dead', created_at: '2026-01-05T12:00:00Z' }));
-  const client = fakeClient({ sales: [sale(SALE)], outbox });
+test('listQueue pagina de 50 em 50 e a paginação respeita o filtro', async () => {
+  const many = Array.from({ length: PAGE_SIZE + 5 }, (_, index) => sale(`00000000-0000-4000-8000-${String(index + 100).padStart(12, '0')}`, {
+    sale_date: `2026-02-${String((index % 28) + 1).padStart(2, '0')}`, created_at: `2026-03-10T15:${String(index % 60).padStart(2, '0')}:00Z`, sheet_status: 'synced', address: `Rua ${index}`
+  }));
+  const client = fakeClient({ sales: [...many, sale(SALE, { sale_date: '2025-05-05', sheet_status: 'error' })] });
   const first = await listQueue(client, {});
   assert.equal(first.items.length, PAGE_SIZE);
   assert.equal(first.hasMore, true);
   const second = await listQueue(client, { offset: String(PAGE_SIZE) });
   assert.equal(second.items.length, 6);
   assert.equal(second.hasMore, false);
-  const dead = await listQueue(client, { status: 'dead' });
-  assert.deepEqual(dead.items.map(item => item.id), [900]);
-  const january = await listQueue(client, { from: '2026-01-01', to: '2026-01-31' });
-  assert.deepEqual(january.items.map(item => item.id), [900]);
+  const errors = await listQueue(client, { status: 'error' });
+  assert.deepEqual(errors.items.map(item => item.id), [SALE]);
+  const may = await listQueue(client, { from: '2025-05-01', to: '2025-05-31' });
+  assert.deepEqual(may.items.map(item => item.id), [SALE]);
 });
 
-test('o dia do filtro vai de 00:00 a 23:59 no horário de Brasília', async () => {
-  const client = fakeClient({ outbox: [row(1, { created_at: '2026-03-10T02:30:00Z' }), row(2, { created_at: '2026-03-10T03:30:00Z' }), row(3, { created_at: '2026-03-11T02:59:00Z' }), row(4, { created_at: '2026-03-11T03:00:00Z' })] });
-  const result = await listQueue(client, { from: '2026-03-10', to: '2026-03-10' });
-  assert.deepEqual(result.items.map(item => item.id).sort(), [2, 3]);
+test('listQueue busca por endereço ou funcionário e marca importadas como não editáveis', async () => {
+  const client = fakeClient({
+    sales: [
+      sale(SALE, { address: 'Rua das Flores, 10', seller_name: 'Ana' }),
+      sale(SALE2, { address: 'Av. Brasil, 20', seller_name: 'Bruno', source: 'import' })
+    ]
+  });
+  assert.deepEqual((await listQueue(client, { q: 'flores' })).items.map(item => item.id), [SALE]);
+  assert.deepEqual((await listQueue(client, { q: 'bruno' })).items.map(item => item.id), [SALE2]);
+  const all = await listQueue(client, {});
+  assert.equal(all.items.find(item => item.id === SALE2).canEdit, false);
+  assert.equal(all.items.find(item => item.id === SALE).canEdit, true);
 });
 
-test('sem a coluna entity, despesas vêm vazio; com ela, o filtro vale', async () => {
-  const noEntity = fakeClient({ outbox: [row(1)] });
-  assert.deepEqual((await listQueue(noEntity, { type: 'expenses' })).items, []);
-  assert.equal((await listQueue(noEntity, { type: 'sale' })).items.length, 1);
-  const withEntity = fakeClient({ entity: true, outbox: [row(1, { entity: 'sale' }), row(2, { entity: 'expenses', sale_id: null, summary: { added: 3, updated: 1, removed: 0 } })] });
-  const expenses = await listQueue(withEntity, { type: 'expenses' });
-  assert.deepEqual(expenses.items.map(item => [item.id, item.entity, item.label]), [[2, 'expenses', 'Despesas']]);
-  assert.deepEqual(expenses.items[0].summary, { added: 3, updated: 1, removed: 0 });
+test('remoções que falharam aparecem só na primeira página, com Reenviar', async () => {
+  const client = fakeClient({
+    sales: [sale(SALE, { sheet_status: 'synced' })],
+    outbox: [row(1, { op: 'delete', sale_id: SALE2, status: 'dead', attempts: 5, last_error: 'Sem acesso à planilha.', payload: { id: SALE2 } }), row(2, { op: 'delete', sale_id: SALE, status: 'sent' })]
+  });
+  const first = await listQueue(client, {});
+  assert.equal(first.removals.length, 1);
+  assert.deepEqual(first.removals[0], { id: 1, saleId: SALE2, label: `Venda excluída (${SALE2.slice(0, 8)})`, attempts: 5, lastError: 'Sem acesso à planilha.', createdAt: '2026-03-10T15:00:00Z', canResend: true });
+  assert.equal(first.removalsTotal, 1);
+  assert.deepEqual((await listQueue(client, { offset: '50' })).removals, []);
 });
 
 test('listLog devolve as correções da conferência com o rótulo da venda', async () => {
@@ -184,4 +223,12 @@ test('dois reenvios ao mesmo tempo: só um item fica na fila', async () => {
   assert.equal(results.filter(entry => entry.status === 'rejected' && entry.reason.status === 409).length, 1);
   const open = client.tables.sheet_outbox.filter(item => item.status === 'pending' || item.status === 'processing');
   assert.equal(open.length, 1);
+});
+
+test('vendas gravadas juntas (mesmo created_at e data) saem em ordem estável pelo id', async () => {
+  const same = { sale_date: '2026-03-10', created_at: '2026-03-10T15:00:00Z', sheet_status: 'synced' };
+  const client = fakeClient({ sales: ['c', 'a', 'b'].map(letter => sale(`00000000-0000-4000-8000-00000000000${letter === 'a' ? 1 : letter === 'b' ? 2 : 3}`, { ...same, address: letter })) });
+  const result = await listQueue(client, {});
+  // id decrescente como último critério: sempre a mesma ordem, página após página.
+  assert.deepEqual(result.items.map(item => item.address), ['c', 'b', 'a']);
 });

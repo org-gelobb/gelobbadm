@@ -460,7 +460,7 @@ function entriesView() {
   return {
     ok: true, rows: [...app, ...imported], salesAppUrl: 'http://localhost:3001',
     imports: importBatches.filter(b => b.status === 'complete').map(b => ({ id: b.id, name: b.name, rows: b.rows.length, mirrorToSheet: true, createdByName: 'Admin', createdAt: b.createdAt })),
-    backup: { pending: 2, dead: queueItems.filter(i => i.status === 'dead').length, lastSentAt: new Date().toISOString(), configured: true }
+    backup: { pending: 2, dead: queueSales.filter(sale => sale.sheetStatus === 'error').length + queueRemovals.length, lastSentAt: new Date().toISOString(), configured: true }
   };
 }
 function importAction(body) {
@@ -497,34 +497,68 @@ function importAction(body) {
   return null;
 }
 
-// Fila da planilha (api/_lib/sheet-queue.js): itens fictícios na memória, para a tela e o reenvio.
+// Fila da planilha (api/_lib/sheet-queue.js): vendas de todas as datas, com a situação do backup e os dados da fila.
 const queueAt = minutes => new Date(Date.now() - minutes * 60000).toISOString();
-const queueItems = [
-  { id: 6, entity: 'sale', op: 'upsert', status: 'pending', attempts: 1, nextTryAt: new Date(Date.now() + 5 * 60000).toISOString(), lastError: 'Planilha ocupada. Tente novamente.', createdAt: queueAt(2), sentAt: null, saleId: 's6', label: 'Av. Rio Branco, 120 · 10/12/2026', summary: null },
-  { id: 5, entity: 'sale', op: 'upsert', status: 'dead', attempts: 5, nextTryAt: null, lastError: 'Senha da planilha não confere: no Apps Script ela tem 32 caracteres, código 1a2b3c4d.', createdAt: queueAt(180), sentAt: null, saleId: 's5', label: 'R. Vitória, 32 · 09/12/2026', summary: null },
-  { id: 4, entity: 'sale', op: 'delete', status: 'sent', attempts: 1, nextTryAt: null, lastError: '', createdAt: queueAt(600), sentAt: queueAt(599), saleId: 's4', label: 'Venda excluída', summary: null },
-  { id: 3, entity: 'sale', op: 'upsert', status: 'sent', attempts: 1, nextTryAt: null, lastError: '', createdAt: queueAt(900), sentAt: queueAt(899), saleId: 's3', label: 'R. Santa Ifigênia, 88 · 08/12/2026', summary: null }
+const queueSales = [
+  ...sales.map(sale => ({
+    ...sale, employeeId: null, notes: '', source: 'app', canEdit: true,
+    queue: sale.sheetStatus === 'error'
+      ? { status: 'dead', attempts: 5, nextTryAt: null, lastError: 'Senha da planilha não confere: no Apps Script ela tem 32 caracteres, código 1a2b3c4d.' }
+      : sale.sheetStatus === 'pending' ? { status: 'pending', attempts: 1, nextTryAt: new Date(Date.now() + 5 * 60000).toISOString(), lastError: 'Planilha ocupada. Tente novamente.' } : null,
+    sheetError: sale.sheetStatus === 'error' ? 'Senha da planilha não confere.' : null
+  })),
+  // Vendas antigas (fora dos 30 dias da fila): continuam na lista, só aparecem nas páginas seguintes.
+  ...Array.from({ length: 40 }, (_, i) => ({
+    id: `old${i}`, saleDate: iso(2025, (i % 12) + 1, (i % 27) + 1), employeeId: null, sellerName: pick(['Marcos', 'Juliana'], i), address: `R. Antiga, ${100 + i}`,
+    items: [saleItem(mockProducts[0], 3, 10)], total: 30, payment: 'pix', notes: '', source: i === 7 ? 'import' : 'app', canEdit: i !== 7,
+    sheetStatus: 'synced', sheetError: null, queue: null
+  }))
 ];
-let queueNextId = 7;
+const queueRemovals = [
+  { id: 5, saleId: 'gone0000-0000-4000-8000-000000000001', label: 'Venda excluída (gone0000)', attempts: 5, lastError: 'Planilha ocupada. Tente novamente.', createdAt: queueAt(180), canResend: true }
+];
 const queueLog = [
   { id: 2, createdAt: queueAt(1000), kind: 'ausente', saleId: 's2', label: 'Al. Barão de Limeira, 410 · 07/12/2026', detail: {} },
   { id: 1, createdAt: queueAt(1000), kind: 'sobrando', saleId: 's1', label: 'Venda que não existe mais', detail: {} }
 ];
 function queueView(url) {
   const status = url.searchParams.get('status');
-  const type = url.searchParams.get('type');
-  const items = queueItems.filter(item => (!status || item.status === status) && (!type || item.entity === type))
-    .sort((a, b) => b.id - a.id).map(item => ({ ...item, canResend: item.status === 'dead' }));
-  return { items, hasMore: false, hasEntity: false, pageSize: 50, pending: queueItems.filter(i => i.status === 'pending' || i.status === 'processing').length, dead: queueItems.filter(i => i.status === 'dead').length };
+  const from = url.searchParams.get('from');
+  const to = url.searchParams.get('to');
+  const q = (url.searchParams.get('q') || '').toLowerCase();
+  const offset = Number(url.searchParams.get('offset')) || 0;
+  const list = queueSales
+    .filter(sale => (!status || sale.sheetStatus === status) && (!from || sale.saleDate >= from) && (!to || sale.saleDate <= to)
+      && (!q || sale.address.toLowerCase().includes(q) || sale.sellerName.toLowerCase().includes(q)))
+    .sort((a, b) => (a.saleDate < b.saleDate ? 1 : a.saleDate > b.saleDate ? -1 : 0));
+  return {
+    items: list.slice(offset, offset + 50), removals: offset === 0 ? queueRemovals : [], hasMore: list.length > offset + 50, pageSize: 50,
+    pending: queueSales.filter(sale => sale.sheetStatus === 'pending').length, dead: queueSales.filter(sale => sale.sheetStatus === 'error').length + queueRemovals.length
+  };
 }
 function queueAction(body) {
-  if (body.action !== 'resendQueueItem') return null;
-  const item = queueItems.find(entry => entry.id === Number(body.id));
-  if (!item) return [404, { error: 'Item não encontrado. Atualize a lista.' }];
-  if (item.status !== 'dead') return [400, { error: 'Só dá para reenviar um item que falhou.' }];
-  item.status = 'superseded';
-  queueItems.push({ ...item, id: queueNextId, status: 'pending', attempts: 0, lastError: '', createdAt: new Date().toISOString() });
-  return [200, { resent: true, newItemId: queueNextId++ }];
+  if (body.action === 'resendQueueItem') {
+    const index = queueRemovals.findIndex(entry => entry.id === Number(body.id));
+    if (index < 0) return [404, { error: 'Item não encontrado. Atualize a lista.' }];
+    queueRemovals.splice(index, 1);
+    return [200, { resent: true, newItemId: 99 }];
+  }
+  const sale = queueSales.find(entry => entry.id === body.id);
+  if (body.action === 'resyncSale' && sale) {
+    sale.sheetStatus = 'pending';
+    sale.sheetError = null;
+    sale.queue = { status: 'pending', attempts: 0, nextTryAt: new Date(Date.now() + 60000).toISOString(), lastError: '' };
+    return [200, { sale }];
+  }
+  if (body.action === 'deleteSale' && sale) {
+    queueSales.splice(queueSales.indexOf(sale), 1);
+    return [200, { deleted: true }];
+  }
+  if (body.action === 'updateSale' && sale) {
+    Object.assign(sale, { address: body.address, sellerName: body.sellerName, saleDate: body.saleDate, payment: body.payment, sheetStatus: 'pending', queue: { status: 'pending', attempts: 0, nextTryAt: new Date(Date.now() + 60000).toISOString(), lastError: '' } });
+    return [200, { sale }];
+  }
+  return null;
 }
 
 function handle(req, res, url) {

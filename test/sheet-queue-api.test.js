@@ -6,15 +6,17 @@ const assert = require('node:assert/strict');
 const state = { tables: {}, users: [] };
 const resetDb = () => {
   state.users = [];
-  state.tables = { user_profiles: [], sheet_outbox: [], sheet_sync_log: [], sales: [], audit_log: [] };
+  state.tables = { user_profiles: [], sheet_outbox: [], sheet_sync_log: [], sales: [], sales_employees: [], audit_log: [] };
 };
 
 class Query {
   constructor(table) { this.table = table; this.op = 'select'; this.filters = []; this.mode = 'many'; this.opts = {}; }
-  select(columns, opts) { if (this.op === 'select') { this.columns = columns; this.opts = opts || {}; } return this; }
+  select(columns, opts) { if (this.op === 'select') { this.columns = columns; this.opts = opts || {}; } else this.returning = true; return this; }
   insert(rows) { this.op = 'insert'; this.payload = Array.isArray(rows) ? rows : [rows]; return this; }
   update(fields) { this.op = 'update'; this.payload = fields; return this; }
+  delete() { this.op = 'delete'; return this; }
   eq(column, value) { this.filters.push(row => row[column] === value); return this; }
+  or() { return this; }
   neq(column, value) { this.filters.push(row => row[column] !== value); return this; }
   in(column, values) { this.filters.push(row => values.includes(row[column])); return this; }
   lt(column, value) { this.filters.push(row => row[column] < value); return this; }
@@ -36,7 +38,8 @@ class Query {
       return { data: this.mode === 'single' ? made[0] : made, error: null };
     }
     const matched = rows.filter(row => this.filters.every(filter => filter(row)));
-    if (this.op === 'update') { matched.forEach(row => Object.assign(row, this.payload)); return { data: null, error: null }; }
+    if (this.op === 'update') { matched.forEach(row => Object.assign(row, this.payload)); return { data: this.returning ? (this.mode === 'single' ? matched[0] : matched) : null, error: null }; }
+    if (this.op === 'delete') { state.tables[this.table] = rows.filter(row => !matched.includes(row)); return { data: null, error: null }; }
     if (this.opts.head) return { count: matched.length, error: null };
     if (this.mode === 'maybe' || this.mode === 'single') return { data: matched[0] || null, error: null };
     return { data: matched, error: null };
@@ -124,15 +127,39 @@ test('o administrador lê a fila com o erro e reenvia pelo handler', async () =>
   resetDb();
   const admin = addUser({ email: 'admin@x.com', isAdmin: true });
   const saleId = '00000000-0000-4000-8000-0000000000aa';
-  state.tables.sales.push({ id: saleId, address: 'Rua A, 10', sale_date: '2026-03-10', seller_name: 'Ana', sheet_status: 'error' });
+  state.tables.sales.push({ id: saleId, address: 'Rua A, 10', sale_date: '2026-03-10', seller_name: 'Ana', sheet_status: 'error', items: [], created_at: '2026-03-10T15:00:00Z' });
   state.tables.sheet_outbox.push({ id: 1, sale_id: saleId, op: 'upsert', status: 'dead', attempts: 5, last_error: 'Planilha ocupada.', payload: {}, created_at: '2026-03-10T15:00:00Z' });
   const list = await call({ method: 'GET', token: admin.token, query: { view: 'sheetQueue' } });
   assert.equal(list.statusCode, 200);
-  assert.equal(list.body.items[0].lastError, 'Planilha ocupada.');
+  assert.equal(list.body.items[0].address, 'Rua A, 10');
+  assert.equal(list.body.items[0].queue.lastError, 'Planilha ocupada.');
   assert.equal(list.body.dead, 1);
   const resent = await call({ method: 'POST', token: admin.token, body: { action: 'resendQueueItem', id: 1 } });
   assert.equal(resent.statusCode, 200);
   assert.equal(resent.body.resent, true);
   assert.equal(state.tables.sheet_outbox.filter(item => item.status === 'pending').length, 1);
   assert.equal(state.tables.audit_log[0].entity_type, 'sheet_queue');
+});
+
+test('Reenviar a venda dá baixa no envio que tinha falhado; excluir a venda também', async () => {
+  resetDb();
+  const admin = addUser({ email: 'admin@x.com', isAdmin: true });
+  const saleId = '00000000-0000-4000-8000-0000000000aa';
+  const other = '00000000-0000-4000-8000-0000000000bb';
+  const base = { address: 'Rua A, 10', sale_date: '2026-03-10', seller_name: 'Ana', items: [], created_at: '2026-03-10T15:00:00Z', source: 'app' };
+  state.tables.sales.push({ id: saleId, ...base, sheet_status: 'error' }, { id: other, ...base, sheet_status: 'error' });
+  state.tables.sheet_outbox.push(
+    { id: 1, sale_id: saleId, op: 'upsert', status: 'dead', payload: {} },
+    { id: 2, sale_id: other, op: 'upsert', status: 'dead', payload: {} }
+  );
+  const resent = await call({ method: 'POST', token: admin.token, body: { action: 'resyncSale', id: saleId } });
+  assert.equal(resent.statusCode, 200);
+  assert.equal(state.tables.sheet_outbox.find(item => item.id === 1).status, 'superseded');
+  assert.equal(state.tables.sheet_outbox.find(item => item.id === 2).status, 'dead');
+  assert.equal((await call({ method: 'GET', token: admin.token, query: { view: 'sheetQueue' } })).body.dead, 1);
+
+  const removed = await call({ method: 'POST', token: admin.token, body: { action: 'deleteSale', id: other } });
+  assert.equal(removed.statusCode, 200);
+  assert.equal(state.tables.sheet_outbox.find(item => item.id === 2).status, 'superseded');
+  assert.equal((await call({ method: 'GET', token: admin.token, query: { view: 'sheetQueue' } })).body.dead, 0);
 });

@@ -1082,22 +1082,21 @@
       <div class="sales-app-heading">
         <div class="contracts-heading">
           <h1 id="sheetQueueHeading" tabindex="-1">Fila da planilha</h1>
-          <p>Acompanhe o envio das vendas para a planilha de backup e corrija as vendas do app. A planilha é só uma cópia e nunca é editada à mão: tudo vai pelo sistema, e itens que falharam podem ser reenviados aqui. Itens enviados ou substituídos ficam na fila por 30 dias; os que falharam ficam até serem reenviados; as correções da conferência diária ficam por 6 meses.</p>
+          <p>Todas as vendas do app e a situação delas na planilha de backup: no backup, na fila ou com erro. Corrija, exclua ou reenvie a venda na própria linha. A planilha é só uma cópia e nunca é editada à mão: tudo vai pelo sistema. As correções da conferência diária ficam guardadas por 6 meses.</p>
         </div>
       </div>
       <div class="contract-tabs sheet-queue-tabs" id="sheetQueueTabs" role="tablist" aria-label="Fila da planilha">
         <button class="contract-tab active" id="sheetQueueTabQueue" type="button" role="tab" aria-selected="true" aria-controls="sheetQueuePanel" tabindex="0">Fila</button>
         <button class="contract-tab" id="sheetQueueTabLog" type="button" role="tab" aria-selected="false" aria-controls="sheetQueuePanel" tabindex="-1">Conferência diária</button>
-        <button class="contract-tab" id="sheetQueueTabSales" type="button" role="tab" aria-selected="false" aria-controls="salesAppSalesPanel" tabindex="-1">Vendas do app</button>
       </div>
       <section class="card contract-panel" id="sheetQueuePanel" role="tabpanel" aria-labelledby="sheetQueueTabQueue">
         <div class="contract-panel-heading">
-          <div><h2 id="sheetQueuePanelTitle">Itens da fila</h2><p id="sheetQueueSummary">Filtre por tipo, situação e período.</p></div>
-          <span class="contract-count" id="sheetQueueCount">0 itens</span>
+          <div><h2 id="sheetQueuePanelTitle">Vendas e backup</h2><p id="sheetQueueSummary">Filtre por situação, período e busca.</p></div>
+          <span class="contract-count" id="sheetQueueCount">0 vendas</span>
         </div>
         <form class="audit-filters" id="sheetQueueFilters" novalidate>
-          <label class="filter-field" id="sheetQueueTypeField"><span>Tipo</span><select id="sheetQueueType"><option value="">Todos</option><option value="sale">Vendas</option><option value="expenses">Despesas</option></select></label>
-          <label class="filter-field" id="sheetQueueStatusField"><span>Situação</span><select id="sheetQueueStatus"><option value="">Todas</option><option value="pending">Pendente</option><option value="processing">Enviando</option><option value="sent">Enviado</option><option value="dead">Falhou</option><option value="superseded">Substituído</option></select></label>
+          <label class="filter-field" id="sheetQueueSearchField"><span>Buscar</span><input id="sheetQueueSearch" type="search" autocomplete="off" maxlength="60" placeholder="Endereço ou funcionário"></label>
+          <label class="filter-field" id="sheetQueueStatusField"><span>Situação</span><select id="sheetQueueStatus"><option value="">Todas</option><option value="synced">No backup</option><option value="pending">Na fila</option><option value="error">Erro no backup</option><option value="skipped">Não enviada</option></select></label>
           <label class="filter-field"><span>De</span><input id="sheetQueueFrom" type="date"></label>
           <label class="filter-field"><span>Até</span><input id="sheetQueueTo" type="date"></label>
           <div class="audit-filter-actions">
@@ -1106,19 +1105,6 @@
             <button class="button" id="sheetQueueRefresh" type="button">Atualizar</button>
           </div>
         </form>
-        <p class="account-status" id="sheetQueueStatusText" role="status" aria-live="polite"></p>
-        <div class="audit-list" id="sheetQueueList"></div>
-        <div><button class="button" id="sheetQueueMore" type="button" hidden>Carregar mais</button></div>
-      </section>
-
-    <section class="card contract-panel" id="salesAppSalesPanel" role="tabpanel" aria-labelledby="sheetQueueTabSales" hidden>
-        <div class="contract-panel-heading">
-          <div><h2>Vendas do mês</h2><p id="salesAppSummary">—</p></div>
-          <div class="contract-panel-actions">
-            <label class="filter-field"><span>Mês</span><input id="salesAppMonth" type="month"></label>
-            <button class="button" id="salesAppRefresh" type="button">Atualizar</button>
-          </div>
-        </div>
         <p class="account-status" id="salesAppStatus" role="status" aria-live="polite"></p>
         <form class="card sales-edit-form" id="salesEditForm" aria-labelledby="salesEditHeading" hidden>
           <h3 id="salesEditHeading">Corrigir venda</h3>
@@ -1148,12 +1134,14 @@
             <button class="button button-primary" type="submit">Salvar correção</button>
           </div>
         </form>
-        <div class="table-scroll sales-app-table">
-          <table>
-            <thead><tr><th scope="col">Data</th><th scope="col">Funcionário</th><th scope="col">Endereço</th><th scope="col">Produtos</th><th scope="col">Total</th><th scope="col">Pagamento</th><th scope="col">Backup</th><th scope="col"><span class="sr-only">Ações</span></th></tr></thead>
-            <tbody id="salesAppBody"><tr><td class="empty-row" colspan="8">Carregando…</td></tr></tbody>
-          </table>
-        </div>
+        <p class="account-status" id="sheetQueueStatusText" role="status" aria-live="polite"></p>
+        <section class="sheet-queue-removals" id="sheetQueueRemovals" aria-labelledby="sheetQueueRemovalsHeading" hidden>
+          <h3 id="sheetQueueRemovalsHeading">Remoções que falharam</h3>
+          <p class="panel-subtitle">A venda já foi excluída, mas a linha continua na planilha. Reenvie para tentar tirar a linha de novo.</p>
+          <div class="audit-list" id="sheetQueueRemovalsList"></div>
+        </section>
+        <div class="audit-list" id="sheetQueueList"></div>
+        <div><button class="button" id="sheetQueueMore" type="button" hidden>Carregar mais</button></div>
       </section>
     </section>
 

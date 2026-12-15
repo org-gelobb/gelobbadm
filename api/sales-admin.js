@@ -733,6 +733,11 @@ const actions = {
     if (sale.sheet_status === 'skipped') throw new PublicError(400, 'Esta venda não é enviada para a planilha.');
     const { error: queueError } = await client.from('sheet_outbox').insert({ sale_id: sale.id, op: 'upsert' });
     if (queueError) throw queueError;
+    // O envio que tinha falhado sai da lista de falhas: o novo item o substitui (senão o aviso de falha nunca zera).
+    const { error: supersedeError } = await client.from('sheet_outbox')
+      .update({ status: 'superseded', updated_at: new Date().toISOString() })
+      .eq('sale_id', sale.id).eq('op', 'upsert').eq('status', 'dead');
+    if (supersedeError) throw supersedeError;
     const { data, error } = await client.from('sales').update({ sheet_status: 'pending', sheet_error: null }).eq('id', sale.id).select(SALE_COLUMNS).single();
     if (error) throw error;
     return { status: 200, body: { sale: publicSale(data) } };
@@ -749,6 +754,11 @@ const actions = {
     if (sale.source === 'import') throw new PublicError(400, 'Venda importada: remova a planilha inteira em Vendas > Planilhas.');
     const { error } = await client.from('sales').delete().eq('id', sale.id);
     if (error) throw error;
+    // Envio que tinha falhado de uma venda que já não existe não tem mais o que enviar: sai da lista de falhas.
+    const { error: supersedeError } = await client.from('sheet_outbox')
+      .update({ status: 'superseded', updated_at: new Date().toISOString() })
+      .eq('sale_id', sale.id).eq('op', 'upsert').eq('status', 'dead');
+    if (supersedeError) throw supersedeError;
     await reopenClosings(client, sale.employee_id, [sale.sale_date]);
     await recordAudit(client, user, saleAuditEntry(sale, { action: 'delete', before: saleAuditView(sale) }));
     return { status: 200, body: { deleted: true } };

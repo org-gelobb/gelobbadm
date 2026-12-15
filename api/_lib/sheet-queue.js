@@ -1,41 +1,47 @@
-// Tela "Fila da planilha" (só administrador): lê a fila do backup (public.sheet_outbox) e as correções da
-// conferência diária (public.sheet_sync_log) e reenvia itens que falharam. Só leitura: a planilha nunca é
-// alterada por aqui, o reenvio apenas cria um novo item na fila e o worker faz o resto.
-// As tabelas ficam fechadas ao navegador (o último erro pode trazer detalhes da senha da planilha),
-// por isso a leitura passa pelo servidor, com a chave service-role, depois de conferir o administrador.
-const { PublicError } = require('./sales');
+// Tela "Fila da planilha" (só administrador): lista as vendas com a situação do backup na planilha, mostra as
+// correções da conferência diária (public.sheet_sync_log) e reenvia itens da fila que falharam. A lista é por venda
+// (tabela sales, todas as datas, paginada), não pelos itens de public.sheet_outbox, porque a fila apaga o que já foi
+// enviado depois de 30 dias e a venda antiga continua precisando ser corrigida ou excluída.
+// Só leitura: a planilha nunca é alterada por aqui, o reenvio apenas cria um novo item na fila e o worker faz o resto.
+// As tabelas ficam fechadas ao navegador (o último erro pode trazer detalhes da senha da planilha), por isso a leitura
+// passa pelo servidor, com a chave service-role, depois de conferir o administrador.
+const { PublicError, SALE_COLUMNS, publicSale, employeeDirectory, isValidIsoDate } = require('./sales');
 const { recordAudit } = require('./audit');
 const { chunk } = require('./sheet-outbox');
 
 const PAGE_SIZE = 50;
-const STATUSES = ['pending', 'processing', 'sent', 'dead', 'superseded'];
-const ENTITIES = ['sale', 'expenses'];
+// Situação do backup da venda (sales.sheet_status).
+const SALE_STATUSES = ['synced', 'pending', 'error', 'skipped'];
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+const SEARCH_MAX = 60;
 
 // America/Sao_Paulo não tem horário de verão desde 2019: o dia vai de 00:00 a 23:59 em UTC-3.
 const dayStart = date => `${date}T00:00:00-03:00`;
 const dayEnd = date => `${date}T23:59:59.999-03:00`;
 
-function parseFilters(query = {}) {
+function readDates(query) {
   const text = key => (typeof query[key] === 'string' ? query[key].trim() : '');
-  const status = text('status');
-  const type = text('type');
   const from = text('from');
   const to = text('to');
-  if (status && !STATUSES.includes(status)) throw new PublicError(400, 'Situação inválida.');
-  if (type && !ENTITIES.includes(type)) throw new PublicError(400, 'Tipo inválido.');
-  if ((from && !DATE_PATTERN.test(from)) || (to && !DATE_PATTERN.test(to))) throw new PublicError(400, 'Data inválida.');
+  // O formato certo não basta: 2026-02-31 passa pelo regex e o banco recusaria.
+  if ((from && !(DATE_PATTERN.test(from) && isValidIsoDate(from))) || (to && !(DATE_PATTERN.test(to) && isValidIsoDate(to)))) throw new PublicError(400, 'Data inválida.');
   if (from && to && from > to) throw new PublicError(400, 'A data inicial é depois da data final.');
   const offset = Math.max(0, Math.min(Number.parseInt(query.offset, 10) || 0, 100000));
-  return { status, type, from, to, offset };
+  return { from, to, offset };
 }
 
-// A coluna entity (vendas x despesas) chega com a issue #66. Até lá toda linha da fila é uma venda.
-async function hasEntityColumn(client) {
-  const { error } = await client.from('sheet_outbox').select('entity').limit(1);
-  if (!error) return true;
-  if (error.code === '42703' || /entity/i.test(error.message || '')) return false;
-  throw error;
+// Filtros da lista de vendas: situação do backup, período pela data da venda, busca por endereço ou funcionário.
+function parseSaleFilters(query = {}) {
+  const status = typeof query.status === 'string' ? query.status.trim() : '';
+  if (status && !SALE_STATUSES.includes(status)) throw new PublicError(400, 'Situação inválida.');
+  // Vírgula, parênteses, aspas e curingas têm sentido no filtro "or" do PostgREST: saem da busca.
+  const search = (typeof query.q === 'string' ? query.q : '').replace(/[,()"'\\%*_:]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, SEARCH_MAX);
+  return { status, search, ...readDates(query) };
+}
+
+// Filtros da conferência diária: só período (pela data da correção) e página.
+function parseLogFilters(query = {}) {
+  return readDates(query);
 }
 
 function dayLabel(value) {
@@ -57,67 +63,10 @@ async function saleLabels(client, saleIds) {
   return labels;
 }
 
-function itemLabel(row, entity, labels) {
-  if (entity === 'expenses') return 'Despesas';
-  if (labels.has(row.sale_id)) return labels.get(row.sale_id);
-  return row.op === 'delete' ? 'Venda excluída' : 'Venda que não existe mais';
-}
-
-function publicItem(row, withEntity, labels) {
-  const entity = withEntity && row.entity ? row.entity : 'sale';
-  return {
-    id: row.id,
-    entity,
-    op: row.op,
-    status: row.status,
-    attempts: row.attempts || 0,
-    nextTryAt: row.next_try_at || null,
-    lastError: row.last_error || '',
-    createdAt: row.created_at,
-    sentAt: row.sent_at || null,
-    saleId: row.sale_id || null,
-    label: itemLabel(row, entity, labels),
-    summary: row.summary || null,
-    canResend: row.status === 'dead'
-  };
-}
-
-function applyDates(request, filters) {
-  let next = request;
-  if (filters.from) next = next.gte('created_at', dayStart(filters.from));
-  if (filters.to) next = next.lte('created_at', dayEnd(filters.to));
-  return next;
-}
-
 async function countStatus(client, status) {
   const { count, error } = await client.from('sheet_outbox').select('id', { count: 'exact', head: true }).eq('status', status);
   if (error) throw error;
   return count || 0;
-}
-
-async function listQueue(client, query) {
-  const filters = parseFilters(query);
-  const withEntity = await hasEntityColumn(client);
-  const empty = { items: [], hasMore: false, hasEntity: withEntity, pending: 0, dead: 0, pageSize: PAGE_SIZE };
-  // Sem a coluna entity ainda não há fila de despesas.
-  if (filters.type === 'expenses' && !withEntity) return { ...empty, ...(await totals(client)) };
-
-  let request = client.from('sheet_outbox').select('*').order('id', { ascending: false }).range(filters.offset, filters.offset + PAGE_SIZE);
-  if (filters.status) request = request.eq('status', filters.status);
-  if (filters.type && withEntity) request = request.eq('entity', filters.type);
-  request = applyDates(request, filters);
-  const { data, error } = await request;
-  if (error) throw error;
-  const rows = data || [];
-  const page = rows.slice(0, PAGE_SIZE);
-  const labels = await saleLabels(client, page.map(row => row.sale_id));
-  return {
-    items: page.map(row => publicItem(row, withEntity, labels)),
-    hasMore: rows.length > PAGE_SIZE,
-    hasEntity: withEntity,
-    pageSize: PAGE_SIZE,
-    ...(await totals(client))
-  };
 }
 
 async function totals(client) {
@@ -125,10 +74,94 @@ async function totals(client) {
   return { pending: pending + processing, dead };
 }
 
+// Dados da fila de cada venda que ainda não está no backup: tentativas, próxima tentativa, último erro.
+async function queueInfo(client, saleIds) {
+  const info = new Map();
+  for (const part of chunk(saleIds, 100)) {
+    const { data, error } = await client.from('sheet_outbox')
+      .select('id, sale_id, status, attempts, next_try_at, last_error')
+      .in('sale_id', part)
+      .in('status', ['pending', 'processing', 'dead'])
+      .order('id', { ascending: false });
+    if (error) throw error;
+    // O item mais recente de cada venda vale.
+    (data || []).forEach(item => { if (!info.has(item.sale_id)) info.set(item.sale_id, item); });
+  }
+  return info;
+}
+
+// Remoções da planilha que falharam: a venda já foi excluída e a linha continua lá. Sem Corrigir/Excluir, só Reenviar.
+// A tela mostra até REMOVALS_LIMIT; o total diz se há mais (elas aparecem conforme as primeiras são reenviadas).
+const REMOVALS_LIMIT = 100;
+async function failedRemovals(client) {
+  const { data, error, count } = await client.from('sheet_outbox')
+    .select('id, sale_id, status, attempts, last_error, created_at', { count: 'exact' })
+    .eq('op', 'delete')
+    .eq('status', 'dead')
+    .order('id', { ascending: false })
+    .limit(REMOVALS_LIMIT);
+  if (error) throw error;
+  const items = (data || []).map(row => ({
+    id: row.id,
+    saleId: row.sale_id,
+    label: `Venda excluída${row.sale_id ? ` (${String(row.sale_id).slice(0, 8)})` : ''}`,
+    attempts: row.attempts || 0,
+    lastError: row.last_error || '',
+    createdAt: row.created_at,
+    canResend: true
+  }));
+  return { items, total: Number.isFinite(count) ? count : items.length };
+}
+
+async function removalsView(client) {
+  const { items, total } = await failedRemovals(client);
+  return { removals: items, removalsTotal: total };
+}
+
+// Lista paginada das vendas, de todas as datas, com a situação do backup e as ações da linha.
+async function listQueue(client, query) {
+  const filters = parseSaleFilters(query);
+  let request = client.from('sales').select(SALE_COLUMNS)
+    .order('sale_date', { ascending: false })
+    .order('created_at', { ascending: false })
+    // Vendas gravadas na mesma transação (importação) têm o mesmo created_at: o id desempata e a paginação não repete nem pula linha.
+    .order('id', { ascending: false })
+    .range(filters.offset, filters.offset + PAGE_SIZE);
+  if (filters.status) request = request.eq('sheet_status', filters.status);
+  if (filters.from) request = request.gte('sale_date', filters.from);
+  if (filters.to) request = request.lte('sale_date', filters.to);
+  if (filters.search) request = request.or(`address.ilike.%${filters.search}%,seller_name.ilike.%${filters.search}%`);
+  const [{ data, error }, directory] = await Promise.all([request, employeeDirectory(client)]);
+  if (error) throw error;
+  const rows = data || [];
+  const page = rows.slice(0, PAGE_SIZE);
+  // O nome mostrado é o atual da pessoa (o gravado na venda fica só para quem não tem mais cadastro).
+  const names = new Map(directory.map(employee => [employee.id, employee.name]));
+  const info = await queueInfo(client, page.filter(sale => sale.sheet_status !== 'synced' && sale.sheet_status !== 'skipped').map(sale => sale.id));
+  return {
+    items: page.map(sale => {
+      const item = info.get(sale.id);
+      const view = publicSale(sale);
+      return {
+        ...view,
+        sellerName: names.get(sale.employee_id) || sale.seller_name,
+        queue: item ? { status: item.status, attempts: item.attempts || 0, nextTryAt: item.next_try_at || null, lastError: item.last_error || '' } : null,
+        // Venda importada de planilha não é corrigida nem excluída pelo painel (o servidor recusa); reenviar vale para todas.
+        canEdit: view.source !== 'import'
+      };
+    }),
+    ...(filters.offset === 0 ? await removalsView(client) : { removals: [], removalsTotal: 0 }),
+    hasMore: rows.length > PAGE_SIZE,
+    pageSize: PAGE_SIZE,
+    ...(await totals(client))
+  };
+}
+
 async function listLog(client, query) {
-  const filters = parseFilters(query);
+  const filters = parseLogFilters(query);
   let request = client.from('sheet_sync_log').select('*').order('id', { ascending: false }).range(filters.offset, filters.offset + PAGE_SIZE);
-  request = applyDates(request, filters);
+  if (filters.from) request = request.gte('created_at', dayStart(filters.from));
+  if (filters.to) request = request.lte('created_at', dayEnd(filters.to));
   const { data, error } = await request;
   if (error) throw error;
   const rows = data || [];
@@ -224,4 +257,4 @@ async function resendItem(client, body, user) {
   return { status: 200, body: { resent: true, newItemId: created.id } };
 }
 
-module.exports = { PAGE_SIZE, parseFilters, hasEntityColumn, listQueue, listLog, resendItem };
+module.exports = { PAGE_SIZE, parseSaleFilters, parseLogFilters, listQueue, listLog, resendItem };
