@@ -121,6 +121,7 @@
     appAccessPage: document.getElementById('appAccessPage'),
     sidebarAppAccess: document.getElementById('sidebarAppAccess'),
     profileMenuAudit: document.getElementById('profileMenuAudit'),
+    profileMenuSheetQueue: document.getElementById('profileMenuSheetQueue'),
     supplierContracts: document.getElementById('supplierContractsButton'),
     homeSales: document.getElementById('homeSalesButton'),
     homePurchases: document.getElementById('homePurchasesButton'),
@@ -301,6 +302,8 @@
   let contractToTerminate = null;
   let selectedTerminationFiles = [];
   let activeModule = 'expenses';
+  // Atualização automática da tela Fila da planilha (declarada aqui para setSidebarSelection poder pará-la a qualquer hora).
+  let sheetQueueRefreshTimer = null;
   // Vendas: tudo vem de public.sales (vendas do app + lotes de planilhas anexadas).
   let salesView = 'summary';
   let salesSources = [];
@@ -743,6 +746,7 @@
     elements.profileMenuEmail.textContent = currentUser && currentUser.email ? currentUser.email : '';
     elements.profileMenuUsers.hidden = !currentUser || !currentUser.isAdmin;
     elements.profileMenuAudit.hidden = !(currentUser && currentUser.isAdmin);
+    elements.profileMenuSheetQueue.hidden = !(currentUser && currentUser.isAdmin);
     elements.profileMenuSettings.hidden = visibleSettingsSections().length === 0;
     elements.homeFinance.hidden = !canFinance && !canInvoice;
     elements.homePeople.hidden = !canPeople;
@@ -753,7 +757,6 @@
     elements.homeInvoice.hidden = !canInvoice;
     const isAdmin = Boolean(currentUser && currentUser.isAdmin);
     elements.sidebarFinanceGroup.hidden = !canFinance && !canInvoice && !isAdmin;
-    salesApp.salesTab.hidden = !isAdmin;
     document.getElementById('timesheetHistoryButton').hidden = !isAdmin;
     elements.sidebarAppAccess.hidden = !isAdmin;
     elements.peopleAppAccess.hidden = !isAdmin;
@@ -1393,6 +1396,7 @@
     persons: ['Gestão de pessoas', 'Pessoas'],
     appAccess: ['Gestão de pessoas', 'Acessos ao app'],
     audit: ['Minha conta', 'Histórico de alterações'],
+    sheetQueue: ['Minha conta', 'Fila da planilha'],
     supplierManagement: ['Gestão de fornecedores'],
     supplierContracts: ['Gestão de fornecedores', 'Contratos'],
     account: ['Minha conta']
@@ -1435,15 +1439,9 @@
     header: document.getElementById('salesArea'),
     areaStatus: document.getElementById('salesAreaStatus'),
     summaryTab: document.getElementById('salesSummaryTab'),
-    salesTab: document.getElementById('salesAppSalesTab'),
     sourcesTab: document.getElementById('salesSourcesTab'),
-    salesPanel: document.getElementById('salesAppSalesPanel'),
     sourcesPanel: document.getElementById('salesSourcesPanel'),
-    month: document.getElementById('salesAppMonth'),
-    refresh: document.getElementById('salesAppRefresh'),
-    summary: document.getElementById('salesAppSummary'),
     status: document.getElementById('salesAppStatus'),
-    body: document.getElementById('salesAppBody'),
     editForm: document.getElementById('salesEditForm'),
     editStatus: document.getElementById('salesEditStatus'),
     editCancel: document.getElementById('salesEditCancel'),
@@ -1496,7 +1494,6 @@
     closingCount: document.getElementById('salesClosingCount'),
     pendingDays: document.getElementById('salesClosingPendingDays')
   };
-  let salesAppSales = [];
   let editingSaleId = null;
 
   async function salesAdminRequest(method, query, payload) {
@@ -1538,17 +1535,16 @@
     return `${day}/${month}/${year}`;
   }
 
-  // Área única de vendas. Abas: summary (painel), entries e employees (só administrador),
-  // closing (fechamento do dia): administrador e Financeiro; sources (planilhas).
+  // Área única de vendas. Abas: summary (painel), closing (fechamento do dia) e sources (planilhas).
+  // Os lançamentos do app (corrigir, excluir, reenviar) ficam em Minha conta › Fila da planilha (só administrador).
   // O A receber (baixa das vendas á receber) fica dentro do Resumo.
   function showSales(view) {
     if (!hasPermission('finance')) {
       showAccessDenied('Financeiro');
       return;
     }
-    const adminOnly = view === 'entries';
     const entering = salesApp.header.hidden;
-    salesView = adminOnly && !currentUser.isAdmin ? 'summary' : view;
+    salesView = view;
     activeModule = 'sales';
     closeSidebar();
     homePage.hidden = true;
@@ -1566,7 +1562,6 @@
     setError('');
     [
       [salesApp.summaryTab, 'summary', null],
-      [salesApp.salesTab, 'entries', salesApp.salesPanel],
       [salesApp.closingTab, 'closing', salesApp.closingPanel],
       [salesApp.sourcesTab, 'sources', salesApp.sourcesPanel]
     ].forEach(([tab, key, panel]) => {
@@ -1582,38 +1577,11 @@
       loadSalesClosing();
       loadPendingClosings();
     }
-    if (salesView === 'entries') {
-      if (!salesApp.month.value) {
-        const today = new Date();
-        salesApp.month.value = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`;
-      }
-      closeSaleEditor();
-      loadSalesAppSales();
-    }
     if (entering) {
       loadAppSheet();
       if (salesView !== 'closing') loadPendingClosings();
       closeReceivableForm();
       loadReceivables();
-    }
-  }
-
-  // keepStatus: recarga logo depois de uma ação (corrigir, excluir, reenviar): mantém a mensagem dela na tela.
-  async function loadSalesAppSales({ keepStatus = false } = {}) {
-    const month = salesApp.month.value;
-    if (!/^\d{4}-\d{2}$/.test(month)) return;
-    if (!keepStatus) salesApp.status.textContent = '';
-    salesApp.summary.textContent = 'Carregando…';
-    try {
-      const result = await salesAdminRequest('GET', `?view=sales&month=${encodeURIComponent(month)}`);
-      salesAppSales = result.sales;
-      const count = result.sales.length;
-      salesApp.summary.textContent = `${count} ${count === 1 ? 'venda' : 'vendas'} · ${money.format(result.total)}`;
-      renderSalesAppSales();
-    } catch (error) {
-      salesAppSales = [];
-      salesApp.summary.textContent = '—';
-      renderSalesAppSales(error.message);
     }
   }
 
@@ -1640,52 +1608,6 @@
       button.textContent = label;
     }
     return button;
-  }
-
-  function renderSalesAppSales(errorMessage) {
-    salesApp.body.replaceChildren();
-    if (errorMessage || salesAppSales.length === 0) {
-      const row = document.createElement('tr');
-      const cell = salesCell(row, errorMessage || 'Nenhuma venda registrada pelo app neste mês.', 'empty-row');
-      cell.colSpan = 8;
-      salesApp.body.append(row);
-      return;
-    }
-    salesAppSales.forEach(sale => {
-      const row = document.createElement('tr');
-      salesCell(row, formatIsoDate(sale.saleDate));
-      salesCell(row, sale.sellerName);
-      salesCell(row, sale.address, 'sales-address');
-      const productsCell = document.createElement('td');
-      const productsList = document.createElement('div');
-      productsList.className = 'sales-products';
-      (sale.items.length ? sale.items : [null]).forEach(item => {
-        const line = document.createElement('span');
-        line.textContent = item ? `${number.format(item.qty)} × ${item.name} · ${money.format(item.unitPrice)} cada` : 'Sem detalhe';
-        productsList.append(line);
-      });
-      productsCell.append(productsList);
-      row.append(productsCell);
-      salesCell(row, money.format(sale.total), 'sales-number');
-      salesCell(row, salePaymentText(sale.payment));
-      const sheetCell = document.createElement('td');
-      const badge = document.createElement('span');
-      badge.className = `contract-status ${sale.sheetStatus === 'synced' ? '' : sale.sheetStatus === 'error' ? 'ended' : 'suspended'}`.trim();
-      badge.textContent = sale.sheetStatus === 'synced' ? 'No backup' : sale.sheetStatus === 'error' ? 'Erro no backup' : 'Na fila';
-      if (sale.sheetError) badge.title = sale.sheetError;
-      sheetCell.append(badge);
-      row.append(sheetCell);
-      // Botões num grupo dentro da célula, para a célula continuar sendo célula de tabela.
-      const actionsCell = document.createElement('td');
-      actionsCell.className = 'sales-actions';
-      const actions = document.createElement('div');
-      actions.className = 'sales-actions-group';
-      if (sale.sheetStatus !== 'synced') actions.append(salesActionButton('Reenviar', 'resync', sale.id));
-      actions.append(salesActionButton('Corrigir', 'edit', sale.id), salesActionButton('Excluir', 'delete', sale.id, true));
-      actionsCell.append(actions);
-      row.append(actionsCell);
-      salesApp.body.append(row);
-    });
   }
 
   // ---------- Produtos (cadastro em Configurações; usados nas vendas) ----------
@@ -2004,21 +1926,20 @@
       }
       loadAppSheet();
       loadPendingClosings();
-      await loadSalesAppSales({ keepStatus: true });
+      await loadSheetQueue({ reset: true, silent: true });
     } catch (error) {
       button.disabled = false;
       salesStatusMessage(salesApp.status, error.message);
     }
   }
 
-  salesApp.body.addEventListener('click', event => {
-    const button = event.target.closest('[data-sale-action]');
-    if (!button) return;
-    const sale = salesAppSales.find(entry => entry.id === button.dataset.saleId);
-    if (sale) runSaleAction(button.dataset.saleAction, sale, button);
+  salesApp.editCancel.addEventListener('click', () => {
+    const saleId = editingSaleId;
+    closeSaleEditor();
+    // O foco volta ao botão Corrigir da própria venda (quem usa teclado não perde o lugar).
+    const origin = [...document.querySelectorAll('[data-sale-action="edit"]')].find(button => button.dataset.saleId === saleId);
+    if (origin) origin.focus();
   });
-
-  salesApp.editCancel.addEventListener('click', closeSaleEditor);
   salesApp.editForm.addEventListener('submit', async event => {
     event.preventDefault();
     if (!editingSaleId) return;
@@ -2060,7 +1981,7 @@
       loadPendingClosings();
       salesStatusMessage(salesApp.status, 'Venda corrigida. A planilha de backup é atualizada em instantes.', true);
       loadAppSheet();
-      await loadSalesAppSales({ keepStatus: true });
+      await loadSheetQueue({ reset: true, silent: true });
     } catch (error) {
       salesStatusMessage(salesApp.editStatus, error.message);
     } finally {
@@ -3201,7 +3122,6 @@
   });
 
   salesApp.summaryTab.addEventListener('click', () => showSales('summary'));
-  salesApp.salesTab.addEventListener('click', () => showSales('entries'));
   salesApp.sourcesTab.addEventListener('click', () => showSales('sources'));
   const salesFileInput = document.getElementById('salesFileInput');
   document.getElementById('salesAttachButton').addEventListener('click', () => salesFileInput.click());
@@ -3212,7 +3132,6 @@
   });
   document.getElementById('salesRefreshButton').addEventListener('click', () => {
     loadAppSheet();
-    if (salesView === 'entries') loadSalesAppSales();
     if (salesView === 'closing') loadSalesClosing();
     loadPendingClosings();
   });
@@ -3220,11 +3139,6 @@
     const button = event.target.closest('[data-remove-source]');
     if (button) removeSalesSource(button.dataset.removeSource);
   });
-  salesApp.month.addEventListener('change', () => {
-    closeSaleEditor();
-    loadSalesAppSales();
-  });
-  salesApp.refresh.addEventListener('click', () => loadSalesAppSales());
 
   // ---------- Contas a pagar (tela própria; o sino mostra só o que pede atenção) ----------
   const BILL_COLUMNS_BASE = 'id, title, amount, due_date, paid_at, paid_on, paid_amount';
@@ -5043,7 +4957,7 @@
       [elements.accountButton, 'account']
     ];
     // O histórico de alterações abre pelo menu do perfil: o botão do perfil fica marcado.
-    const navKey = section === 'audit' ? 'account' : section;
+    const navKey = section === 'audit' || section === 'sheetQueue' ? 'account' : section;
     links.forEach(([button, key]) => {
       const active = navKey === key;
       button.classList.toggle('active', active);
@@ -5056,6 +4970,8 @@
     document.getElementById('cashflowPage').hidden = section !== 'cashflow';
     elements.appAccessPage.hidden = section !== 'appAccess';
     document.getElementById('auditPage').hidden = section !== 'audit';
+    document.getElementById('sheetQueuePage').hidden = section !== 'sheetQueue';
+    if (section !== 'sheetQueue') stopSheetQueueRefresh();
     elements.personsPage.hidden = section !== 'persons';
     salesApp.header.hidden = section !== 'sales';
     salesApp.page.hidden = section !== 'sales' || salesView === 'summary';
@@ -7253,6 +7169,15 @@
       if (skipped) node.append(` · ${number.format(skipped)} sem data válida`);
       const backupText = backupStatusText(result.backup);
       if (backupText) node.append(` · ${backupText}`);
+      // Só o administrador abre a fila; os demais veem o aviso sem o link.
+      if (result.backup && result.backup.dead && currentUser && currentUser.isAdmin) {
+        const link = document.createElement('button');
+        link.type = 'button';
+        link.className = 'link-button';
+        link.textContent = 'Ver fila da planilha';
+        link.addEventListener('click', () => showSheetQueue('queue'));
+        node.append(' · ', link);
+      }
       // Na primeira leitura, o filtro vai para o ano mais recente.
       if (firstLoad && activeModule === 'sales') elements.year.replaceChildren(new Option('Ano', ''));
       refreshSalesView();
@@ -8473,12 +8398,13 @@
     closing: 'Conferência do dia',
     settlement: 'Baixa de venda',
     cashflow: 'Fluxo de caixa',
+    sheet_queue: 'Fila da planilha',
     invoice: 'Nota fiscal emitida',
     receivable: 'Recebimento de nota',
     incoming: 'Nota fiscal recebida',
     audit: 'Histórico'
   };
-  const auditFinanceTypes = ['expense', 'finance_setting', 'bill', 'bill_series', 'sale', 'product', 'sales_import', 'closing', 'settlement', 'cashflow', 'invoice', 'receivable', 'incoming'];
+  const auditFinanceTypes = ['sheet_queue', 'expense', 'finance_setting', 'bill', 'bill_series', 'sale', 'product', 'sales_import', 'closing', 'settlement', 'cashflow', 'invoice', 'receivable', 'incoming'];
   const auditMoneyFields = new Set(['amount', 'paid_amount', 'total', 'default_price', 'expected', 'delivered', 'value']);
   const auditFieldLabels = {
     status: 'Situação',
@@ -8638,6 +8564,7 @@
     if (row.entity_type === 'audit' && row.entity_id === 'purge') return `Limpeza automática: ${meta.deleted} registro(s) com mais de 12 meses apagado(s)`;
     if (row.entity_type === 'audit') return 'Início do registro de alterações';
     if (row.entity_type === 'login') return describeAccessRow(row);
+    if (row.entity_type === 'sheet_queue') return 'Reenviou para a planilha um item da fila que tinha falhado';
     if (row.entity_type === 'payroll') {
       const total = meta.total !== undefined ? `, total ${money.format(Number(meta.total))}` : '';
       return `${row.after === 'fechada' ? 'Folha fechada' : 'Folha reaberta'}${total}`;
@@ -8901,6 +8828,408 @@
   elements.profileMenuAudit.addEventListener('click', () => {
     setProfileMenuOpen(false);
     showAudit();
+  });
+
+  // Minha conta › Fila da planilha (só administrador): as vendas do app com a situação do backup na planilha
+  // (uma linha por venda, todas as datas, paginada) e as correções da conferência diária. Cada linha tem Corrigir,
+  // Excluir e Reenviar. A leitura passa pelo servidor (api/sales-admin.js); a planilha nunca é alterada daqui:
+  // as ações só mexem no banco ou põem a venda de novo na fila, e o worker envia.
+  const sheetQueueEls = {
+    heading: document.getElementById('sheetQueueHeading'),
+    panelTitle: document.getElementById('sheetQueuePanelTitle'),
+    summary: document.getElementById('sheetQueueSummary'),
+    count: document.getElementById('sheetQueueCount'),
+    tabs: document.getElementById('sheetQueueTabs'),
+    form: document.getElementById('sheetQueueFilters'),
+    searchField: document.getElementById('sheetQueueSearchField'),
+    statusField: document.getElementById('sheetQueueStatusField'),
+    search: document.getElementById('sheetQueueSearch'),
+    status: document.getElementById('sheetQueueStatus'),
+    from: document.getElementById('sheetQueueFrom'),
+    to: document.getElementById('sheetQueueTo'),
+    clear: document.getElementById('sheetQueueClear'),
+    refresh: document.getElementById('sheetQueueRefresh'),
+    statusText: document.getElementById('sheetQueueStatusText'),
+    removals: document.getElementById('sheetQueueRemovals'),
+    removalsList: document.getElementById('sheetQueueRemovalsList'),
+    list: document.getElementById('sheetQueueList'),
+    more: document.getElementById('sheetQueueMore')
+  };
+  const sheetQueueTabs = {
+    queue: document.getElementById('sheetQueueTabQueue'),
+    log: document.getElementById('sheetQueueTabLog')
+  };
+  const sheetQueueRefreshMs = 30000;
+  const sheetQueuePageSize = 50;
+  const sheetQueueState = {
+    tab: 'queue', items: [], hasMore: false, loading: false, request: 0, totals: null,
+    // Filtros aplicados (o que "Filtrar" confirmou): Atualizar e a atualização automática usam estes, não o que está digitado.
+    applied: { status: '', from: '', to: '', q: '' }
+  };
+  const sheetBackupLabels = { synced: 'No backup', pending: 'Na fila', error: 'Erro no backup', skipped: 'Não enviada' };
+  const sheetLogLabels = {
+    ausente: 'Venda ausente na planilha: reenviada',
+    diferente: 'Venda diferente na planilha: reenviada',
+    duplicada: 'Produto repetido na planilha: reenviada',
+    sobrando: 'Linha sobrando na planilha: removida',
+    abortado: 'Conferência interrompida por segurança (linhas demais desconhecidas)'
+  };
+
+  function stopSheetQueueRefresh() {
+    if (sheetQueueRefreshTimer) window.clearInterval(sheetQueueRefreshTimer);
+    sheetQueueRefreshTimer = null;
+  }
+
+  function startSheetQueueRefresh() {
+    stopSheetQueueRefresh();
+    sheetQueueRefreshTimer = window.setInterval(() => {
+      // Não empilha pedidos, não roda com a aba escondida e não desfaz "Carregar mais" (só a primeira página se atualiza sozinha).
+      if (document.visibilityState !== 'visible' || sheetQueueState.loading) return;
+      if (sheetQueueState.items.length > sheetQueuePageSize) return;
+      loadSheetQueue({ reset: true, auto: true });
+    }, sheetQueueRefreshMs);
+  }
+
+  // kind: 'error' (vermelho, anunciado na hora), 'neutral' (cinza) ou 'ok' (verde).
+  function setSheetQueueStatus(text, kind = 'ok') {
+    const node = sheetQueueEls.statusText;
+    node.textContent = text;
+    node.classList.toggle('is-error', kind === 'error');
+    node.classList.toggle('is-neutral', kind === 'neutral');
+    node.setAttribute('role', kind === 'error' ? 'alert' : 'status');
+  }
+
+  function readSheetQueueFilters() {
+    return { status: sheetQueueEls.status.value, from: sheetQueueEls.from.value, to: sheetQueueEls.to.value, q: sheetQueueEls.search.value.trim() };
+  }
+
+  function sheetQueueQuery(offset) {
+    const { status, from, to, q } = sheetQueueState.applied;
+    const params = new URLSearchParams({ view: sheetQueueState.tab === 'log' ? 'sheetLog' : 'sheetQueue', offset: String(offset) });
+    if (sheetQueueState.tab === 'queue' && status) params.set('status', status);
+    if (sheetQueueState.tab === 'queue' && q) params.set('q', q);
+    if (from) params.set('from', from);
+    if (to) params.set('to', to);
+    return `?${params.toString()}`;
+  }
+
+  function sheetTag(text, extraClass) {
+    const tag = document.createElement('span');
+    tag.className = `audit-tag ${extraClass || ''}`.trim();
+    tag.textContent = text;
+    return tag;
+  }
+
+  function sheetResendButton(id) {
+    const button = document.createElement('button');
+    button.className = 'button';
+    button.type = 'button';
+    button.textContent = 'Reenviar';
+    button.dataset.sheetResend = String(id);
+    return button;
+  }
+
+  // Uma venda: data, quem vendeu, endereço, produtos, total, pagamento, situação do backup e as ações.
+  function renderSheetSale(sale) {
+    const card = document.createElement('article');
+    card.className = 'audit-entry';
+    const head = document.createElement('div');
+    head.className = 'audit-entry-head';
+    const time = document.createElement('time');
+    time.dateTime = sale.saleDate;
+    time.textContent = formatIsoDate(sale.saleDate);
+    const seller = document.createElement('span');
+    seller.textContent = sale.sellerName;
+    head.append(time, seller);
+    const queue = sale.queue;
+    if (queue) {
+      const attempts = document.createElement('span');
+      attempts.textContent = `${queue.attempts} ${queue.attempts === 1 ? 'tentativa' : 'tentativas'}`;
+      head.append(attempts);
+      if (queue.status === 'pending' && queue.nextTryAt) {
+        const next = document.createElement('span');
+        next.textContent = `próxima tentativa ${auditTimeLabel(queue.nextTryAt)}`;
+        head.append(next);
+      }
+    }
+    const lines = document.createElement('ul');
+    lines.className = 'audit-entry-lines';
+    const main = document.createElement('li');
+    const status = sale.sheetStatus;
+    const address = document.createElement('strong');
+    address.textContent = sale.address;
+    main.append(sheetTag(sheetBackupLabels[status] || status, status === 'error' ? 'is-dead' : status === 'synced' ? 'is-sent' : ''), document.createTextNode(' '), address);
+    if (sale.source === 'import') main.append(document.createTextNode(' '), sheetTag('Importada'));
+    lines.append(main);
+    const products = document.createElement('li');
+    products.textContent = (sale.items.length
+      ? sale.items.map(item => `${number.format(item.qty)} × ${item.name} · ${money.format(item.unitPrice)} cada`)
+      : ['Sem detalhe']).join(' · ');
+    const total = document.createElement('li');
+    total.textContent = `${money.format(sale.total)} · ${salePaymentText(sale.payment)}`;
+    lines.append(products, total);
+    card.append(head, lines);
+    const errorText = (queue && queue.lastError) || sale.sheetError;
+    if (errorText && status !== 'synced') {
+      const error = document.createElement('p');
+      error.className = 'sheet-queue-error';
+      error.textContent = errorText;
+      card.append(error);
+    }
+    const actions = document.createElement('div');
+    actions.className = 'sales-actions-group sheet-queue-actions';
+    if (status === 'pending' || status === 'error') actions.append(salesActionButton('Reenviar', 'resync', sale.id));
+    if (sale.canEdit) actions.append(salesActionButton('Corrigir', 'edit', sale.id), salesActionButton('Excluir', 'delete', sale.id, true));
+    if (actions.children.length) card.append(actions);
+    return card;
+  }
+
+  // Uma correção da conferência diária.
+  function renderSheetLog(entry) {
+    const card = document.createElement('article');
+    card.className = 'audit-entry';
+    const head = document.createElement('div');
+    head.className = 'audit-entry-head';
+    const time = document.createElement('time');
+    time.dateTime = entry.createdAt;
+    time.textContent = auditTimeLabel(entry.createdAt);
+    head.append(time);
+    const lines = document.createElement('ul');
+    lines.className = 'audit-entry-lines';
+    const line = document.createElement('li');
+    line.append(sheetTag('Conferência'), document.createTextNode(' '));
+    if (entry.label) {
+      const who = document.createElement('strong');
+      who.textContent = entry.label;
+      line.append(who, document.createTextNode(' — '));
+    }
+    line.append(document.createTextNode(sheetLogLabels[entry.kind] || entry.kind));
+    lines.append(line);
+    card.append(head, lines);
+    return card;
+  }
+
+  function renderSheetQueueItems() {
+    sheetQueueEls.list.replaceChildren(...sheetQueueState.items.map(item => (sheetQueueState.tab === 'log' ? renderSheetLog(item) : renderSheetSale(item))));
+  }
+
+  // Remoções da planilha que falharam (venda já excluída, linha ainda lá): só Reenviar.
+  function renderSheetRemovals(removals, total) {
+    sheetQueueEls.removals.hidden = !removals.length;
+    document.getElementById('sheetQueueRemovalsHeading').textContent = total > removals.length
+      ? `Remoções que falharam (mostrando ${number.format(removals.length)} de ${number.format(total)})`
+      : 'Remoções que falharam';
+    sheetQueueEls.removalsList.replaceChildren(...removals.map(item => {
+      const card = document.createElement('article');
+      card.className = 'audit-entry';
+      const head = document.createElement('div');
+      head.className = 'audit-entry-head';
+      const time = document.createElement('time');
+      time.dateTime = item.createdAt;
+      time.textContent = auditTimeLabel(item.createdAt);
+      const attempts = document.createElement('span');
+      attempts.textContent = `${item.attempts} ${item.attempts === 1 ? 'tentativa' : 'tentativas'}`;
+      head.append(time, attempts);
+      const lines = document.createElement('ul');
+      lines.className = 'audit-entry-lines';
+      const line = document.createElement('li');
+      const what = document.createElement('strong');
+      what.textContent = item.label;
+      line.append(sheetTag('Falhou', 'is-dead'), document.createTextNode(' '), what, document.createTextNode(' — remover da planilha'));
+      lines.append(line);
+      card.append(head, lines);
+      if (item.lastError) {
+        const error = document.createElement('p');
+        error.className = 'sheet-queue-error';
+        error.textContent = item.lastError;
+        card.append(error);
+      }
+      const actions = document.createElement('div');
+      actions.className = 'sheet-queue-actions';
+      actions.append(sheetResendButton(item.id));
+      card.append(actions);
+      return card;
+    }));
+  }
+
+  function renderSheetQueueHeader() {
+    const isLog = sheetQueueState.tab === 'log';
+    sheetQueueEls.searchField.hidden = isLog;
+    sheetQueueEls.statusField.hidden = isLog;
+    sheetQueueEls.panelTitle.textContent = isLog ? 'Correções da conferência diária' : 'Vendas e backup';
+    const totals = sheetQueueState.totals;
+    sheetQueueEls.summary.textContent = isLog
+      ? 'Uma vez por dia o sistema compara a planilha com o banco e corrige as diferenças.'
+      : totals
+        ? `${number.format(totals.pending)} na fila agora · ${number.format(totals.dead)} ${totals.dead === 1 ? 'falhou' : 'falharam'}. Filtre por situação, período e busca.`
+        : 'Filtre por situação, período e busca.';
+    const noun = isLog ? ['correção', 'correções'] : ['venda', 'vendas'];
+    const total = sheetQueueState.items.length;
+    sheetQueueEls.count.textContent = `${total}${sheetQueueState.hasMore ? '+' : ''} ${total === 1 ? noun[0] : noun[1]}`;
+  }
+
+  function clearSheetQueueList() {
+    sheetQueueState.items = [];
+    sheetQueueState.hasMore = false;
+    sheetQueueEls.list.replaceChildren();
+    sheetQueueEls.removals.hidden = true;
+    sheetQueueEls.removalsList.replaceChildren();
+    sheetQueueEls.more.hidden = true;
+    sheetQueueEls.count.textContent = '—';
+  }
+
+  // reset: recomeça da primeira página.
+  // auto: atualização automática (sem "Carregando…", não roda se outra carga está em andamento e não apaga a lista se falhar).
+  // silent: recarga depois de uma ação (sem "Carregando…" nem apagar a lista; as mensagens da ação continuam na tela).
+  async function loadSheetQueue({ reset, auto = false, silent = false } = {}) {
+    if (auto && sheetQueueState.loading) return;
+    const quiet = auto || silent;
+    // Uma carga nova invalida a que ainda estiver em andamento (troca de aba, outro filtro): a resposta velha é descartada.
+    const request = ++sheetQueueState.request;
+    sheetQueueState.loading = true;
+    if (!quiet) {
+      setSheetQueueStatus('Carregando…');
+      // A mensagem de uma ação anterior (reenviar, corrigir, excluir) não vale para o filtro novo.
+      salesApp.status.textContent = '';
+    }
+    sheetQueueEls.more.disabled = true;
+    try {
+      const offset = reset ? 0 : sheetQueueState.items.length;
+      const result = await salesAdminRequest('GET', sheetQueueQuery(offset));
+      if (request !== sheetQueueState.request) return;
+      const items = Array.isArray(result.items) ? result.items : [];
+      sheetQueueState.items = reset ? items : sheetQueueState.items.concat(items);
+      sheetQueueState.hasMore = Boolean(result.hasMore);
+      if (sheetQueueState.tab === 'queue') {
+        sheetQueueState.totals = { pending: Number(result.pending) || 0, dead: Number(result.dead) || 0 };
+        if (reset) renderSheetRemovals(Array.isArray(result.removals) ? result.removals : [], Number(result.removalsTotal) || 0);
+      }
+      sheetQueueEls.more.hidden = !sheetQueueState.hasMore;
+      renderSheetQueueItems();
+      renderSheetQueueHeader();
+      // Depois de uma ação a mensagem dela continua na tela; só a lista vazia ganha o aviso.
+      if (silent && sheetQueueState.items.length) return;
+      if (sheetQueueState.items.length) setSheetQueueStatus('');
+      else setSheetQueueStatus(sheetQueueState.tab === 'log' ? 'Nenhuma correção da conferência nesse período.' : 'Nenhuma venda para esse filtro.', 'neutral');
+    } catch (error) {
+      console.error('Sheet queue load failed:', error);
+      if (request !== sheetQueueState.request) return;
+      // Na recarga pedida pela pessoa a lista velha sai (não finge estar atualizada); na automática ela fica, com o aviso.
+      if (!quiet) {
+        clearSheetQueueList();
+        sheetQueueState.totals = null;
+        renderSheetQueueHeader();
+        sheetQueueEls.count.textContent = '—';
+      }
+      setSheetQueueStatus(error && error.message ? error.message : 'Não foi possível carregar a fila agora. Tente de novo em instantes.', 'error');
+    } finally {
+      if (request === sheetQueueState.request) sheetQueueState.loading = false;
+      sheetQueueEls.more.disabled = false;
+    }
+  }
+
+  function setSheetQueueTab(tab, { focus = false } = {}) {
+    sheetQueueState.tab = tab;
+    sheetQueueState.request += 1;
+    sheetQueueState.loading = false;
+    sheetQueueState.applied = readSheetQueueFilters();
+    Object.entries(sheetQueueTabs).forEach(([key, button]) => {
+      const active = key === tab;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-selected', String(active));
+      button.tabIndex = active ? 0 : -1;
+    });
+    if (focus) sheetQueueTabs[tab].focus();
+    document.getElementById('sheetQueuePanel').setAttribute('aria-labelledby', sheetQueueTabs[tab].id);
+    closeSaleEditor();
+    clearSheetQueueList();
+    setSheetQueueStatus('');
+    renderSheetQueueHeader();
+    loadSheetQueue({ reset: true });
+  }
+
+  function showSheetQueue(tab = 'queue') {
+    if (!currentUser || !currentUser.isAdmin) {
+      showAccessDenied('Fila da planilha');
+      return;
+    }
+    closeSidebar();
+    homePage.hidden = true;
+    financePage.hidden = true;
+    elements.peoplePage.hidden = true;
+    elements.supplierPage.hidden = true;
+    moduleView.hidden = true;
+    elements.invoicePage.hidden = true;
+    elements.timesheetPage.hidden = true;
+    elements.payrollPage.hidden = true;
+    elements.contractsPage.hidden = true;
+    elements.accountPage.hidden = true;
+    elements.home.hidden = false;
+    setSidebarSelection('sheetQueue');
+    setError('');
+    setSheetQueueTab(tab);
+    startSheetQueueRefresh();
+    sheetQueueEls.heading.focus();
+  }
+
+  elements.profileMenuSheetQueue.addEventListener('click', () => {
+    setProfileMenuOpen(false);
+    showSheetQueue();
+  });
+  Object.entries(sheetQueueTabs).forEach(([key, button]) => {
+    button.addEventListener('click', () => { if (sheetQueueState.tab !== key) setSheetQueueTab(key); });
+  });
+  // Setas, Home e End movem entre as abas (só a aba ativa entra na ordem do Tab).
+  sheetQueueEls.tabs.addEventListener('keydown', event => {
+    const keys = Object.keys(sheetQueueTabs);
+    const index = keys.indexOf(sheetQueueState.tab);
+    const next = { ArrowRight: (index + 1) % keys.length, ArrowLeft: (index - 1 + keys.length) % keys.length, Home: 0, End: keys.length - 1 }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    setSheetQueueTab(keys[next], { focus: true });
+  });
+  sheetQueueEls.form.addEventListener('submit', event => {
+    event.preventDefault();
+    const filters = readSheetQueueFilters();
+    if (filters.from && filters.to && filters.from > filters.to) {
+      setSheetQueueStatus('A data inicial é depois da data final. Ajuste o período.', 'neutral');
+      return;
+    }
+    sheetQueueState.applied = filters;
+    loadSheetQueue({ reset: true });
+  });
+  sheetQueueEls.clear.addEventListener('click', () => {
+    sheetQueueEls.form.reset();
+    sheetQueueState.applied = readSheetQueueFilters();
+    loadSheetQueue({ reset: true });
+  });
+  sheetQueueEls.refresh.addEventListener('click', () => loadSheetQueue({ reset: true }));
+  sheetQueueEls.more.addEventListener('click', () => loadSheetQueue({ reset: false }));
+
+  // Ações da venda (Corrigir, Excluir, Reenviar) na linha da lista.
+  sheetQueueEls.list.addEventListener('click', event => {
+    const button = event.target.closest('[data-sale-action]');
+    if (!button) return;
+    const sale = sheetQueueState.items.find(entry => entry.id === button.dataset.saleId);
+    if (sale) runSaleAction(button.dataset.saleAction, sale, button);
+  });
+
+  // Reenviar uma remoção da planilha que falhou.
+  sheetQueueEls.removalsList.addEventListener('click', async event => {
+    const button = event.target.closest('[data-sheet-resend]');
+    if (!button || button.disabled) return;
+    button.disabled = true;
+    try {
+      const result = await salesAdminRequest('POST', '', { action: 'resendQueueItem', id: Number(button.dataset.sheetResend) });
+      // Recarrega primeiro (uma recarga pedida invalida a automática em andamento): ela limpa a mensagem de status.
+      await loadSheetQueue({ reset: true });
+      setSheetQueueStatus(result && result.discarded
+        ? 'A venda foi excluída depois da falha, então o item foi descartado.'
+        : 'Remoção reenviada: ela entra na fila e a linha sai da planilha em até 1–2 minutos.');
+    } catch (error) {
+      button.disabled = false;
+      setSheetQueueStatus(error && error.message ? error.message : 'Não foi possível reenviar agora.', 'error');
+    }
   });
 
   // Gestão de pessoas › Acessos ao app: funcionários do app de vendas (somente administrador).

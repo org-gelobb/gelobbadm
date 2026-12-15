@@ -39,6 +39,7 @@ const {
 } = require('./_lib/sales');
 const { buildCashflow, DEFAULT_RECEIVABLE_DAYS } = require('./_lib/cashflow');
 const { recordAudit, diffFields } = require('./_lib/audit');
+const { listQueue, listLog, resendItem } = require('./_lib/sheet-queue');
 const { MAX_CHUNK_ROWS, ICE_KEY, WATER_KEY, normalizeChunk, importBatchName } = require('./_lib/sales-import');
 
 
@@ -732,9 +733,19 @@ const actions = {
     if (sale.sheet_status === 'skipped') throw new PublicError(400, 'Esta venda não é enviada para a planilha.');
     const { error: queueError } = await client.from('sheet_outbox').insert({ sale_id: sale.id, op: 'upsert' });
     if (queueError) throw queueError;
+    // O envio que tinha falhado sai da lista de falhas: o novo item o substitui (senão o aviso de falha nunca zera).
+    const { error: supersedeError } = await client.from('sheet_outbox')
+      .update({ status: 'superseded', updated_at: new Date().toISOString() })
+      .eq('sale_id', sale.id).eq('op', 'upsert').eq('status', 'dead');
+    if (supersedeError) throw supersedeError;
     const { data, error } = await client.from('sales').update({ sheet_status: 'pending', sheet_error: null }).eq('id', sale.id).select(SALE_COLUMNS).single();
     if (error) throw error;
     return { status: 200, body: { sale: publicSale(data) } };
+  },
+
+  // Tela "Fila da planilha" (só administrador): reenvia um item da fila que falhou.
+  async resendQueueItem(client, body, user) {
+    return resendItem(client, body, user);
   },
 
   // A venda sai do banco na hora; o trigger põe a exclusão na fila e o worker tira a linha da planilha.
@@ -743,6 +754,11 @@ const actions = {
     if (sale.source === 'import') throw new PublicError(400, 'Venda importada: remova a planilha inteira em Vendas > Planilhas.');
     const { error } = await client.from('sales').delete().eq('id', sale.id);
     if (error) throw error;
+    // Envio que tinha falhado de uma venda que já não existe não tem mais o que enviar: sai da lista de falhas.
+    const { error: supersedeError } = await client.from('sheet_outbox')
+      .update({ status: 'superseded', updated_at: new Date().toISOString() })
+      .eq('sale_id', sale.id).eq('op', 'upsert').eq('status', 'dead');
+    if (supersedeError) throw supersedeError;
     await reopenClosings(client, sale.employee_id, [sale.sale_date]);
     await recordAudit(client, user, saleAuditEntry(sale, { action: 'delete', before: saleAuditView(sale) }));
     return { status: 200, body: { deleted: true } };
@@ -1112,6 +1128,15 @@ module.exports = async function handler(request, response) {
       }
       if (view === 'closing') {
         response.status(200).json(await listClosing(client, request.query.date));
+        return;
+      }
+      // Fila da planilha: sem área, então só administrador passa por requireUser.
+      if (view === 'sheetQueue') {
+        response.status(200).json(await listQueue(client, request.query));
+        return;
+      }
+      if (view === 'sheetLog') {
+        response.status(200).json(await listLog(client, request.query));
         return;
       }
       if (view === 'products') {

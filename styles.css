@@ -863,6 +863,7 @@ footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8p
 .bills-page input:focus-visible, .bills-page select:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
 .bills-page [aria-invalid="true"] { border-color: var(--red); background-color: var(--red-soft); }
 .account-status.is-error { color: var(--red); }
+.account-status.is-neutral { color: var(--muted); }
 
 .bills-table { container: bills-table / inline-size; }
 .bills-table td.bills-row-title { min-width: 160px; max-width: 320px; color: var(--ink); font-weight: 700; white-space: normal; overflow-wrap: anywhere; }
@@ -1226,7 +1227,8 @@ label.button:focus-within { outline: 2px solid var(--marinho); outline-offset: 2
 /* Histórico de alterações */
 .audit-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; align-items: end; margin-bottom: 12px; }
 .audit-filters .filter-field input, .audit-filters .filter-field select { width: 100%; min-width: 0; }
-.audit-filter-actions { display: flex; gap: 8px; }
+.audit-filter-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+#sheetQueueFilters .audit-filter-actions { grid-column: 1 / -1; }
 .audit-list { display: grid; gap: 10px; margin-bottom: 12px; }
 .audit-entry { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; background: var(--surface); }
 .audit-entry-head { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: baseline; font-size: .86rem; color: var(--muted); margin-bottom: 6px; }
@@ -1234,6 +1236,10 @@ label.button:focus-within { outline: 2px solid var(--marinho); outline-offset: 2
 .audit-entry-lines { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; font-size: .95rem; overflow-wrap: anywhere; }
 .audit-tag { display: inline-block; font-size: .74rem; font-weight: 700; padding: 1px 8px; border-radius: 999px; background: var(--gelo); color: var(--ink); }
 .audit-dialog .audit-list { max-height: 60vh; overflow-y: auto; }
+.sheet-queue-error { margin: 6px 0 0; font-size: .86rem; color: #9b2c2c; overflow-wrap: anywhere; }
+.sheet-queue-actions { margin-top: 8px; }
+.audit-tag.is-dead { background: #f8d7d7; }
+.audit-tag.is-sent { background: #d9f2e0; }
 
 /* Produtos da venda (editor do painel) e cadastro de produtos */
 .sale-items-editor { border: 1px solid var(--line-soft); border-radius: 8px; padding: 10px 12px 12px; margin: 0; display: grid; gap: 8px; min-width: 0; }
@@ -1257,3 +1263,9 @@ label.button:focus-within { outline: 2px solid var(--marinho); outline-offset: 2
 #productsBody .sales-actions-group { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
 .products-toolbar { display: flex; justify-content: flex-end; margin: 12px 0; }
 .products-form[hidden] { display: none; }
+
+.link-button { appearance: none; border: 0; background: none; padding: 0; font: inherit; color: inherit; text-decoration: underline; cursor: pointer; }
+.sheet-queue-removals { margin-bottom: 16px; padding: 12px 14px; border: 1px solid #e8b4b4; border-radius: 12px; background: #fdf3f3; }
+.sheet-queue-removals h3 { margin: 0 0 4px; font-size: 1rem; }
+.sheet-queue-removals .audit-list { margin: 10px 0 0; }
+@media (max-width: 640px) { #salesEditAddItem { min-height: 44px; } }
