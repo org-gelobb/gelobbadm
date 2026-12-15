@@ -6,7 +6,7 @@ const path = require('node:path');
 const state = { tables: {}, users: [], failAudit: false, nextId: 1 };
 
 function resetDb() {
-  state.tables = { user_profiles: [], people: [], sales_employees: [], sales: [], dashboard_states: [], audit_log: [] };
+  state.tables = { user_profiles: [], people: [], sales_employees: [], sales: [], dashboard_states: [], audit_log: [], products: [], sales_closings: [] };
   state.users = [];
   state.failAudit = false;
   state.nextId = 1;
@@ -32,6 +32,7 @@ class Query {
   update(fields) { this.op = 'update'; this.payload = fields; return this; }
   delete() { this.op = 'delete'; return this; }
   eq(column, value) { this.filters.push(row => row[column] === value); return this; }
+  like(column, pattern) { const prefix = String(pattern).replace(/%$/, ''); this.filters.push(row => String(row[column]).startsWith(prefix)); return this; }
   in(column, values) { this.filters.push(row => values.includes(row[column])); return this; }
   limit() { return this; }
   order() { return this; }
@@ -477,4 +478,45 @@ test('unarchivePerson: pessoa que não estava arquivada não gera linha', async 
   const res = await call(salesAdmin, { token: admin.token, body: { action: 'unarchivePerson', id: p.id } });
   assert.equal(res.statusCode, 200);
   assert.equal(rowsOf().length, 0);
+});
+
+// ---------- Financeiro (area 'finance') ----------
+const productBody = { name: 'Gelo em cubos', unit: 'saco', unitPlural: 'sacos', defaultPrice: 10 };
+
+test('produto: criar, mudar o preço e excluir ficam no histórico do Financeiro, com quem fez', async () => {
+  resetDb();
+  const user = addUser({ email: 'fin@x.com', isAdmin: true });
+  let res = await call(salesAdmin, { token: user.token, body: { action: 'createProduct', ...productBody } });
+  assert.equal(res.statusCode, 201);
+  const id = res.body.product.id;
+  assert.equal(rowsOf().length, 1);
+  assert.deepEqual([rowsOf()[0].area, rowsOf()[0].entity_type, rowsOf()[0].action, rowsOf()[0].actor_email], ['finance', 'product', 'create', 'fin@x.com']);
+  assert.equal(rowsOf()[0].label, 'Gelo em cubos');
+
+  res = await call(salesAdmin, { token: user.token, body: { action: 'updateProduct', id, defaultPrice: 12.5 } });
+  assert.equal(res.statusCode, 200);
+  const update = rowsOf()[1];
+  assert.deepEqual([update.area, update.field, update.before, update.after], ['finance', 'default_price', 10, 12.5]);
+  assert.equal(rowsOf().length, 2);
+
+  res = await call(salesAdmin, { token: user.token, body: { action: 'deleteProduct', id } });
+  assert.equal(res.statusCode, 200);
+  const removal = rowsOf()[2];
+  assert.deepEqual([removal.area, removal.action, removal.before.name], ['finance', 'delete', 'Gelo em cubos']);
+});
+
+test('conferência do dia reaberta: grava a exclusão com o que tinha sido conferido', async () => {
+  resetDb();
+  const user = addUser({ email: 'fin@x.com', permissions: { finance: true } });
+  const employeeId = uid();
+  state.tables.sales_closings.push({ id: uid(), employee_id: employeeId, closing_date: '2026-12-10', seller_name: 'Carlos', expected_cash: 100, delivered_cash: 90, notes: 'faltou troco' });
+  const res = await call(salesAdmin, { token: user.token, body: { action: 'reopenClosing', employeeId, date: '2026-12-10' } });
+  assert.equal(res.statusCode, 200);
+  assert.equal(rowsOf().length, 1);
+  const [row] = rowsOf();
+  assert.deepEqual([row.area, row.entity_type, row.action, row.label, row.actor_email], ['finance', 'closing', 'delete', 'Carlos · 10/12/2026', 'fin@x.com']);
+  assert.deepEqual(row.before, { expected: 100, delivered: 90, notes: 'faltou troco' });
+  // Reabrir um dia que não estava conferido não gera registro.
+  await call(salesAdmin, { token: user.token, body: { action: 'reopenClosing', employeeId, date: '2026-12-10' } });
+  assert.equal(rowsOf().length, 1);
 });

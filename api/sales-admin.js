@@ -513,6 +513,33 @@ function productError(error) {
   return error;
 }
 
+// Registro do Financeiro (area 'finance'): o que mudou em vendas, produtos, conferências, baixas e planilhas.
+const dayLabel = value => String(value || '').split('-').reverse().join('/');
+
+function saleAuditView(sale) {
+  return {
+    sale_date: sale.sale_date,
+    seller_name: sale.seller_name,
+    address: sale.address,
+    payment: sale.payment,
+    payment_text: sale.payment_text || null,
+    notes: sale.notes || null,
+    region: sale.region || null,
+    receipt: sale.receipt || null,
+    total: saleTotal(sale),
+    items: saleItems(sale).map(item => [item.product ? item.product.name : '', Number(item.qty), Number(item.unit_price)])
+  };
+}
+
+function saleAuditEntry(sale, rest) {
+  return { area: 'finance', entityType: 'sale', entityId: sale.id, label: `${sale.seller_name} · ${dayLabel(sale.sale_date)}`.slice(0, 200), meta: { sale_date: sale.sale_date }, ...rest };
+}
+
+const PRODUCT_AUDIT_FIELDS = ['name', 'unit', 'unit_plural', 'default_price', 'featured', 'product_group', 'active'];
+function productAuditView(product) {
+  return Object.fromEntries(PRODUCT_AUDIT_FIELDS.map(field => [field, product[field] === undefined ? null : product[field]]));
+}
+
 const actions = {
   async createPerson(client, body, user) {
     const fields = parsePerson(body, false);
@@ -636,35 +663,44 @@ const actions = {
   },
 
   // ---------- Cadastro de produtos (Configurações > Produtos) ----------
-  async createProduct(client, body) {
+  async createProduct(client, body, user) {
     const fields = parseProduct(body, false);
     const key = await freeProductKey(client, fields.name);
     const { data, error } = await client.from('products').insert({ key, ...fields.values }).select(PRODUCT_COLUMNS).single();
     if (error) throw productError(error);
+    await recordAudit(client, user, { area: 'finance', entityType: 'product', entityId: data.id, label: data.name, action: 'create', after: productAuditView(data) });
     return { status: 201, body: { product: publicProduct(data) } };
   },
 
-  async updateProduct(client, body) {
+  async updateProduct(client, body, user) {
     const id = productId(body.id);
     const fields = parseProduct(body, true);
     if (!Object.keys(fields.values).length) throw new PublicError(400, 'Nada para alterar.');
+    const { data: previous } = await client.from('products').select(PRODUCT_COLUMNS).eq('id', id).maybeSingle();
     const { data, error } = await client.from('products').update(fields.values).eq('id', id).select(PRODUCT_COLUMNS).maybeSingle();
     if (error) throw productError(error);
     if (!data) throw new PublicError(404, 'Produto não encontrado. Atualize a lista.');
+    if (previous) {
+      await recordAudit(client, user, diffFields(productAuditView(previous), productAuditView(data), PRODUCT_AUDIT_FIELDS).map(change => ({
+        area: 'finance', entityType: 'product', entityId: data.id, label: data.name, ...change
+      })));
+    }
     return { status: 200, body: { product: publicProduct(data) } };
   },
 
   // Produto sem nenhuma venda e que não é inicial pode ser apagado; os outros só se desativam.
-  async deleteProduct(client, body) {
+  async deleteProduct(client, body, user) {
     const id = productId(body.id);
+    const { data: previous } = await client.from('products').select(PRODUCT_COLUMNS).eq('id', id).maybeSingle();
     const { data, error } = await client.from('products').delete().eq('id', id).select('id');
     if (error && error.code === '23503') throw new PublicError(409, 'Este produto já tem vendas. Desative em vez de apagar.');
     if (error) throw productError(error);
     if (!data.length) throw new PublicError(404, 'Produto não encontrado. Atualize a lista.');
+    if (previous) await recordAudit(client, user, { area: 'finance', entityType: 'product', entityId: id, label: previous.name, action: 'delete', before: productAuditView(previous) });
     return { status: 200, body: { deleted: true } };
   },
 
-  async updateSale(client, body) {
+  async updateSale(client, body, user) {
     const current = await getSale(client, body.id);
     if (current.source === 'import') throw new PublicError(400, 'Venda importada não é editada aqui. Corrija o arquivo e anexe de novo.');
     // Produto desativado só continua valendo nos itens que a venda já tinha.
@@ -683,6 +719,9 @@ const actions = {
     if (error) throw error;
     const data = await getSale(client, current.id);
     await reopenClosings(client, current.employee_id, [current.sale_date, data.sale_date]);
+    const beforeView = saleAuditView(current);
+    const afterView = saleAuditView(data);
+    await recordAudit(client, user, diffFields(beforeView, afterView, Object.keys(afterView)).map(change => saleAuditEntry(data, change)));
     // A fila de backup (trigger do banco) leva a correção para a planilha.
     return { status: 200, body: { sale: publicSale(data) } };
   },
@@ -699,12 +738,13 @@ const actions = {
   },
 
   // A venda sai do banco na hora; o trigger põe a exclusão na fila e o worker tira a linha da planilha.
-  async deleteSale(client, body) {
+  async deleteSale(client, body, user) {
     const sale = await getSale(client, body.id);
     if (sale.source === 'import') throw new PublicError(400, 'Venda importada: remova a planilha inteira em Vendas > Planilhas.');
     const { error } = await client.from('sales').delete().eq('id', sale.id);
     if (error) throw error;
     await reopenClosings(client, sale.employee_id, [sale.sale_date]);
+    await recordAudit(client, user, saleAuditEntry(sale, { action: 'delete', before: saleAuditView(sale) }));
     return { status: 200, body: { deleted: true } };
   },
 
@@ -724,6 +764,7 @@ const actions = {
       .select('id')
       .single();
     if (error) throw error;
+    await recordAudit(client, user, { area: 'finance', entityType: 'sales_import', entityId: data.id, label: name, action: 'create', after: { name, mirror: body.mirror !== false }, meta: { stage: 'begin' } });
     return { status: 201, body: { batchId: data.id } };
   },
 
@@ -757,20 +798,24 @@ const actions = {
     return { status: 200, body: { inserted: valid.length, skipped } };
   },
 
-  async importSalesFinish(client, body) {
+  async importSalesFinish(client, body, user) {
     if (typeof body.batchId !== 'string' || !uuidPattern.test(body.batchId)) throw new PublicError(400, 'Importação inválida.');
     const { data, error } = await client.rpc('finish_sales_import', { p_batch: body.batchId });
     if (error) throw error;
     if (data && data.notFound) throw new PublicError(409, 'Esta importação já foi concluída ou cancelada. Anexe o arquivo de novo.');
+    const { data: batch } = await client.from('sales_imports').select('name, row_count').eq('id', body.batchId).maybeSingle();
+    await recordAudit(client, user, { area: 'finance', entityType: 'sales_import', entityId: body.batchId, label: batch ? batch.name : '', field: 'status', before: 'enviando', after: 'concluída', meta: { rows: batch ? batch.row_count : null } });
     return { status: 200, body: data };
   },
 
   // Remove o lote inteiro (concluído ou não); as vendas dele saem do banco e, se o lote ia para a planilha, de lá também.
-  async importSalesRemove(client, body) {
+  async importSalesRemove(client, body, user) {
     if (typeof body.batchId !== 'string' || !uuidPattern.test(body.batchId)) throw new PublicError(400, 'Importação inválida.');
+    const { data: batch } = await client.from('sales_imports').select('name, row_count, status').eq('id', body.batchId).maybeSingle();
     const { data, error } = await client.from('sales_imports').delete().eq('id', body.batchId).select('id');
     if (error) throw error;
     if (!data.length) throw new PublicError(404, 'Planilha não encontrada. Atualize a lista.');
+    await recordAudit(client, user, { area: 'finance', entityType: 'sales_import', entityId: body.batchId, label: batch ? batch.name : '', action: 'delete', before: batch ? { name: batch.name, rows: batch.row_count, status: batch.status } : null });
     return { status: 200, body: { removed: true } };
   },
 
@@ -797,6 +842,7 @@ const actions = {
     if (Math.round(delivered * 100) !== Math.round(expected * 100) && !notes) {
       throw new PublicError(400, `Há diferença entre o entregue e o esperado (R$ ${expected.toFixed(2).replace('.', ',')}). Explique na observação.`);
     }
+    const { data: previousClosing } = await client.from('sales_closings').select('delivered_cash, expected_cash, notes').eq('employee_id', employee.id).eq('closing_date', date).maybeSingle();
     const { data, error } = await client
       .from('sales_closings')
       .upsert({
@@ -814,6 +860,12 @@ const actions = {
       .select(CLOSING_COLUMNS)
       .single();
     if (error) throw error;
+    await recordAudit(client, user, {
+      area: 'finance', entityType: 'closing', entityId: `${employee.id}|${date}`, label: `${employee.name} · ${dayLabel(date)}`,
+      action: previousClosing ? 'update' : 'create',
+      before: previousClosing ? { expected: Number(previousClosing.expected_cash), delivered: Number(previousClosing.delivered_cash), notes: previousClosing.notes || null } : null,
+      after: { expected, delivered, notes: notes || null }, meta: { date, employee_id: employee.id }
+    });
     return { status: 200, body: { closing: publicClosing(data, true) } };
   },
 
@@ -841,6 +893,7 @@ const actions = {
       .single();
     if (error && error.code === '23505') throw new PublicError(409, 'Essa venda já teve baixa. Atualize a lista.');
     if (error) throw error;
+    await recordAudit(client, user, saleAuditEntry(sale, { entityType: 'settlement', entityId: data.id, action: 'create', after: { received_on: receivedOn, method: body.method, total: saleTotal(sale) }, meta: { sale_id: sale.id, sale_date: sale.sale_date } }));
     return { status: 201, body: { settlement: { id: data.id, saleId: data.sale_id, receivedOn: data.received_on, method: data.method, settledByName: data.settled_by_name, settledAt: data.settled_at } } };
   },
 
@@ -855,6 +908,7 @@ const actions = {
     const { error } = await client.from('cashflow_balances')
       .insert({ amount, balance_date: date, set_by: user.id, set_by_name: user.name });
     if (error) throw error;
+    await recordAudit(client, user, { area: 'finance', entityType: 'cashflow', entityId: `balance|${date}`, label: `Saldo de ${dayLabel(date)}`, action: 'create', after: { amount, date } });
     return { status: 201, body: await listCashflow(client) };
   },
 
@@ -862,9 +916,13 @@ const actions = {
     const days = body.receivableDays;
     if (!Number.isInteger(days) || days < 0 || days > 365) throw new PublicError(400, 'O prazo deve ser de 0 a 365 dias.');
     await cashflowTables(client);
+    const { data: previousSettings } = await client.from('cashflow_settings').select('receivable_days').eq('id', true).maybeSingle();
     const { error } = await client.from('cashflow_settings')
       .upsert({ id: true, receivable_days: days, updated_by_name: user.name, updated_at: new Date().toISOString() });
     if (error) throw error;
+    if (!previousSettings || previousSettings.receivable_days !== days) {
+      await recordAudit(client, user, { area: 'finance', entityType: 'cashflow', entityId: 'settings', label: 'Prazo de recebimento', field: 'receivable_days', before: previousSettings ? previousSettings.receivable_days : null, after: days });
+    }
     return { status: 200, body: await listCashflow(client) };
   },
 
@@ -877,19 +935,25 @@ const actions = {
       .update({ undone_at: new Date().toISOString(), undone_by: user.id, undone_by_name: user.name })
       .eq('id', body.id)
       .is('undone_at', null)
-      .select('id');
+      .select('id, sale_id, received_on, method');
     if (error) throw error;
     if (!data.length) throw new PublicError(404, 'Essa baixa já foi desfeita. Atualize a lista.');
+    const { data: settledSale } = await client.from('sales').select('id, sale_date, seller_name').eq('id', data[0].sale_id).maybeSingle();
+    await recordAudit(client, user, { area: 'finance', entityType: 'settlement', entityId: body.id, label: settledSale ? `${settledSale.seller_name} · ${dayLabel(settledSale.sale_date)}` : '', field: 'status', before: 'recebida', after: 'desfeita', meta: { sale_id: data[0].sale_id, received_on: data[0].received_on, method: data[0].method } });
     return { status: 200, body: { undone: true } };
   },
 
   // Desfaz a conferência (ex.: conferiu o vendedor errado). O vendedor volta a poder lançar vendas nesse dia.
-  async reopenClosing(client, body) {
+  async reopenClosing(client, body, user) {
     if (typeof body.employeeId !== 'string' || !uuidPattern.test(body.employeeId)) throw new PublicError(400, 'Funcionário inválido.');
     if (!isValidIsoDate(body.date)) throw new PublicError(400, 'Data inválida.');
     await closingTable(client);
-    const { error } = await client.from('sales_closings').delete().eq('employee_id', body.employeeId).eq('closing_date', body.date);
+    const { data: removed, error } = await client.from('sales_closings').delete().eq('employee_id', body.employeeId).eq('closing_date', body.date).select('seller_name, expected_cash, delivered_cash, notes');
     if (error) throw error;
+    if (removed && removed.length) {
+      const row = removed[0];
+      await recordAudit(client, user, { area: 'finance', entityType: 'closing', entityId: `${body.employeeId}|${body.date}`, label: `${row.seller_name} · ${dayLabel(body.date)}`, action: 'delete', before: { expected: Number(row.expected_cash), delivered: Number(row.delivered_cash), notes: row.notes || null }, meta: { date: body.date, employee_id: body.employeeId } });
+    }
     return { status: 200, body: { reopened: true } };
   }
 };
