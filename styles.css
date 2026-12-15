@@ -1265,10 +1265,19 @@ label.button:focus-within { outline: 2px solid var(--marinho); outline-offset: 2
 .products-form[hidden] { display: none; }
 
 .link-button { appearance: none; border: 0; background: none; padding: 0; font: inherit; color: inherit; text-decoration: underline; cursor: pointer; }
+.sheet-queue-tabs { justify-self: start; align-self: flex-start; }
+.sheet-queue-table th, .sheet-queue-table td { padding: 6px 6px; font-size: 13px; }
+.sheet-queue-table td.sales-actions { min-width: 0; }
+.sheet-queue-table .sales-actions-group { flex-wrap: nowrap; gap: 4px; }
+.sheet-queue-table .sales-actions-group .contract-edit-button { min-height: 30px; padding: 3px 8px; font-size: 12px; }
+.sheet-queue-table td > small { display: block; color: var(--muted); font-size: 12px; font-weight: 500; }
+.sheet-queue-backup small { display: block; max-width: 140px; margin-top: 2px; overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; }
+.sheet-queue-backup small.sheet-queue-error { color: var(--red); }
 .sheet-queue-expenses { margin-bottom: 16px; padding: 12px 14px; border: 1px solid var(--line, #d9dee7); border-radius: 12px; background: #fff; }
 .sheet-queue-expenses.is-failed { border-color: #e8b4b4; background: #fdf3f3; }
 .sheet-queue-expenses h3 { margin: 0 0 4px; font-size: 1rem; }
-.sheet-queue-expenses .audit-list { margin: 10px 0 0; }
+.sheet-queue-expenses .audit-list { margin: 4px 0 0; }
+.sheet-queue-expenses .audit-entry { padding: 0; border: 0; background: transparent; }
 .expense-backup-notice { margin: 12px 0; color: var(--red, #b3261e); }
 .expense-backup-notice .link-button { margin-left: 4px; color: inherit; text-decoration: underline; }
 @media (max-width: 640px) {

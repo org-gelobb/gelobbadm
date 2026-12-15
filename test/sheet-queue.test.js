@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { parseSaleFilters, parseLogFilters, listQueue, listLog, resendItem, expensesStatus, PAGE_SIZE } = require('../api/_lib/sheet-queue');
+const { parseSaleFilters, parseLogFilters, listQueue, listExpenseQueue, listLog, resendItem, expensesStatus, PAGE_SIZE } = require('../api/_lib/sheet-queue');
 
 const SALE = '00000000-0000-4000-8000-000000000001';
 const SALE2 = '00000000-0000-4000-8000-000000000002';
@@ -289,35 +289,49 @@ test('despesas: antes da migração (sem a coluna entity) a tela fica sem o bloc
   await assert.rejects(() => expensesStatus(other), error => error.code === '57014');
 });
 
-test('a fila traz o bloco de despesas só na primeira página', async () => {
-  const sales = Array.from({ length: PAGE_SIZE + 5 }, (_, index) => sale(`s${String(index).padStart(3, '0')}`, { sheet_status: 'synced', sale_date: `2026-03-${String((index % 27) + 1).padStart(2, '0')}`, created_at: '2026-03-10T15:00:00Z', items: [] }));
-  const client = fakeClient({ sales, outbox: [exp(1, { status: 'sent', sent_at: '2026-03-10T15:01:00Z', summary: { added: 1, updated: 0, removed: 0, total: 5 } })] });
-  const first = await listQueue(client, {});
-  assert.equal(first.expenses.status, 'sent');
-  assert.equal(first.expenses.summary.total, 5);
-  const next = await listQueue(client, { offset: String(PAGE_SIZE) });
-  assert.equal(next.expenses, undefined);
+// ---------- Aba Despesas: uma linha por despesa ----------
+const { snapshotRows, combineExpenses } = require('../api/_lib/expenses');
+const finance = { datasets: { expenses: [
+  { id: 'e1', date: '2026-03-10', description: 'Luz', category: 'Contas', amount: 10, source: 'manual' },
+  { id: 'e2', date: '2026-03-12', description: 'Gasolina', category: 'Combustível', amount: 80, payee: 'Posto', source: 'manual' }
+] } };
+const hashesOf = () => Object.fromEntries(snapshotRows(combineExpenses({ finance })).map(row => [row.id, row.hash]));
+function expenseClient(outbox) {
+  const base = fakeClient({ outbox });
+  return { tables: base.tables, from: table => {
+    if (table === 'dashboard_states') {
+      let area;
+      const q = { select: () => q, eq: (_, value) => { area = value; return q; }, maybeSingle: () => Promise.resolve({ data: area === 'finance' ? { payload: finance } : null, error: null }) };
+      return q;
+    }
+    if (table === 'bill_reminders') {
+      const q = { select: () => q, order: () => q, range: () => Promise.resolve({ data: [], error: null }) };
+      return q;
+    }
+    return base.from(table);
+  } };
+}
+
+test('lista de despesas: mais novas primeiro, com a situação comparada ao último envio', async () => {
+  const hashes = hashesOf();
+  const client = expenseClient([exp(1, { sent_at: '2026-03-10T15:00:00Z', summary: { total: 1, hashes: { e1: hashes.e1 } } }), exp(2, { status: 'pending' })]);
+  const result = await listExpenseQueue(client, {});
+  assert.deepEqual(result.items.map(item => [item.id, item.status]), [['e2', 'pending'], ['e1', 'synced']]);
+  assert.equal(result.items[0].origin, 'Lançamento');
+  assert.equal(result.expenses.status, 'pending');
+  assert.equal(result.expenses.summary.hashes, undefined, 'os hashes não vão ao navegador');
 });
 
-test('erro ao ler o estado das despesas não derruba a lista de vendas: só o bloco some', async () => {
-  const base = fakeClient({ sales: [sale('s1', { sheet_status: 'synced', items: [], created_at: '2026-03-10T15:00:00Z' })] });
-  const failing = { ...base, from: table => {
-    const query = base.from(table);
-    if (table !== 'sheet_outbox') return query;
-    const select = query.select.bind(query);
-    query.select = (columns, opts) => {
-      if (typeof columns === 'string' && columns.includes('summary')) throw new Error('banco fora');
-      return select(columns, opts);
-    };
-    return query;
-  } };
-  const original = console.error;
-  console.error = () => {};
-  try {
-    const result = await listQueue(failing, {});
-    assert.equal(result.items.length, 1);
-    assert.equal(result.expenses.available, false);
-  } finally {
-    console.error = original;
-  }
+test('lista de despesas: envio com falha marca o que falta como erro; filtros e situação inválida', async () => {
+  const hashes = hashesOf();
+  const client = expenseClient([exp(1, { sent_at: '2026-03-10T15:00:00Z', summary: { hashes: { e1: hashes.e1 } } }), exp(2, { status: 'dead', attempts: 5 })]);
+  assert.deepEqual((await listExpenseQueue(client, { status: 'error' })).items.map(item => item.id), ['e2']);
+  assert.deepEqual((await listExpenseQueue(client, { q: 'POSTO' })).items.map(item => item.id), ['e2']);
+  assert.deepEqual((await listExpenseQueue(client, { to: '2026-03-11' })).items.map(item => item.id), ['e1']);
+  await assert.rejects(() => listExpenseQueue(client, { status: 'skipped' }), error => error.status === 400);
+});
+
+test('lista de despesas: envio antigo sem hashes guardados conta como enviado', async () => {
+  const client = expenseClient([exp(1, { sent_at: '2026-03-10T15:00:00Z', summary: { total: 2 } })]);
+  assert.ok((await listExpenseQueue(client, {})).items.every(item => item.status === 'synced'));
 });

@@ -128,9 +128,13 @@ function snapshotRows(expenses) {
   });
 }
 
-async function buildSnapshot(client) {
+async function loadExpenses(client) {
   const [finance, invoice, bills] = await Promise.all([loadState(client, 'finance'), loadState(client, 'invoice'), loadBills(client)]);
-  return snapshotRows(combineExpenses({ finance, invoice, bills }));
+  return combineExpenses({ finance, invoice, bills });
 }
 
-module.exports = { buildExpenseParcels, manualExpenses, combineExpenses, snapshotRows, buildSnapshot, loadBills };
+async function buildSnapshot(client) {
+  return snapshotRows(await loadExpenses(client));
+}
+
+module.exports = { buildExpenseParcels, manualExpenses, combineExpenses, snapshotRows, loadExpenses, buildSnapshot, loadBills };

@@ -39,7 +39,7 @@ const {
 } = require('./_lib/sales');
 const { buildCashflow, DEFAULT_RECEIVABLE_DAYS } = require('./_lib/cashflow');
 const { recordAudit, diffFields } = require('./_lib/audit');
-const { listQueue, listLog, resendItem, expensesStatus } = require('./_lib/sheet-queue');
+const { listQueue, listExpenseQueue, listLog, resendItem, expensesStatus } = require('./_lib/sheet-queue');
 const { MAX_CHUNK_ROWS, ICE_KEY, WATER_KEY, normalizeChunk, importBatchName } = require('./_lib/sales-import');
 
 
@@ -1148,6 +1148,10 @@ module.exports = async function handler(request, response) {
       if (view === 'expensesBackup') {
         const status = await expensesStatus(client, { includeError: user.isAdmin });
         response.status(200).json({ ok: true, failed: status.failed, status: status.status, available: status.available, sentAt: status.sentAt, isAdmin: user.isAdmin, lastError: status.lastError });
+        return;
+      }
+      if (view === 'sheetExpenses') {
+        response.status(200).json(await listExpenseQueue(client, request.query));
         return;
       }
       if (view === 'sheetLog') {

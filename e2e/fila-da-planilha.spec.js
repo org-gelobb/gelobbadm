@@ -8,10 +8,10 @@ test.describe('Fila da planilha', () => {
     await expect(page.locator('#profileMenuSheetQueue')).toBeAttached();
     await page.evaluate(() => document.getElementById('profileMenuSheetQueue').click());
     await expect(page.getByRole('heading', { level: 1, name: 'Fila da planilha' })).toBeVisible();
-    await expect(page.locator('#sheetQueueList .audit-entry').first()).toBeVisible();
+    await expect(page.locator('#sheetQueueList tr').first()).toBeVisible();
   }
 
-  const cards = page => page.locator('#sheetQueueList .audit-entry');
+  const cards = page => page.locator('#sheetQueueList tr');
 
   test('lista as vendas com a situação do backup, os dados da fila e as ações na linha', async ({ page }) => {
     await openQueue(page);
@@ -27,15 +27,15 @@ test.describe('Fila da planilha', () => {
     await expect(list.getByRole('button', { name: 'Corrigir' }).first()).toBeVisible();
     await expect(list.locator('[data-sale-action="delete"]').first()).toBeVisible();
     // Reenviar só em venda na fila ou com erro, nunca em venda que já está no backup.
-    const synced = list.locator('.audit-entry', { hasText: 'No backup' }).first();
+    const synced = list.locator('tr', { hasText: 'No backup' }).first();
     await expect(synced.locator('[data-sale-action="resync"]')).toHaveCount(0);
-    const failed = list.locator('.audit-entry', { hasText: 'Erro no backup' }).first();
+    const failed = list.locator('tr', { hasText: 'Erro no backup' }).first();
     await expect(failed.locator('[data-sale-action="resync"]')).toHaveCount(1);
   });
 
   test('não existe aba Vendas do app e Financeiro > Vendas não tem Lançamentos do app', async ({ page }) => {
     await openQueue(page);
-    await expect(page.getByRole('tab')).toHaveText(['Fila', 'Conferência diária']);
+    await expect(page.getByRole('tab')).toHaveText(['Vendas', 'Despesas', 'Conferência diária']);
     await expect(page.locator('#sheetQueueTabSales, #salesAppSalesPanel, #salesAppMonth, #salesAppBody')).toHaveCount(0);
     await page.goto('/');
     await page.evaluate(() => document.getElementById('sidebarVendas').click());
@@ -52,7 +52,7 @@ test.describe('Fila da planilha', () => {
     await expect(page.locator('#sheetQueueMore')).toBeHidden();
     await expect(page.locator('#sheetQueueList')).toContainText('R. Antiga, 100');
     // A venda importada não tem Corrigir nem Excluir.
-    const imported = page.locator('#sheetQueueList .audit-entry', { hasText: 'Importada' });
+    const imported = page.locator('#sheetQueueList tr', { hasText: 'Importada' });
     await expect(imported).toHaveCount(1);
     await expect(imported.locator('[data-sale-action="edit"], [data-sale-action="delete"]')).toHaveCount(0);
   });
@@ -84,11 +84,11 @@ test.describe('Fila da planilha', () => {
 
   test('Reenviar coloca a venda na fila', async ({ page }) => {
     await openQueue(page);
-    const failed = page.locator('#sheetQueueList .audit-entry', { hasText: 'Erro no backup' }).first();
-    const address = (await failed.locator('strong').first().innerText()).trim();
+    const failed = page.locator('#sheetQueueList tr', { hasText: 'Erro no backup' }).first();
+    const address = (await failed.locator('td.sales-address').innerText()).trim();
     await failed.locator('[data-sale-action="resync"]').click();
     await expect(page.locator('#salesAppStatus')).toContainText('Venda na fila do backup');
-    const same = page.locator('#sheetQueueList .audit-entry', { hasText: address }).first();
+    const same = page.locator('#sheetQueueList tr', { hasText: address }).first();
     await expect(same).toContainText('Na fila');
     await expect(same.locator('[data-sale-action="resync"]')).toHaveCount(1);
   });
@@ -106,7 +106,7 @@ test.describe('Fila da planilha', () => {
     await openQueue(page);
     page.once('dialog', dialog => dialog.dismiss());
     const first = cards(page).first();
-    const address = (await first.locator('strong').first().innerText()).trim();
+    const address = (await first.locator('td.sales-address').innerText()).trim();
     await first.locator('[data-sale-action="delete"]').click();
     await expect(page.locator('#sheetQueueList')).toContainText(address);
     page.once('dialog', dialog => dialog.accept());
@@ -146,23 +146,24 @@ test.describe('Fila da planilha', () => {
     return response.status;
   }, action);
 
-  test('o bloco Despesas mostra o último envio e o resumo, sem Reenviar quando está tudo certo', async ({ page }) => {
+  test('a aba Despesas lista cada despesa com a situação, o resumo do envio e os filtros', async ({ page }) => {
     await openQueue(page);
     const block = page.locator('#sheetQueueExpenses');
+    await expect(block).toBeHidden();
+    await page.locator('#sheetQueueTabExpenses').click();
     await expect(block).toBeVisible();
-    await expect(block.getByRole('heading', { name: 'Despesas na planilha' })).toBeVisible();
-    await expect(block).toContainText('Enviadas');
     await expect(block).toContainText('48 despesas na planilha');
-    await expect(block).toContainText('2 incluídas');
-    await expect(block).toContainText('1 alterada');
-    await expect(block).toContainText('0 removidas');
-    await expect(block).toContainText('Último envio');
     await expect(block.getByRole('button', { name: 'Reenviar' })).toHaveCount(0);
-    // Só a aba Fila mostra o bloco.
+    await expect(cards(page)).toHaveCount(2);
+    await expect(cards(page).first()).toContainText('Na planilha');
+    await expect(cards(page).first()).toContainText('Conta de luz');
+    await expect(cards(page).last()).toContainText('Na fila');
+    await expect(page.locator('#sheetQueueStatus option[value="skipped"]')).toBeDisabled();
+    await page.locator('#sheetQueueSearch').fill('gasolina');
+    await page.locator('#sheetQueueApply').click();
+    await expect(cards(page)).toHaveCount(1);
     await page.locator('#sheetQueueTabLog').click();
     await expect(block).toBeHidden();
-    await page.locator('#sheetQueueTabQueue').click();
-    await expect(block).toBeVisible();
   });
 
   test('envio das despesas que falhou: aviso em Despesas com link, Reenviar na Fila e o aviso some', async ({ page }) => {
@@ -180,6 +181,7 @@ test.describe('Fila da planilha', () => {
       await notice.getByRole('button', { name: 'Ver fila da planilha' }).click();
       await expect(page.getByRole('heading', { level: 1, name: 'Fila da planilha' })).toBeVisible();
 
+      await expect(page.locator('#sheetQueueTabExpenses')).toHaveAttribute('aria-selected', 'true');
       const block = page.locator('#sheetQueueExpenses');
       await expect(block).toContainText('Falhou');
       await expect(block).toContainText('5 tentativas');
@@ -203,6 +205,8 @@ test.describe('Fila da planilha', () => {
     await openQueue(page);
     await page.locator('#sheetQueueTabQueue').focus();
     await page.keyboard.press('ArrowRight');
+    await expect(page.locator('#sheetQueueTabExpenses')).toHaveAttribute('aria-selected', 'true');
+    await page.keyboard.press('ArrowRight');
     await expect(page.locator('#sheetQueueTabLog')).toHaveAttribute('aria-selected', 'true');
     await expect(page.locator('#sheetQueuePanel')).toHaveAttribute('aria-labelledby', 'sheetQueueTabLog');
     await page.keyboard.press('ArrowRight');
@@ -214,7 +218,7 @@ test.describe('Fila da planilha', () => {
   test('em 1366 px a tela não ganha rolagem horizontal', async ({ page }) => {
     await page.setViewportSize({ width: 1366, height: 800 });
     await openQueue(page);
-    for (const tab of ['#sheetQueueTabQueue', '#sheetQueueTabLog']) {
+    for (const tab of ['#sheetQueueTabQueue', '#sheetQueueTabExpenses', '#sheetQueueTabLog']) {
       await page.locator(tab).click();
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       expect(overflow).toBeLessThanOrEqual(0);
@@ -223,7 +227,7 @@ test.describe('Fila da planilha', () => {
 
   test('a mensagem de uma ação some ao filtrar e o foco volta ao Corrigir ao cancelar', async ({ page }) => {
     await openQueue(page);
-    const failed = page.locator('#sheetQueueList .audit-entry', { hasText: 'Erro no backup' }).first();
+    const failed = page.locator('#sheetQueueList tr', { hasText: 'Erro no backup' }).first();
     await failed.locator('[data-sale-action="resync"]').click();
     await expect(page.locator('#salesAppStatus')).toContainText('Venda na fila do backup');
     await page.locator('#sheetQueueSearch').fill('zzzz');

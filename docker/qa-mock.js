@@ -537,10 +537,21 @@ function queueView(url) {
     .sort((a, b) => (a.saleDate < b.saleDate ? 1 : a.saleDate > b.saleDate ? -1 : 0));
   return {
     items: list.slice(offset, offset + 50), removals: offset === 0 ? queueRemovals : [], hasMore: list.length > offset + 50, pageSize: 50,
-    ...(offset === 0 ? { expenses: { ...queueExpenses } } : {}),
     pending: queueSales.filter(sale => sale.sheetStatus === 'pending').length + (queueExpenses.status === 'pending' ? 1 : 0),
     dead: queueSales.filter(sale => sale.sheetStatus === 'error').length + queueRemovals.length + (queueExpenses.failed ? 1 : 0)
   };
+}
+const queueExpenseRows = [
+  { id: 'e1', date: '2026-12-16', description: 'Conta de luz', category: 'Contas', payment: 'Pix', amount: 10, payee: '', origin: 'Aviso de conta', status: 'synced' },
+  { id: 'e2', date: '2026-12-10', description: 'Gasolina', category: 'Combustível', payment: 'Dinheiro', amount: 80, payee: 'Posto', origin: 'Lançamento', status: 'pending' }
+];
+function expensesView(url) {
+  const status = url.searchParams.get('status');
+  const q = (url.searchParams.get('q') || '').toLowerCase();
+  const items = queueExpenseRows
+    .map(item => (queueExpenses.failed && item.status === 'pending' ? { ...item, status: 'error' } : item))
+    .filter(item => (!status || item.status === status) && (!q || `${item.description} ${item.category} ${item.payee}`.toLowerCase().includes(q)));
+  return { items, hasMore: false, pageSize: 50, expenses: { ...queueExpenses }, pending: 1, dead: queueExpenses.failed ? 1 : 0 };
 }
 function queueAction(body) {
   if (body.action === 'qaResetExpenses') {
@@ -598,6 +609,7 @@ function handle(req, res, url) {
     if (view === 'receivables') return json(receivablesView());
     if (view === 'cashflow') return json(cashflowView());
     if (view === 'sheetQueue') return json(queueView(url));
+    if (view === 'sheetExpenses') return json(expensesView(url));
     if (view === 'sheetLog') return json({ items: queueLog, hasMore: false, pageSize: 50 });
     if (view === 'expensesBackup') return json({ ok: true, failed: queueExpenses.failed, status: queueExpenses.status, available: true, sentAt: queueExpenses.sentAt, isAdmin: true, lastError: queueExpenses.lastError });
     if (req.method === 'POST') {
