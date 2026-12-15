@@ -72,16 +72,21 @@ function supabaseStore(client) {
     },
     // syncSales: o envio gravou a venda na planilha (upsert); false para exclusões e vendas que já não existem.
     // summary: resultado do envio de despesas (incluídas, alteradas, removidas), guardado no item.
-    async markSent(items, syncSales, summary) {
+    // hashes: o que o envio de despesas mandou (id → hash), guardado junto do resumo.
+    async markSent(items, syncSales, summary, hashes) {
       if (!items.length) return;
       check(await client.from('sheet_outbox')
-        .update({ status: 'sent', sent_at: nowIso(), locked_until: null, last_error: null, updated_at: nowIso(), ...(summary ? { summary } : {}) })
+        .update({ status: 'sent', sent_at: nowIso(), locked_until: null, last_error: null, updated_at: nowIso(), ...(summary ? { summary: { ...summary, hashes: hashes || {} } } : {}) })
         .in('id', items.map(item => item.id)));
       // Envio de despesas deu certo: falhas antigas de despesas já não valem (o aviso e os contadores não ficam presos nelas).
       if (summary) {
         check(await client.from('sheet_outbox')
           .update({ status: 'superseded', updated_at: nowIso() })
           .eq('entity', 'expenses').eq('status', 'dead'));
+        // Só o envio mais novo interessa (e ele guarda um hash por despesa): os anteriores não se acumulam.
+        check(await client.from('sheet_outbox')
+          .delete()
+          .eq('entity', 'expenses').eq('status', 'sent').lt('id', Math.max(...items.map(item => item.id))));
       }
       if (!syncSales) return;
       // Venda gravada. Venda editada enquanto este envio corria (item novo ainda na fila) não é marcada

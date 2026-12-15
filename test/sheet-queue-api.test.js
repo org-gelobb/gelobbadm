@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const state = { tables: {}, users: [] };
 const resetDb = () => {
   state.users = [];
-  state.tables = { user_profiles: [], sheet_outbox: [], sheet_sync_log: [], sales: [], sales_employees: [], audit_log: [] };
+  state.tables = { user_profiles: [], sheet_outbox: [], sheet_sync_log: [], sales: [], sales_employees: [], audit_log: [], dashboard_states: [], bill_reminders: [] };
 };
 
 class Query {
@@ -98,6 +98,7 @@ test('quem só tem Financeiro não lê a fila, a conferência nem reenvia (403)'
   try {
     for (const request of [
       { method: 'GET', query: { view: 'sheetQueue' } },
+      { method: 'GET', query: { view: 'sheetExpenses' } },
       { method: 'GET', query: { view: 'sheetLog' } },
       { method: 'POST', body: { action: 'resendQueueItem', id: 1 } }
     ]) {
@@ -212,7 +213,7 @@ test('o administrador lê o bloco de despesas na fila e reenvia pelo handler', a
   resetDb();
   const admin = addUser({ email: 'admin@x.com', isAdmin: true });
   state.tables.sheet_outbox.push(expensesItem());
-  const list = await call({ method: 'GET', token: admin.token, query: { view: 'sheetQueue' } });
+  const list = await call({ method: 'GET', token: admin.token, query: { view: 'sheetExpenses' } });
   assert.equal(list.statusCode, 200);
   assert.equal(list.body.expenses.status, 'dead');
   assert.equal(list.body.expenses.canResend, true);

@@ -8851,11 +8851,14 @@
     expensesList: document.getElementById('sheetQueueExpensesList'),
     removals: document.getElementById('sheetQueueRemovals'),
     removalsList: document.getElementById('sheetQueueRemovalsList'),
+    table: document.getElementById('sheetQueueTable'),
+    head: document.getElementById('sheetQueueHead'),
     list: document.getElementById('sheetQueueList'),
     more: document.getElementById('sheetQueueMore')
   };
   const sheetQueueTabs = {
     queue: document.getElementById('sheetQueueTabQueue'),
+    expenses: document.getElementById('sheetQueueTabExpenses'),
     log: document.getElementById('sheetQueueTabLog')
   };
   const sheetQueueRefreshMs = 30000;
@@ -8919,9 +8922,10 @@
 
   function sheetQueueQuery(offset) {
     const { status, from, to, q } = sheetQueueState.applied;
-    const params = new URLSearchParams({ view: sheetQueueState.tab === 'log' ? 'sheetLog' : 'sheetQueue', offset: String(offset) });
-    if (sheetQueueState.tab === 'queue' && status) params.set('status', status);
-    if (sheetQueueState.tab === 'queue' && q) params.set('q', q);
+    const view = { queue: 'sheetQueue', expenses: 'sheetExpenses', log: 'sheetLog' }[sheetQueueState.tab];
+    const params = new URLSearchParams({ view, offset: String(offset) });
+    if (sheetQueueState.tab !== 'log' && status) params.set('status', status);
+    if (sheetQueueState.tab !== 'log' && q) params.set('q', q);
     if (from) params.set('from', from);
     if (to) params.set('to', to);
     return `?${params.toString()}`;
@@ -8943,88 +8947,116 @@
     return button;
   }
 
-  // Uma venda: data, quem vendeu, endereço, produtos, total, pagamento, situação do backup e as ações.
+  // Colunas da tabela de cada aba.
+  const sheetQueueColumns = {
+    queue: ['Data e funcionário', 'Endereço', 'Produtos', 'Total', 'Backup', 'Ações'],
+    expenses: ['Data', 'Descrição', 'Categoria', 'Pagamento', 'Valor', 'Origem', 'Situação'],
+    log: ['Data', 'Correção']
+  };
+
+  function sheetBadge(text, tone) {
+    const badge = document.createElement('span');
+    badge.className = `contract-status ${tone}`.trim();
+    badge.textContent = text;
+    return badge;
+  }
+
+  // Uma venda numa linha: data, quem vendeu, endereço, produtos, total, pagamento, situação do backup e as ações.
   function renderSheetSale(sale) {
-    const card = document.createElement('article');
-    card.className = 'audit-entry';
-    const head = document.createElement('div');
-    head.className = 'audit-entry-head';
-    const time = document.createElement('time');
-    time.dateTime = sale.saleDate;
-    time.textContent = formatIsoDate(sale.saleDate);
-    const seller = document.createElement('span');
-    seller.textContent = sale.sellerName;
-    head.append(time, seller);
+    const row = document.createElement('tr');
+    const stacked = (main, below, className) => {
+      const cell = salesCell(row, main, className);
+      const small = document.createElement('small');
+      small.textContent = below;
+      cell.append(small);
+    };
+    stacked(formatIsoDate(sale.saleDate), sale.sellerName);
+    const address = salesCell(row, sale.address, 'sales-address');
+    if (sale.source === 'import') address.append(' ', sheetTag('Importada'));
+    const productsCell = document.createElement('td');
+    const productsList = document.createElement('div');
+    productsList.className = 'sales-products';
+    (sale.items.length ? sale.items : [null]).forEach(item => {
+      const line = document.createElement('span');
+      line.textContent = item ? `${number.format(item.qty)} × ${item.name}` : 'Sem detalhe';
+      // O preço unitário fica na dica do mouse, para a linha não engrossar.
+      if (item) line.title = `${money.format(item.unitPrice)} cada`;
+      productsList.append(line);
+    });
+    productsCell.append(productsList);
+    row.append(productsCell);
+    stacked(money.format(sale.total), salePaymentText(sale.payment), 'sales-number');
+
+    const status = sale.sheetStatus;
+    const backup = document.createElement('td');
+    backup.className = 'sheet-queue-backup';
+    backup.append(sheetBadge(sheetBackupLabels[status] || status, status === 'synced' ? '' : status === 'error' ? 'ended' : 'suspended'));
     const queue = sale.queue;
     if (queue) {
-      const attempts = document.createElement('span');
-      attempts.textContent = `${queue.attempts} ${queue.attempts === 1 ? 'tentativa' : 'tentativas'}`;
-      head.append(attempts);
-      if (queue.status === 'pending' && queue.nextTryAt) {
-        const next = document.createElement('span');
-        next.textContent = `próxima tentativa ${auditTimeLabel(queue.nextTryAt)}`;
-        head.append(next);
-      }
+      const parts = [`${queue.attempts} ${queue.attempts === 1 ? 'tentativa' : 'tentativas'}`];
+      if (queue.status === 'pending' && queue.nextTryAt) parts.push(`próxima tentativa ${auditTimeLabel(queue.nextTryAt)}`);
+      const attempts = document.createElement('small');
+      attempts.textContent = parts.join(' · ');
+      backup.append(attempts);
     }
-    const lines = document.createElement('ul');
-    lines.className = 'audit-entry-lines';
-    const main = document.createElement('li');
-    const status = sale.sheetStatus;
-    const address = document.createElement('strong');
-    address.textContent = sale.address;
-    main.append(sheetTag(sheetBackupLabels[status] || status, status === 'error' ? 'is-dead' : status === 'synced' ? 'is-sent' : ''), document.createTextNode(' '), address);
-    if (sale.source === 'import') main.append(document.createTextNode(' '), sheetTag('Importada'));
-    lines.append(main);
-    const products = document.createElement('li');
-    products.textContent = (sale.items.length
-      ? sale.items.map(item => `${number.format(item.qty)} × ${item.name} · ${money.format(item.unitPrice)} cada`)
-      : ['Sem detalhe']).join(' · ');
-    const total = document.createElement('li');
-    total.textContent = `${money.format(sale.total)} · ${salePaymentText(sale.payment)}`;
-    lines.append(products, total);
-    card.append(head, lines);
     const errorText = (queue && queue.lastError) || sale.sheetError;
     if (errorText && status !== 'synced') {
-      const error = document.createElement('p');
+      const error = document.createElement('small');
       error.className = 'sheet-queue-error';
       error.textContent = errorText;
-      card.append(error);
+      error.title = errorText;
+      backup.append(error);
     }
+    row.append(backup);
+
+    const actionsCell = document.createElement('td');
+    actionsCell.className = 'sales-actions';
     const actions = document.createElement('div');
-    actions.className = 'sales-actions-group sheet-queue-actions';
+    actions.className = 'sales-actions-group';
     if (status === 'pending' || status === 'error') actions.append(salesActionButton('Reenviar', 'resync', sale.id));
     if (sale.canEdit) actions.append(salesActionButton('Corrigir', 'edit', sale.id), salesActionButton('Excluir', 'delete', sale.id, true));
-    if (actions.children.length) card.append(actions);
-    return card;
+    actionsCell.append(actions);
+    row.append(actionsCell);
+    return row;
+  }
+
+  // Uma despesa numa linha, com a situação na planilha.
+  function renderSheetExpense(expense) {
+    const row = document.createElement('tr');
+    salesCell(row, formatIsoDate(expense.date));
+    salesCell(row, expense.description || 'Sem descrição', 'sales-address');
+    salesCell(row, expense.category);
+    salesCell(row, expense.payment || '—');
+    salesCell(row, money.format(expense.amount), 'sales-number');
+    salesCell(row, expense.origin);
+    const [label, tone] = { synced: ['Na planilha', ''], pending: ['Na fila', 'suspended'], error: ['Erro no backup', 'ended'] }[expense.status] || [expense.status, 'suspended'];
+    const status = document.createElement('td');
+    status.append(sheetBadge(label, tone));
+    row.append(status);
+    return row;
   }
 
   // Uma correção da conferência diária.
   function renderSheetLog(entry) {
-    const card = document.createElement('article');
-    card.className = 'audit-entry';
-    const head = document.createElement('div');
-    head.className = 'audit-entry-head';
-    const time = document.createElement('time');
-    time.dateTime = entry.createdAt;
-    time.textContent = auditTimeLabel(entry.createdAt);
-    head.append(time);
-    const lines = document.createElement('ul');
-    lines.className = 'audit-entry-lines';
-    const line = document.createElement('li');
-    line.append(sheetTag('Conferência'), document.createTextNode(' '));
-    if (entry.label) {
-      const who = document.createElement('strong');
-      who.textContent = entry.label;
-      line.append(who, document.createTextNode(' — '));
-    }
-    line.append(document.createTextNode(sheetLogText(entry)));
-    lines.append(line);
-    card.append(head, lines);
-    return card;
+    const row = document.createElement('tr');
+    salesCell(row, auditTimeLabel(entry.createdAt));
+    salesCell(row, entry.label ? `${entry.label} — ${sheetLogText(entry)}` : sheetLogText(entry), 'sales-address');
+    return row;
   }
 
   function renderSheetQueueItems() {
-    sheetQueueEls.list.replaceChildren(...sheetQueueState.items.map(item => (sheetQueueState.tab === 'log' ? renderSheetLog(item) : renderSheetSale(item))));
+    const tab = sheetQueueState.tab;
+    const head = document.createElement('tr');
+    sheetQueueColumns[tab].forEach(name => {
+      const cell = document.createElement('th');
+      cell.scope = 'col';
+      cell.textContent = name;
+      head.append(cell);
+    });
+    sheetQueueEls.head.replaceChildren(head);
+    const render = { queue: renderSheetSale, expenses: renderSheetExpense, log: renderSheetLog }[tab];
+    sheetQueueEls.list.replaceChildren(...sheetQueueState.items.map(render));
+    sheetQueueEls.table.hidden = !sheetQueueState.items.length;
   }
 
   const sheetExpenseStatusLabels = { never: 'Ainda não enviadas', pending: 'Na fila', processing: 'Enviando', sent: 'Enviadas', dead: 'Falhou' };
@@ -9145,16 +9177,23 @@
 
   function renderSheetQueueHeader() {
     const isLog = sheetQueueState.tab === 'log';
+    const isExpenses = sheetQueueState.tab === 'expenses';
     sheetQueueEls.searchField.hidden = isLog;
     sheetQueueEls.statusField.hidden = isLog;
-    sheetQueueEls.panelTitle.textContent = isLog ? 'Correções da conferência diária' : 'Vendas e backup';
+    sheetQueueEls.panelTitle.textContent = isLog ? 'Correções da conferência diária' : isExpenses ? 'Despesas' : 'Vendas';
+    sheetQueueEls.search.placeholder = isExpenses ? 'Descrição, categoria ou favorecido' : 'Endereço ou funcionário';
+    // Despesa não tem "Não enviada", e "No backup" aqui se chama "Na planilha".
+    for (const option of sheetQueueEls.status.options) {
+      if (option.value === 'skipped') option.hidden = option.disabled = isExpenses;
+      if (option.value === 'synced') option.textContent = isExpenses ? 'Na planilha' : 'No backup';
+    }
     const totals = sheetQueueState.totals;
     sheetQueueEls.summary.textContent = isLog
       ? 'Uma vez por dia o sistema compara a planilha com o banco e corrige as diferenças.'
       : totals
         ? `${number.format(totals.pending)} na fila agora · ${number.format(totals.dead)} ${totals.dead === 1 ? 'falhou' : 'falharam'}. Filtre por situação, período e busca.`
         : 'Filtre por situação, período e busca.';
-    const noun = isLog ? ['correção', 'correções'] : ['venda', 'vendas'];
+    const noun = isLog ? ['correção', 'correções'] : isExpenses ? ['despesa', 'despesas'] : ['venda', 'vendas'];
     const total = sheetQueueState.items.length;
     sheetQueueEls.count.textContent = `${total}${sheetQueueState.hasMore ? '+' : ''} ${total === 1 ? noun[0] : noun[1]}`;
   }
@@ -9163,6 +9202,7 @@
     sheetQueueState.items = [];
     sheetQueueState.hasMore = false;
     sheetQueueEls.list.replaceChildren();
+    sheetQueueEls.table.hidden = true;
     sheetQueueEls.expenses.hidden = true;
     sheetQueueEls.expensesList.replaceChildren();
     sheetQueueEls.removals.hidden = true;
@@ -9193,10 +9233,10 @@
       const items = Array.isArray(result.items) ? result.items : [];
       sheetQueueState.items = reset ? items : sheetQueueState.items.concat(items);
       sheetQueueState.hasMore = Boolean(result.hasMore);
-      if (sheetQueueState.tab === 'queue') {
+      if (sheetQueueState.tab !== 'log') {
         sheetQueueState.totals = { pending: Number(result.pending) || 0, dead: Number(result.dead) || 0 };
         if (reset) {
-          renderSheetExpenses(result.expenses);
+          renderSheetExpenses(sheetQueueState.tab === 'expenses' ? result.expenses : null);
           renderSheetRemovals(Array.isArray(result.removals) ? result.removals : [], Number(result.removalsTotal) || 0);
         }
       }
@@ -9206,7 +9246,7 @@
       // Depois de uma ação a mensagem dela continua na tela; só a lista vazia ganha o aviso.
       if (silent && sheetQueueState.items.length) return;
       if (sheetQueueState.items.length) setSheetQueueStatus('');
-      else setSheetQueueStatus(sheetQueueState.tab === 'log' ? 'Nenhuma correção da conferência nesse período.' : 'Nenhuma venda para esse filtro.', 'neutral');
+      else setSheetQueueStatus({ log: 'Nenhuma correção da conferência nesse período.', expenses: 'Nenhuma despesa para esse filtro.', queue: 'Nenhuma venda para esse filtro.' }[sheetQueueState.tab], 'neutral');
     } catch (error) {
       console.error('Sheet queue load failed:', error);
       if (request !== sheetQueueState.request) return;
@@ -9228,6 +9268,7 @@
     sheetQueueState.tab = tab;
     sheetQueueState.request += 1;
     sheetQueueState.loading = false;
+    if (tab === 'expenses' && sheetQueueEls.status.value === 'skipped') sheetQueueEls.status.value = '';
     sheetQueueState.applied = readSheetQueueFilters();
     Object.entries(sheetQueueTabs).forEach(([key, button]) => {
       const active = key === tab;
@@ -10008,7 +10049,7 @@
         link.type = 'button';
         link.className = 'link-button';
         link.textContent = 'Ver fila da planilha';
-        link.addEventListener('click', () => showSheetQueue('queue'));
+        link.addEventListener('click', () => showSheetQueue('expenses'));
         node.append(' ', link);
       }
       node.hidden = false;

@@ -168,7 +168,9 @@ async function sendExpenses({ store, sheet, items, now, deadline }) {
       return stats;
     }
     // A trava de segurança (planilha com linhas demais desconhecidas) fica no resumo: o bloco da fila mostra.
-    await store.markSent([latest], false, { ...result.summary, ...(result.aborted ? { skipped: result.skipped } : {}) });
+    // O que foi mandado (id → hash) fica no item: é com isso que a tela da fila diz a situação de cada despesa.
+    const hashes = Object.fromEntries(rows.map(row => [row.id, row.hash]));
+    await store.markSent([latest], false, { ...result.summary, ...(result.aborted ? { skipped: result.skipped } : {}) }, hashes);
     stats.sent += 1;
     // A conferência diária registra o que precisou corrigir (a planilha deveria já estar igual).
     if (latest.payload && latest.payload.reason === 'daily') {

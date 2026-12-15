@@ -7,6 +7,8 @@
 // passa pelo servidor, com a chave service-role, depois de conferir o administrador.
 const { PublicError, SALE_COLUMNS, publicSale, employeeDirectory, isValidIsoDate } = require('./sales');
 const { recordAudit } = require('./audit');
+const { loadExpenses, snapshotRows } = require('./expenses');
+const { SOURCE_NAMES } = require('../../expenses-core');
 const { chunk } = require('./sheet-outbox');
 
 const PAGE_SIZE = 50;
@@ -161,14 +163,63 @@ async function expensesStatus(client, { includeError = true } = {}) {
   };
 }
 
-// Um erro ao ler o estado das despesas não derruba a lista de vendas: o bloco só some.
-async function expensesStatusSafe(client) {
-  try {
-    return await expensesStatus(client);
-  } catch (error) {
-    console.error('Sheet queue expenses status failed:', error && error.code, error && error.message);
-    return { available: false, status: 'never', failed: false };
-  }
+// Aba Despesas: uma linha por despesa (a mesma lista de Financeiro > Despesas), com a situação na planilha.
+// A situação compara o conteúdo atual com o que o último envio concluído mandou (id → hash, guardado no item),
+// sem consultar a planilha: igual = 'synced'; diferente ou nova = 'pending' (ou 'error' se o envio atual falhou).
+const EXPENSE_STATUSES = ['synced', 'pending', 'error'];
+
+function parseExpenseFilters(query = {}) {
+  const status = typeof query.status === 'string' ? query.status.trim() : '';
+  if (status && !EXPENSE_STATUSES.includes(status)) throw new PublicError(400, 'Situação inválida.');
+  const search = (typeof query.q === 'string' ? query.q : '').trim().slice(0, SEARCH_MAX).toLocaleLowerCase('pt-BR');
+  return { status, search, ...readDates(query) };
+}
+
+async function sentHashes(client) {
+  const { data, error } = await client.from('sheet_outbox').select('summary')
+    .eq('entity', 'expenses').eq('status', 'sent').order('id', { ascending: false }).limit(1);
+  if (error) throw error;
+  const hashes = data && data[0] && data[0].summary && data[0].summary.hashes;
+  return hashes && typeof hashes === 'object' ? hashes : null;
+}
+
+async function listExpenseQueue(client, query) {
+  const filters = parseExpenseFilters(query);
+  const current = await expensesStatus(client);
+  const empty = { items: [], hasMore: false, pageSize: PAGE_SIZE, expenses: current };
+  if (!current.available) return { ...empty, ...(await totals(client)) };
+  const [expenses, hashes] = await Promise.all([loadExpenses(client), sentHashes(client)]);
+  const rows = new Map(snapshotRows(expenses).map(row => [row.id, row.hash]));
+  const statusOf = id => {
+    // Envio concluído antes de os hashes passarem a ser guardados: vale como enviado.
+    if (hashes ? hashes[id] === rows.get(id) : current.status === 'sent') return 'synced';
+    return current.status === 'dead' ? 'error' : 'pending';
+  };
+  const matches = expenses
+    .filter(expense => rows.has(expense.id))
+    .map(expense => ({
+      id: expense.id,
+      date: expense.date,
+      description: String(expense.description || ''),
+      category: expense.category || '',
+      payment: expense.payment || '',
+      amount: Number(expense.amount) || 0,
+      payee: expense.payee || '',
+      origin: SOURCE_NAMES[expense.source] || 'Lançamento',
+      status: statusOf(expense.id)
+    }))
+    .filter(item => (!filters.status || item.status === filters.status)
+      && (!filters.from || item.date >= filters.from)
+      && (!filters.to || item.date <= filters.to)
+      && (!filters.search || `${item.description} ${item.category} ${item.payee}`.toLocaleLowerCase('pt-BR').includes(filters.search)))
+    // Mais novas primeiro, como as vendas.
+    .reverse();
+  return {
+    ...empty,
+    items: matches.slice(filters.offset, filters.offset + PAGE_SIZE),
+    hasMore: matches.length > filters.offset + PAGE_SIZE,
+    ...(await totals(client))
+  };
 }
 
 // Lista paginada das vendas, de todas as datas, com a situação do backup e as ações da linha.
@@ -204,7 +255,6 @@ async function listQueue(client, query) {
       };
     }),
     ...(filters.offset === 0 ? await removalsView(client) : { removals: [], removalsTotal: 0 }),
-    ...(filters.offset === 0 ? { expenses: await expensesStatusSafe(client) } : {}),
     hasMore: rows.length > PAGE_SIZE,
     pageSize: PAGE_SIZE,
     ...(await totals(client))
@@ -311,4 +361,4 @@ async function resendItem(client, body, user) {
   return { status: 200, body: { resent: true, newItemId: created.id } };
 }
 
-module.exports = { PAGE_SIZE, parseSaleFilters, parseLogFilters, listQueue, listLog, resendItem, expensesStatus };
+module.exports = { PAGE_SIZE, parseSaleFilters, parseLogFilters, parseExpenseFilters, listQueue, listExpenseQueue, listLog, resendItem, expensesStatus };
