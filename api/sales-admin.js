@@ -914,11 +914,11 @@ async function insertImportRow(client, row) {
 
 // ---------- Vendas para o Resumo do painel ----------
 // Todas as vendas visíveis (app + lotes importados concluídos) de public.sales, em linhas curtas:
-// [data, endereço, valor total, valor do gelo, forma de pagamento, qtd de gelo, região, comprovante, origem, lote,
-// itens]. Os itens são [[chave do produto, quantidade, total]].
+// [data, endereço, total, forma de pagamento, região, comprovante, origem, lote, itens]. Cada item é
+// [chave do produto, quantidade, total, nome, unidade, unidade no plural, grupo].
 async function listEntries(client) {
   const rows = [];
-  const columns = 'sale_date, address, payment, payment_text, total_amount, region, receipt, source, import_batch_id, batch:import_batch_id(name, status), items:sale_items(qty, unit_price, product:products(key))';
+  const columns = 'sale_date, address, payment, payment_text, total_amount, region, receipt, source, import_batch_id, batch:import_batch_id(name, status), items:sale_items(qty, unit_price, product:products(key, name, unit, unit_plural, product_group))';
   for (let from = 0; ; from += 1000) {
     const { data, error } = await client
       .from('sales')
@@ -931,24 +931,18 @@ async function listEntries(client) {
       if (sale.source === 'import' && (!sale.batch || sale.batch.status !== 'complete')) return;
       const total = saleTotal(sale);
       const items = saleItems(sale);
-      // Colunas 3 e 5 (valor e quantidade do gelo) seguem para o Lucro mensal por saco; o Lucro por produto
-      // (issue #57) passa a ler a coluna 10, com todos os itens: [chave do produto, quantidade, total].
-      const ice = items.find(item => item.product && item.product.key === ICE_KEY);
-      const iceAmount = sale.total_amount !== null && !items.length
-        ? total
-        : ice ? Math.round(Number(ice.qty) * Number(ice.unit_price) * 100) / 100 : 0;
+      // Linha: [data, endereço, total, pagamento, região, comprovante, origem, lote, itens]. Cada item (o Lucro mensal
+      // e as vendas leem daqui): [chave do produto, quantidade, total, nome, unidade, unidade no plural, grupo].
       rows.push([
         sale.sale_date,
         sale.address,
         total,
-        iceAmount,
         sale.payment === 'outro' && sale.payment_text ? sale.payment_text : paymentText(sale.payment),
-        ice ? Number(ice.qty) : 0,
         sale.region || '',
         sale.receipt || '',
         sale.source === 'import' ? sale.batch.name : '',
         sale.import_batch_id || '',
-        items.map(item => [item.product ? item.product.key : '', Number(item.qty), Math.round(Number(item.qty) * Number(item.unit_price) * 100) / 100])
+        items.map(item => [item.product ? item.product.key : '', Number(item.qty), Math.round(Number(item.qty) * Number(item.unit_price) * 100) / 100, item.product ? item.product.name : '', item.product ? item.product.unit : '', item.product ? item.product.unit_plural : '', item.product ? item.product.product_group || '' : ''])
       ]);
     });
     if (data.length < 1000) break;
