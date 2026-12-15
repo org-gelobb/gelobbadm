@@ -39,6 +39,7 @@ const {
 } = require('./_lib/sales');
 const { buildCashflow, DEFAULT_RECEIVABLE_DAYS } = require('./_lib/cashflow');
 const { recordAudit, diffFields } = require('./_lib/audit');
+const { listQueue, listLog, resendItem } = require('./_lib/sheet-queue');
 const { MAX_CHUNK_ROWS, ICE_KEY, WATER_KEY, normalizeChunk, importBatchName } = require('./_lib/sales-import');
 
 
@@ -737,6 +738,11 @@ const actions = {
     return { status: 200, body: { sale: publicSale(data) } };
   },
 
+  // Tela "Fila da planilha" (só administrador): reenvia um item da fila que falhou.
+  async resendQueueItem(client, body, user) {
+    return resendItem(client, body, user);
+  },
+
   // A venda sai do banco na hora; o trigger põe a exclusão na fila e o worker tira a linha da planilha.
   async deleteSale(client, body, user) {
     const sale = await getSale(client, body.id);
@@ -1112,6 +1118,15 @@ module.exports = async function handler(request, response) {
       }
       if (view === 'closing') {
         response.status(200).json(await listClosing(client, request.query.date));
+        return;
+      }
+      // Fila da planilha: sem área, então só administrador passa por requireUser.
+      if (view === 'sheetQueue') {
+        response.status(200).json(await listQueue(client, request.query));
+        return;
+      }
+      if (view === 'sheetLog') {
+        response.status(200).json(await listLog(client, request.query));
         return;
       }
       if (view === 'products') {
