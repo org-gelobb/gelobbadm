@@ -742,7 +742,7 @@
     elements.profileMenuName.textContent = username;
     elements.profileMenuEmail.textContent = currentUser && currentUser.email ? currentUser.email : '';
     elements.profileMenuUsers.hidden = !currentUser || !currentUser.isAdmin;
-    elements.profileMenuAudit.hidden = !hasPermission('people');
+    elements.profileMenuAudit.hidden = !(currentUser && currentUser.isAdmin);
     elements.profileMenuSettings.hidden = visibleSettingsSections().length === 0;
     elements.homeFinance.hidden = !canFinance && !canInvoice;
     elements.homePeople.hidden = !canPeople;
@@ -754,6 +754,7 @@
     const isAdmin = Boolean(currentUser && currentUser.isAdmin);
     elements.sidebarFinanceGroup.hidden = !canFinance && !canInvoice && !isAdmin;
     salesApp.salesTab.hidden = !isAdmin;
+    document.getElementById('timesheetHistoryButton').hidden = !isAdmin;
     elements.sidebarAppAccess.hidden = !isAdmin;
     elements.peopleAppAccess.hidden = !isAdmin;
     elements.sidebarCompras.hidden = !canFinance;
@@ -5577,7 +5578,7 @@
         editButton.dataset.contractIndex = String(contractRecords[category].indexOf(contract));
         editButton.textContent = 'Editar contrato';
         actions.append(editButton);
-        if (category === 'collaborators') {
+        if (category === 'collaborators' && currentUser && currentUser.isAdmin) {
           const historyButton = document.createElement('button');
           historyButton.className = 'contract-edit-button';
           historyButton.type = 'button';
@@ -8461,10 +8462,24 @@
     payroll: 'Folha de pagamentos',
     app_access: 'Acesso ao app',
     user: 'Permissões de usuário',
+    login: 'Entrada no app',
+    expense: 'Despesa',
+    finance_setting: 'Configuração do financeiro',
+    bill: 'Conta a pagar',
+    bill_series: 'Conta recorrente',
+    sale: 'Venda',
+    product: 'Produto',
+    sales_import: 'Planilha de vendas',
+    closing: 'Conferência do dia',
+    settlement: 'Baixa de venda',
+    cashflow: 'Fluxo de caixa',
+    invoice: 'Nota fiscal emitida',
+    receivable: 'Recebimento de nota',
+    incoming: 'Nota fiscal recebida',
     audit: 'Histórico'
   };
-  // Só o administrador vê (e filtra por) estes tipos; o banco aplica a mesma regra.
-  const auditAdminTypes = ['app_access', 'user'];
+  const auditFinanceTypes = ['expense', 'finance_setting', 'bill', 'bill_series', 'sale', 'product', 'sales_import', 'closing', 'settlement', 'cashflow', 'invoice', 'receivable', 'incoming'];
+  const auditMoneyFields = new Set(['amount', 'paid_amount', 'total', 'default_price', 'expected', 'delivered', 'value']);
   const auditFieldLabels = {
     status: 'Situação',
     natureLabel: 'Natureza',
@@ -8492,7 +8507,53 @@
     birth_date: 'Data de nascimento',
     archived: 'Arquivada',
     active: 'Acesso ativo',
-    pin: 'PIN'
+    pin: 'PIN',
+    description: 'Descrição',
+    category: 'Categoria',
+    payee: 'Favorecido',
+    date: 'Data',
+    receipt: 'Comprovante',
+    receiptFile: 'Arquivo do comprovante',
+    title: 'Descrição',
+    due_date: 'Vencimento',
+    paid_at: 'Pago em',
+    paid_on: 'Data do pagamento',
+    paid_amount: 'Valor pago',
+    series_id: 'Conta recorrente',
+    occurrence: 'Ocorrência',
+    kind: 'Tipo da conta',
+    rule: 'Recorrência',
+    starts_on: 'Início',
+    ends_on: 'Fim',
+    max_count: 'Máximo de ocorrências',
+    sale_date: 'Data da venda',
+    seller_name: 'Vendedor',
+    address: 'Endereço',
+    payment: 'Pagamento',
+    payment_text: 'Pagamento (texto)',
+    region: 'Região',
+    total: 'Total',
+    items: 'Itens',
+    unit: 'Unidade',
+    unit_plural: 'Unidade no plural',
+    default_price: 'Preço sugerido',
+    featured: 'Destaque',
+    product_group: 'Grupo',
+    method: 'Forma de recebimento',
+    value: 'Valor',
+    dueDate: 'Vencimento',
+    paidAt: 'Pago em',
+    customerName: 'Cliente',
+    note: 'Observação',
+    receivable_days: 'Prazo de recebimento (dias)',
+    manifestation: 'Manifestação',
+    launch: 'Lançamento',
+    correction: 'Carta de correção',
+    expenseCategories: 'Categorias de despesa',
+    expenseOverrides: 'Ajustes de categoria',
+    categoryAllocations: 'Destino dos custos',
+    marginTarget: 'Meta de margem',
+    billLinks: 'Contas ligadas a despesas'
   };
   const auditContractStatus = { active: 'Ativo', scheduled: 'Programado', ended: 'Encerrado', suspended: 'Suspenso' };
   const auditState = { rows: [], filters: {}, exhausted: true, loading: false };
@@ -8505,7 +8566,11 @@
   function formatAuditValue(row, value) {
     if (value === null || value === undefined || value === '') return row.field === 'endDate' ? 'Sem data final' : '—';
     const field = row.field || '';
-    if (field === 'amount') return money.format(Number(value));
+    if (auditMoneyFields.has(field) && Number.isFinite(Number(value))) return money.format(Number(value));
+    if (field === 'items' && Array.isArray(value)) {
+      return value.length ? value.map(item => (Array.isArray(item) ? `${item[1]}× ${item[0]} (${money.format(Number(item[2]))})` : String(item))).join(', ') : 'Nenhum';
+    }
+    if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:/.test(value)) return auditTimeLabel(value);
     if (field === 'compensationType') return value === 'daily' ? 'Diária' : value === 'monthly' ? 'Mensal' : String(value);
     if (field === 'status' && row.entity_type === 'contract') return auditContractStatus[value] || String(value);
     if (field === 'paymentSchedule') {
@@ -8543,9 +8608,36 @@
   }
 
   // Frase de uma linha do histórico, sem o nome da pessoa (ele vai à parte, quando a tela mostra vários itens).
+  // Resumo de um item criado ou excluído do Financeiro: "Campo: valor, Campo: valor".
+  function summarizeAuditObject(row, value) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return '';
+    const hidden = new Set(['id', 'created_at', 'updated_at', 'created_by', 'url', 'sale_id']);
+    return Object.entries(value)
+      .filter(([key, item]) => !hidden.has(key) && item !== null && item !== undefined && item !== '')
+      .slice(0, 8)
+      .map(([key, item]) => `${auditFieldLabels[key] || key}: ${formatAuditValue({ field: key, entity_type: row.entity_type }, item)}`)
+      .join(', ');
+  }
+
+  function describeAccessRow(row) {
+    const meta = row.meta || {};
+    const where = meta.ip ? ` (IP ${meta.ip})` : '';
+    if (row.action === 'login') return `Entrou no app${where}`;
+    if (row.action === 'login_failed') return `Errou o PIN${meta.attempts_left !== undefined ? `, restam ${meta.attempts_left} tentativa(s)` : ''}${where}`;
+    if (row.action === 'locked') return `Errou o PIN e o acesso foi bloqueado por ${meta.lock_minutes} minuto(s)${where}`;
+    if (row.action === 'login_blocked') {
+      return meta.reason === 'inativo'
+        ? `Tentou entrar, mas o acesso está desativado ou a pessoa foi arquivada${where}`
+        : `Tentou entrar durante o bloqueio (faltavam ${meta.lock_minutes} minuto(s))${where}`;
+    }
+    return row.action;
+  }
+
   function describeAuditRow(row) {
     const meta = row.meta || {};
+    if (row.entity_type === 'audit' && row.entity_id === 'purge') return `Limpeza automática: ${meta.deleted} registro(s) com mais de 12 meses apagado(s)`;
     if (row.entity_type === 'audit') return 'Início do registro de alterações';
+    if (row.entity_type === 'login') return describeAccessRow(row);
     if (row.entity_type === 'payroll') {
       const total = meta.total !== undefined ? `, total ${money.format(Number(meta.total))}` : '';
       return `${row.after === 'fechada' ? 'Folha fechada' : 'Folha reaberta'}${total}`;
@@ -8559,13 +8651,15 @@
       if (row.entity_type === 'person') return 'Pessoa cadastrada';
       if (row.entity_type === 'app_access') return 'Acesso ao app liberado';
       if (row.entity_type === 'user') return 'Usuário criado';
-      return `${auditTypeLabels[row.entity_type] || row.entity_type} criado`;
+      const created = auditFinanceTypes.includes(row.entity_type) ? summarizeAuditObject(row, row.after) : '';
+      return `${auditTypeLabels[row.entity_type] || row.entity_type} criado${created ? ` (${created})` : ''}`;
     }
     if (row.action === 'delete') {
       if (row.entity_type === 'contract') return 'Contrato excluído';
       if (row.entity_type === 'person') return 'Pessoa excluída';
       if (row.entity_type === 'user') return 'Usuário excluído';
-      return `${auditTypeLabels[row.entity_type] || row.entity_type} excluído`;
+      const removed = auditFinanceTypes.includes(row.entity_type) ? summarizeAuditObject(row, row.before) : '';
+      return `${auditTypeLabels[row.entity_type] || row.entity_type} excluído${removed ? ` (${removed})` : ''}`;
     }
     if (row.field === 'pin') return 'PIN redefinido';
     return `${auditFieldLabel(row)}: ${formatAuditValue(row, row.before)} → ${formatAuditValue(row, row.after)}`;
@@ -8595,7 +8689,7 @@
       time.textContent = auditTimeLabel(first.created_at);
       const actor = document.createElement('span');
       actor.className = 'audit-entry-actor';
-      actor.textContent = first.actor_email ? `por ${first.actor_email}` : 'pelo sistema';
+      actor.textContent = first.actor_email ? `por ${first.actor_email}` : first.entity_type === 'login' ? 'no app de vendas' : 'pelo sistema';
       head.append(time, actor);
       const lines = document.createElement('ul');
       lines.className = 'audit-entry-lines';
@@ -8711,7 +8805,7 @@
       .forEach(person => auditEls.person.append(new Option(person.name, person.id)));
     auditEls.type.replaceChildren(new Option('Todos', ''));
     Object.entries(auditTypeLabels)
-      .filter(([key]) => key !== 'audit' && (isAdmin || !auditAdminTypes.includes(key)))
+      .filter(([key]) => key !== 'audit' && isAdmin)
       .forEach(([key, label]) => auditEls.type.append(new Option(label, key)));
     auditEls.person.value = selectedPerson;
     auditEls.type.value = selectedType;
@@ -8719,7 +8813,7 @@
 
   async function loadAuditStart() {
     try {
-      const { data, error } = await supabaseClient.from('audit_log').select('created_at').eq('entity_type', 'audit').order('created_at', { ascending: true }).range(0, 0);
+      const { data, error } = await supabaseClient.from('audit_log').select('created_at').eq('entity_type', 'audit').eq('entity_id', 'start').order('created_at', { ascending: true }).range(0, 0);
       if (error) throw error;
       auditEls.startDate.textContent = data && data.length
         ? new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'America/Sao_Paulo' }).format(new Date(data[0].created_at))
@@ -8730,8 +8824,8 @@
   }
 
   function showAudit() {
-    if (!hasPermission('people')) {
-      showAccessDenied('Gestão de pessoas');
+    if (!currentUser || !currentUser.isAdmin) {
+      showAccessDenied('Histórico de alterações');
       return;
     }
     closeSidebar();

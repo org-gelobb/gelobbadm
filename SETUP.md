@@ -157,6 +157,8 @@ Para ligar (uma vez, depois da migração 16):
 3. **Agendamento no Supabase:** em **Database > Extensions** ative `pg_cron` e `pg_net`. No **SQL Editor** rode `supabase/sheet_worker_cron.sql`, trocando antes os dois valores marcados (o endereço do painel e o mesmo segredo). Ele guarda os valores no Vault e cria duas tarefas: o envio a cada minuto e a conferência diária.
 4. Confira: **Database > Cron** (ou `select * from cron.job_run_details order by start_time desc limit 5`) deve mostrar `succeeded`, e a coluna `status` de `sheet_outbox` deve ir de `pending` para `sent`.
 
+**Histórico de alterações (retenção de 12 meses):** depois da migração `20261218120000_audit_finance_access.sql`, com `pg_cron` ativo, rode `supabase/audit_purge_cron.sql` no SQL Editor. Ele agenda, todo dia, a função `purge_audit_log`, que apaga registros com mais de 12 meses (menos a linha de início do registro) e deixa uma linha "Limpeza automática" com a quantidade. Só o administrador vê o histórico. Aplique a migração **antes** de publicar o `gelobb-vendas`, senão as entradas no app não são gravadas.
+
 O app dos funcionários **não espera mais a planilha**: a venda é confirmada assim que grava no banco.
 
 ## 10. Notas fiscais pela Brasil NFe

@@ -34,6 +34,7 @@ const {
   createAuthClient,
   handleFailure
 } = require('./_lib/sales');
+const { recordAudit, diffFields } = require('./_lib/audit');
 const {
   PAYMENT_METHODS,
   fiscalConfigured,
@@ -83,6 +84,13 @@ async function loadInvoiceState() {
   const receivables = payload.receivables && typeof payload.receivables === 'object' ? payload.receivables : {};
   return { payload: { ...payload, receivables }, version: data ? data.version : 0 };
 }
+
+// Histórico do Financeiro (area 'finance'): notas, recebimentos e lançamentos feitos por esta API.
+function audit(user, entry) {
+  return recordAudit(createAdminClient(), user, { area: 'finance', ...entry });
+}
+
+const noteLabel = (prefix, note) => `${prefix}${note && note.number ? ` ${note.number}` : ''}${note && (note.customerName || note.supplierName) ? ` · ${note.customerName || note.supplierName}` : ''}`.slice(0, 200);
 
 // Aplica a alteração sobre o estado mais recente; se outra sessão salvou no meio, tenta de novo.
 async function updateInvoiceState(userId, change) {
@@ -745,6 +753,9 @@ const actions = {
     console.info('Brasil NFe: emissão', { user: user.email, model: parsed.invoice.ModeloDocumento, total: parsed.total, ambiente, id: parsed.invoice.IdentificadorInterno });
     const result = await callBrasilNfe('EnviarNotaFiscal', parsed.invoice);
     const emission = publicEmission(result, ambiente);
+    if (emission.ok && emission.key) {
+      await audit(user, { entityType: 'invoice', entityId: emission.key, label: `NF-e ${emission.number ?? ''}`.trim(), action: 'create', after: { number: emission.number ?? null, total: emission.total ?? parsed.total, payment: body.paymentMethod || null, ambiente } });
+    }
     // Venda a prazo autorizada: já entra em Controle > Recebimentos.
     if (emission.ok && emission.key && DEFERRED_METHODS.has(body.paymentMethod)) {
       const today = new Date(Date.now() - 3 * 3600 * 1000).toISOString().slice(0, 10);
@@ -831,17 +842,30 @@ const actions = {
   async saveReceivable(body, user) {
     const parsed = parseReceivable(body.receivable);
     if (parsed.error) throw new PublicError(400, parsed.error);
+    let before = null;
     const payload = await updateInvoiceState(user.id, state => {
       const previous = state.receivables[parsed.receivable.key] || {};
+      before = state.receivables[parsed.receivable.key] ? { ...previous } : null;
       state.receivables[parsed.receivable.key] = { ...previous, ...parsed.receivable };
     });
-    return { status: 200, body: { receivable: payload.receivables[parsed.receivable.key] } };
+    const saved = payload.receivables[parsed.receivable.key];
+    const label = noteLabel('Recebimento NF-e', saved);
+    if (!before) {
+      await audit(user, { entityType: 'receivable', entityId: saved.key, label, action: 'create', after: { value: saved.value, dueDate: saved.dueDate, method: saved.method, paidAt: saved.paidAt || null } });
+    } else {
+      const fields = ['customerName', 'value', 'method', 'dueDate', 'paidAt', 'note'];
+      const norm = row => Object.fromEntries(fields.map(field => [field, row[field] === '' || row[field] === undefined ? null : row[field]]));
+      await audit(user, diffFields(norm(before), norm(saved), fields).map(change => ({ entityType: 'receivable', entityId: saved.key, label, ...change })));
+    }
+    return { status: 200, body: { receivable: saved } };
   },
 
   async removeReceivable(body, user) {
     const key = digits(body.key);
     if (!/^\d{44}$/.test(key)) throw new PublicError(400, 'Chave da nota inválida.');
-    await updateInvoiceState(user.id, state => { delete state.receivables[key]; });
+    let removed = null;
+    await updateInvoiceState(user.id, state => { removed = state.receivables[key] || null; delete state.receivables[key]; });
+    if (removed) await audit(user, { entityType: 'receivable', entityId: key, label: noteLabel('Recebimento NF-e', removed), action: 'delete', before: { value: removed.value, dueDate: removed.dueDate, method: removed.method, paidAt: removed.paidAt || null } });
     return { status: 200, body: { removed: true } };
   },
 
@@ -871,6 +895,7 @@ const actions = {
       state.incoming = state.incoming && typeof state.incoming === 'object' ? state.incoming : {};
       state.incoming[key] = { ...summary, ...(state.incoming[key] || {}), key, manifestation };
     });
+    await audit(user, { entityType: 'incoming', entityId: key, label: noteLabel('NF-e recebida', summary), field: 'manifestation', before: null, after: manifestation.label, meta: { protocol: manifestation.protocol, reason: reason || null } });
     return { status: 200, body: { manifestation, message: result.DsMotivo || 'Evento registrado.' } };
   },
 
@@ -925,6 +950,7 @@ const actions = {
       state.incoming = state.incoming && typeof state.incoming === 'object' ? state.incoming : {};
       state.incoming[key] = { ...(state.incoming[key] || {}), ...note, key, launch };
     });
+    await audit(user, { entityType: 'incoming', entityId: key, label: noteLabel('NF-e recebida', note), field: 'launch', before: previous ? { category: previous.category, dueDates: previous.dueDates, paidAt: previous.paidAt || null } : null, after: { category, dueDates, paidAt: paidAt || null, bills: billIds.length } });
     return { status: 200, body: { launch } };
   },
 
@@ -935,6 +961,7 @@ const actions = {
     const record = payload.incoming && payload.incoming[key];
     const billIds = record && record.launch && Array.isArray(record.launch.billIds) ? record.launch.billIds : [];
     if (billIds.length) await createAdminClient().from('bill_reminders').delete().in('id', billIds).is('paid_at', null);
+    if (record && record.launch) await audit(user, { entityType: 'incoming', entityId: key, label: noteLabel('NF-e recebida', record), field: 'launch', before: { category: record.launch.category, dueDates: record.launch.dueDates, paidAt: record.launch.paidAt || null }, after: null });
     await updateInvoiceState(user.id, state => {
       if (state.incoming && state.incoming[key]) {
         const { launch, ...rest } = state.incoming[key];
@@ -957,6 +984,7 @@ const actions = {
       state.incoming[detail.key] = { ...previous, ...summary, key: detail.key, source: previous.source || 'xml', detail };
     });
     console.info('Nota de entrada importada por XML', { user: user.email, key: detail.key });
+    await audit(user, { entityType: 'incoming', entityId: detail.key, label: noteLabel('NF-e recebida', summary), action: 'create', after: { source: 'xml', value: summary.value } });
     return { status: 200, body: { note: { ...summary, source: 'xml', status: 1 }, detail } };
   },
 
@@ -973,6 +1001,7 @@ const actions = {
       const detail = (result && (result.DsMotivo || result.Error)) || collectErrors(result)[0] || 'a SEFAZ não registrou a carta de correção.';
       throw new PublicError(400, `Carta de correção não registrada: ${detail}`);
     }
+    await audit(user, { entityType: 'invoice', entityId: key, label: `NF-e ${key.slice(25, 34).replace(/^0+/, '')}`, field: 'correction', before: null, after: correction, meta: { protocol: String(result.NuProtocolo || '') } });
     return {
       status: 200,
       body: {
@@ -998,7 +1027,9 @@ const actions = {
       TipoAmbiente: environment(),
       TipoDocumento: 0
     });
-    return { status: 200, body: { result: publicCancel(result) } };
+    const cancelResult = publicCancel(result);
+    await audit(user, { entityType: 'invoice', entityId: parsed.key, label: `NF-e ${parsed.key.slice(25, 34).replace(/^0+/, '')}`, field: 'status', before: 'autorizada', after: cancelResult.ok ? 'cancelada' : cancelResult.pending ? 'cancelamento em processamento' : 'cancelamento recusado', meta: { reason: parsed.reason } });
+    return { status: 200, body: { result: cancelResult } };
   }
 };
 
