@@ -279,11 +279,7 @@ function receivablesView() {
   const now = day(0);
   const active = new Map(settlements.filter(row => !row.undoneAt).map(row => [row.saleId, row]));
   const open = receivableSales.filter(sale => !active.has(sale.id)).map(sale => ({ ...sale, daysOpen: dayDiff(sale.saleDate, now) })).sort((a, b) => (a.saleDate < b.saleDate ? -1 : 1));
-  const settled = receivableSales.filter(sale => active.has(sale.id)).map(sale => {
-    const settlement = active.get(sale.id);
-    return { ...sale, daysOpen: dayDiff(sale.saleDate, settlement.receivedOn), settlement };
-  }).sort((a, b) => (a.settlement.settledAt < b.settlement.settledAt ? 1 : -1));
-  return { today: now, open, openTotal: open.reduce((sum, sale) => sum + sale.total, 0), settled, settledDays: 60 };
+  return { today: now, open, openTotal: open.reduce((sum, sale) => sum + sale.total, 0) };
 }
 function receivablesAction(body) {
   if (body.action === 'createProduct') {
