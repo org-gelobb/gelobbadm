@@ -41,9 +41,10 @@ function doPost(e) {
   }
 
   // Só leitura: não precisa esperar a vez de quem está gravando.
-  if (body.action === 'list') {
+  if (body.action === 'list' || body.action === 'listIds') {
     try {
-      return reply(listSales(SpreadsheetApp.getActiveSpreadsheet()));
+      var reading = SpreadsheetApp.getActiveSpreadsheet();
+      return reply(body.action === 'list' ? listSales(reading) : listSaleIds(reading));
     } catch (error) {
       return reply({ ok: false, error: String((error && error.message) || error) });
     }
@@ -55,7 +56,9 @@ function doPost(e) {
     var ss = SpreadsheetApp.getActiveSpreadsheet();
     if (body.action === 'ping') return reply({ ok: true, name: ss.getName(), url: ss.getUrl() });
     if (body.action === 'upsert') return reply(upsertSale(ss, body.sale));
+    if (body.action === 'upsertMany') return reply(upsertMany(ss, body.sales));
     if (body.action === 'delete') return reply(deleteSale(ss, body.id, body.hintTab));
+    if (body.action === 'deleteMany') return reply(deleteMany(ss, body.items));
     if (body.action === 'dropEmptyMonthTab') return reply(dropEmptyMonthTab(ss, body.name));
     return reply({ ok: false, error: 'Ação desconhecida.' });
   } catch (error) {
@@ -161,30 +164,195 @@ function upsertInTable(ss, table, sale) {
     found = null;
   }
   var row = found ? found.row : nextTableRow(table);
+  table.getRange(row, 1, 1, 11).setValues([tableRowValues(ss, sale)]);
+  ensureTableIdHeader(table);
+  table.getRange(row, ID_COLUMN).setValue(sale.id);
+  return { ok: true, tab: table.getName(), row: row };
+}
+
+// Colunas A a K da aba "Entradas" para uma venda. Venda importada só com o valor total
+// (totalOnly) leva o total na coluna do gelo, sem quantidade nem valor unitário.
+function tableRowValues(ss, sale) {
+  var f = sale.fields;
   var timeZone = ss.getSpreadsheetTimeZone() || 'America/Sao_Paulo';
   var date = Utilities.parseDate(sale.date + ' ' + (f.time || '12:00:00'), timeZone, 'yyyy-MM-dd HH:mm:ss');
   var ice = Number(f.iceQty) > 0;
   var water = Number(f.waterQty) > 0;
-  table.getRange(row, 1, 1, 11).setValues([[
+  var totalOnly = !ice && !water && Number(f.totalOnly) > 0;
+  return [
     date,
     asText(f.address),
     ice ? Number(f.iceQty) : '',
     ice ? Number(f.iceUnit) : '',
-    ice ? Math.round(Number(f.iceQty) * Number(f.iceUnit) * 100) / 100 : '',
+    ice ? Math.round(Number(f.iceQty) * Number(f.iceUnit) * 100) / 100 : (totalOnly ? Number(f.totalOnly) : ''),
     water ? Number(f.waterQty) : '',
     water ? Number(f.waterUnit) : '',
     water ? Math.round(Number(f.waterQty) * Number(f.waterUnit) * 100) / 100 : '',
     asText(f.seller),
     asText(f.payment),
     asText(f.notes || '')
-  ]]);
+  ];
+}
+
+function ensureTableIdHeader(table) {
   var header = table.getRange(1, ID_COLUMN);
   if (header.getValue() !== TABLE_ID_HEADER) {
     header.setValue(TABLE_ID_HEADER);
     table.hideColumns(ID_COLUMN);
   }
-  table.getRange(row, ID_COLUMN).setValue(sale.id);
-  return { ok: true, tab: table.getName(), row: row };
+}
+
+// ---------- Em lote (fila de backup) ----------
+// Mesmas regras de upsertSale/deleteSale, mas lendo a coluna de códigos uma vez só. Cada venda
+// devolve o seu próprio resultado: um erro numa linha não derruba as outras.
+
+function upsertMany(ss, sales) {
+  if (!Array.isArray(sales) || !sales.length) return { ok: true, results: [] };
+  if (sales.length > 300) throw new Error('Lote grande demais (máximo 300 vendas).');
+  var table = ss.getSheetByName(TABLE_TAB);
+  var results = [];
+  if (!table) {
+    // Sem a aba "Entradas": abas de cada mês, uma venda por vez.
+    sales.forEach(function (sale) {
+      try {
+        results.push(Object.assign({ id: sale && sale.id }, upsertSale(ss, sale)));
+      } catch (error) {
+        results.push({ id: sale && sale.id, ok: false, error: String((error && error.message) || error) });
+      }
+    });
+    return { ok: true, results: results };
+  }
+
+  ensureTableIdHeader(table);
+  var lastRow = table.getLastRow();
+  var ids = {};
+  var duplicates = [];
+  var nextRow = 2;
+  if (lastRow >= 2) {
+    var idValues = table.getRange(2, ID_COLUMN, lastRow - 1, 1).getValues();
+    for (var i = 0; i < idValues.length; i++) {
+      var id = String(idValues[i][0]).trim();
+      if (!id) continue;
+      if (!ids[id]) ids[id] = i + 2;
+      else duplicates.push({ id: id, row: i + 2 });
+    }
+    var cells = table.getRange(2, 1, lastRow - 1, 2).getValues();
+    for (var j = cells.length - 1; j >= 0; j--) {
+      if (String(cells[j][0]).trim() !== '' || String(cells[j][1]).trim() !== '' || String(idValues[j][0]).trim() !== '') {
+        nextRow = j + 3;
+        break;
+      }
+    }
+  }
+
+  var appendValues = [];
+  var appendIds = [];
+  var appendResults = [];
+  sales.forEach(function (sale) {
+    try {
+      if (!sale || !/^[0-9a-f-]{36}$/i.test(sale.id || '') || !/^\d{4}-\d{2}-\d{2}$/.test(sale.date || '') || !sale.fields) {
+        throw new Error('Dados da venda incompletos.');
+      }
+      // Venda que ainda está numa aba de mês (antes da aba "Entradas" existir): migra como no upsert simples.
+      if (!ids[sale.id] && sale.hintTab && sale.hintTab !== TABLE_TAB) {
+        var legacy = findSaleRow(ss, sale.id, sale.hintTab);
+        if (legacy && legacy.sheet.getSheetId() !== table.getSheetId()) legacy.sheet.deleteRow(legacy.row);
+      }
+      var values = tableRowValues(ss, sale);
+      if (ids[sale.id]) {
+        table.getRange(ids[sale.id], 1, 1, 11).setValues([values]);
+        results.push({ id: sale.id, ok: true, tab: table.getName(), row: ids[sale.id] });
+      } else {
+        appendValues.push(values);
+        appendIds.push([sale.id]);
+        var result = { id: sale.id, ok: true, tab: table.getName(), row: nextRow + appendValues.length - 1 };
+        appendResults.push(result);
+        results.push(result);
+        ids[sale.id] = result.row;
+      }
+    } catch (error) {
+      results.push({ id: sale && sale.id, ok: false, error: String((error && error.message) || error) });
+    }
+  });
+  if (appendValues.length) {
+    table.getRange(nextRow, 1, appendValues.length, 11).setValues(appendValues);
+    table.getRange(nextRow, ID_COLUMN, appendIds.length, 1).setValues(appendIds);
+  }
+  // Cópias da mesma venda (mesmo código em mais de uma linha): fica a linha gravada acima e as outras saem.
+  var written = {};
+  results.forEach(function (result) { if (result.ok) written[result.id] = true; });
+  duplicates.filter(function (copy) { return written[copy.id]; })
+    .sort(function (a, b) { return b.row - a.row; })
+    .forEach(function (copy) { table.deleteRow(copy.row); });
+  return { ok: true, results: results };
+}
+
+// Exclui várias vendas pelo código. Linhas apagadas de baixo para cima para os números não mudarem no meio.
+function deleteMany(ss, items) {
+  if (!Array.isArray(items) || !items.length) return { ok: true, results: [] };
+  if (items.length > 300) throw new Error('Lote grande demais (máximo 300 vendas).');
+  var wanted = {};
+  var results = [];
+  items.forEach(function (item) {
+    var id = item && item.id;
+    if (!/^[0-9a-f-]{36}$/i.test(id || '')) {
+      results.push({ id: id, ok: false, error: 'Venda inválida.' });
+    } else {
+      wanted[id] = false;
+    }
+  });
+  ss.getSheets().forEach(function (sheet) {
+    var name = sheet.getName();
+    if (!(parseMonthTab(name) || name === TABLE_TAB)) return;
+    var lastRow = sheet.getLastRow();
+    if (lastRow < 2) return;
+    var values = sheet.getRange(2, ID_COLUMN, lastRow - 1, 1).getValues();
+    var rows = [];
+    for (var i = 0; i < values.length; i++) {
+      var id = String(values[i][0]).trim();
+      if (id && Object.prototype.hasOwnProperty.call(wanted, id)) {
+        rows.push(i + 2);
+        wanted[id] = true;
+      }
+    }
+    rows.sort(function (a, b) { return b - a; }).forEach(function (row) { sheet.deleteRow(row); });
+  });
+  Object.keys(wanted).forEach(function (id) {
+    results.push({ id: id, ok: true, notFound: !wanted[id] });
+  });
+  return { ok: true, results: results };
+}
+
+// Códigos das vendas que estão na planilha, para a reconciliação diária. Linha com endereço e sem
+// código é histórico anterior ao app: só é contada (legacyRows), nunca alterada.
+function listSaleIds(ss) {
+  var rows = [];
+  var legacy = 0;
+  ss.getSheets().forEach(function (sheet) {
+    var name = sheet.getName();
+    var isTable = name === TABLE_TAB;
+    if (!(isTable || parseMonthTab(name))) return;
+    var first = isTable ? 2 : FIRST_DATA_ROW;
+    var lastRow = sheet.getLastRow();
+    if (lastRow < first) return;
+    var values = sheet.getRange(first, 1, lastRow - first + 1, ID_COLUMN).getValues();
+    values.forEach(function (row) {
+      var id = String(row[ID_COLUMN - 1]).trim();
+      if (!id) {
+        if (String(row[1]).trim() !== '' && String(row[0]).trim() !== '') legacy += 1;
+        return;
+      }
+      rows.push({
+        id: id,
+        tab: name,
+        address: String(row[1]),
+        iceQty: Number(row[2]) || 0,
+        waterQty: Number(row[isTable ? 5 : 6]) || 0,
+        seller: String(row[isTable ? 8 : 9])
+      });
+    });
+  });
+  return { ok: true, name: ss.getName(), url: ss.getUrl(), rows: rows, legacyRows: legacy };
 }
 
 // Vendas da aba "Entradas" para o painel: [data, endereço, total gelo, total água, pagamento, qtd gelo].
@@ -367,6 +535,24 @@ function createMonthSheet(ss, template, month, year) {
     });
   }
   return sheet;
+}
+
+/**
+ * Rode uma vez pelo editor: protege as abas de vendas para só o dono da planilha e este script editarem.
+ * A planilha é só um backup do banco; correções são feitas no painel.
+ */
+function protegerPlanilha() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var me = Session.getEffectiveUser();
+  ss.getSheets().forEach(function (sheet) {
+    var name = sheet.getName();
+    if (!(parseMonthTab(name) || name === TABLE_TAB)) return;
+    var protection = sheet.protect().setDescription('Backup das vendas: edite pelo painel');
+    protection.addEditor(me);
+    protection.removeEditors(protection.getEditors().filter(function (user) { return user.getEmail() !== me.getEmail(); }));
+    if (protection.canDomainEdit()) protection.setDomainEdit(false);
+    Logger.log('Protegida: ' + name);
+  });
 }
 
 /** Rode esta função uma vez pelo editor para autorizar o script e testar a ligação. */

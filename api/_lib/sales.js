@@ -29,7 +29,7 @@ function paymentText(value) {
   return code ? PAYMENTS[code] : String(value || '').trim().toLocaleUpperCase('pt-BR');
 }
 const SESSION_DAYS = 30;
-const SALE_COLUMNS = 'id, sale_date, employee_id, seller_name, address, ice_qty, ice_unit, water_qty, water_unit, payment, notes, sheet_status, sheet_error, sheet_tab, created_at, updated_at';
+const SALE_COLUMNS = 'id, sale_date, employee_id, seller_name, address, ice_qty, ice_unit, water_qty, water_unit, payment, payment_text, notes, total_amount, source, import_batch_id, region, receipt, sheet_status, sheet_error, sheet_tab, created_at, updated_at';
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const isoDatePattern = /^(\d{4})-(\d{2})-(\d{2})$/;
 
@@ -197,7 +197,9 @@ function parseSaleInput(body) {
   };
 }
 
+// Venda importada pode trazer o valor total do arquivo (total_amount), que vale mais que quantidade x unitário.
 function saleTotal(sale) {
+  if (sale.total_amount !== null && sale.total_amount !== undefined) return Math.round(Number(sale.total_amount) * 100) / 100;
   return Math.round((Number(sale.ice_qty) * Number(sale.ice_unit) + Number(sale.water_qty) * Number(sale.water_unit)) * 100) / 100;
 }
 
@@ -257,23 +259,26 @@ function sheetRow(sale) {
   const waterQty = Number(sale.water_qty);
   const iceUnit = Number(sale.ice_unit);
   const waterUnit = Number(sale.water_unit);
+  // Venda importada só com o valor total: o total vai na coluna do gelo, sem quantidade nem unitário.
+  const totalOnly = iceQty === 0 && waterQty === 0 && Number(sale.total_amount) > 0;
   return [
     sale.address.toLocaleUpperCase('pt-BR'),
     iceQty > 0 ? iceQty : '-',
-    iceQty > 0 ? Math.round(iceQty * iceUnit * 100) / 100 : 0,
+    totalOnly ? Number(sale.total_amount) : iceQty > 0 ? Math.round(iceQty * iceUnit * 100) / 100 : 0,
     iceQty > 0 ? iceUnit : 0,
     sale.notes ? sale.notes.toLocaleUpperCase('pt-BR') : '-',
     waterQty > 0 ? waterQty : '-',
     waterQty > 0 ? Math.round(waterQty * waterUnit * 100) / 100 : 0,
     waterQty > 0 ? waterUnit : 0,
     sale.seller_name.toLocaleUpperCase('pt-BR'),
-    paymentText(sale.payment)
+    sale.payment === 'outro' && sale.payment_text ? paymentText(sale.payment_text) : paymentText(sale.payment)
   ];
 }
 
 // Campos separados, para abas com outro layout (ex.: tabela "Entradas").
 function sheetFields(sale) {
-  const time = sale.created_at
+  // Venda importada: a hora do cadastro não existe no arquivo, então fica meio-dia.
+  const time = sale.created_at && sale.source !== 'import'
     ? new Intl.DateTimeFormat('en-GB', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }).format(new Date(sale.created_at))
     : '12:00:00';
   return {
@@ -283,8 +288,10 @@ function sheetFields(sale) {
     iceUnit: Number(sale.ice_unit),
     waterQty: Number(sale.water_qty),
     waterUnit: Number(sale.water_unit),
+    // Só preenchido quando a venda tem quantidade zero e valor total (importada).
+    totalOnly: Number(sale.ice_qty) === 0 && Number(sale.water_qty) === 0 && Number(sale.total_amount) > 0 ? Number(sale.total_amount) : 0,
     seller: sale.seller_name,
-    payment: paymentText(sale.payment),
+    payment: sale.payment === 'outro' && sale.payment_text ? paymentText(sale.payment_text) : paymentText(sale.payment),
     notes: sale.notes || ''
   };
 }
@@ -294,7 +301,7 @@ function sheetConfigured() {
   return Boolean(process.env.SHEETS_WEBHOOK_URL && process.env.SHEETS_WEBHOOK_SECRET);
 }
 
-async function callSheet(action, payload = {}) {
+async function callSheet(action, payload = {}, { timeoutMs = 25000 } = {}) {
   if (!sheetConfigured()) throw new Error('Planilha ainda não conectada (variáveis SHEETS_WEBHOOK_URL e SHEETS_WEBHOOK_SECRET no Vercel).');
   const url = String(process.env.SHEETS_WEBHOOK_URL).trim();
   if (!/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(url)) {
@@ -307,7 +314,7 @@ async function callSheet(action, payload = {}) {
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       body: JSON.stringify({ secret: String(process.env.SHEETS_WEBHOOK_SECRET).trim(), action, ...payload }),
       redirect: 'follow',
-      signal: AbortSignal.timeout(25000)
+      signal: AbortSignal.timeout(timeoutMs)
     });
   } catch (error) {
     throw new Error(error && error.name === 'TimeoutError' ? 'A planilha demorou para responder.' : 'Não foi possível falar com a planilha.');
@@ -321,25 +328,6 @@ async function callSheet(action, payload = {}) {
   }
   if (!result || result.ok !== true) throw new Error(String((result && result.error) || 'Erro desconhecido na planilha.').slice(0, 200));
   return result;
-}
-
-// Grava (ou atualiza) a venda na planilha e registra o resultado no banco. Nunca lança erro.
-async function syncSaleToSheet(client, sale) {
-  let update;
-  try {
-    const result = await callSheet('upsert', {
-      sale: { id: sale.id, date: sale.sale_date, hintTab: sale.sheet_tab || '', row: sheetRow(sale), fields: sheetFields(sale) }
-    });
-    update = { sheet_status: 'synced', sheet_error: null, sheet_tab: result.tab || null };
-  } catch (error) {
-    update = { sheet_status: 'error', sheet_error: String(error.message || error).slice(0, 300) };
-  }
-  const { data, error } = await client.from('sales').update(update).eq('id', sale.id).select(SALE_COLUMNS).single();
-  if (error) {
-    console.error('Failed to store sheet status:', error.message);
-    return { ...sale, ...update };
-  }
-  return data;
 }
 
 function publicSale(sale) {
@@ -356,6 +344,7 @@ function publicSale(sale) {
     payment: sale.payment,
     notes: sale.notes,
     total: saleTotal(sale),
+    source: sale.source || 'app',
     sheetStatus: sale.sheet_status,
     sheetError: sale.sheet_error,
     sheetTab: sale.sheet_tab,
@@ -470,7 +459,6 @@ module.exports = {
   sheetFields,
   sheetConfigured,
   callSheet,
-  syncSaleToSheet,
   publicSale,
   handleFailure
 };

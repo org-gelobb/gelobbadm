@@ -434,7 +434,7 @@
           <input class="file-input" id="salesFileInput" type="file" accept=".xlsx,.xls,.csv" multiple>
         </div>
       </div>
-      <div class="sales-sheet-status" id="salesSheetStatus" role="status">Lendo a planilha do app…</div>
+      <div class="sales-sheet-status" id="salesSheetStatus" role="status">Lendo as vendas…</div>
       <div class="status" id="salesAreaStatus" role="status" aria-live="polite"></div>
       <div class="contract-tabs" role="tablist" aria-label="Vendas">
         <button class="contract-tab" id="salesSummaryTab" type="button" role="tab" aria-selected="true" aria-controls="moduleView">Resumo</button>
@@ -447,7 +447,7 @@
     <section class="contracts-page sales-app-page" id="salesAppPage" aria-labelledby="salesAppHeading" hidden>
       <section class="card contract-panel" id="salesSourcesPanel" role="tabpanel" aria-labelledby="salesSourcesTab" hidden>
         <div class="contract-panel-heading">
-          <div><h2>Planilhas de vendas</h2><p>A planilha do app é lida sozinha. Anexe as de outros anos em Excel ou CSV; um arquivo com o mesmo nome substitui o anterior.</p></div>
+          <div><h2>Planilhas de vendas</h2><p>As vendas do app entram sozinhas. Anexe as de outros anos em Excel ou CSV: elas são gravadas no banco, e um arquivo com o mesmo nome substitui o anterior.</p></div>
           <span class="contract-count" id="salesSourcesCount">0 anexadas</span>
         </div>
         <div class="account-users-list" id="salesSourcesList"></div>
@@ -504,12 +504,12 @@
           <p class="account-status" id="salesEditStatus" role="status" aria-live="polite"></p>
           <div class="sales-edit-actions">
             <button class="button" id="salesEditCancel" type="button">Cancelar</button>
-            <button class="button button-primary" type="submit">Salvar e atualizar a planilha</button>
+            <button class="button button-primary" type="submit">Salvar correção</button>
           </div>
         </form>
         <div class="table-scroll sales-app-table">
           <table>
-            <thead><tr><th scope="col">Data</th><th scope="col">Funcionário</th><th scope="col">Endereço</th><th scope="col">Gelo</th><th scope="col">Água</th><th scope="col">Total</th><th scope="col">Pagamento</th><th scope="col">Planilha</th><th scope="col"><span class="sr-only">Ações</span></th></tr></thead>
+            <thead><tr><th scope="col">Data</th><th scope="col">Funcionário</th><th scope="col">Endereço</th><th scope="col">Gelo</th><th scope="col">Água</th><th scope="col">Total</th><th scope="col">Pagamento</th><th scope="col">Backup</th><th scope="col"><span class="sr-only">Ações</span></th></tr></thead>
             <tbody id="salesAppBody"><tr><td class="empty-row" colspan="9">Carregando…</td></tr></tbody>
           </table>
         </div>
@@ -631,7 +631,7 @@
             <button class="button" id="receivablesRefresh" type="button">Atualizar</button>
           </div>
         </div>
-        <p class="account-notice closing-help">Vendas do app com pagamento á receber, de todos os dias (os filtros de ano e mês acima não valem aqui). Quando o cliente pagar, dê baixa com a data e a forma do recebimento. A venda continua á receber no histórico e na planilha; a baixa fica só no painel.</p>
+        <p class="account-notice closing-help">Vendas do app com pagamento á receber, de todos os dias (os filtros de ano e mês acima não valem aqui). Quando o cliente pagar, dê baixa com a data e a forma do recebimento. A venda continua á receber no histórico e na planilha de backup; a baixa fica só no painel.</p>
         <p class="account-status" id="receivablesStatus" role="status" aria-live="polite"></p>
         <form class="card sales-edit-form receivable-form" id="receivableForm" aria-labelledby="receivableFormHeading" novalidate hidden>
           <h3 id="receivableFormHeading">Dar baixa</h3>

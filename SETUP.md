@@ -21,6 +21,7 @@ No SQL Editor, execute **nesta ordem**:
 13. `supabase/migrations/20261212120000_people.sql` (cadastro único de **Pessoas**; **atenção:** zera os contratos/ponto/pagamentos de teste e os funcionários do app, e liga cada acesso ao app a uma pessoa; rode antes de publicar o painel e o app de vendas)
 14. `supabase/migrations/20261212130000_sales_employees_drop_name.sql` (remove a coluna `name` antiga; rode **depois** de publicar o painel e o app de vendas desta mudança)
 15. `supabase/migrations/20261214120000_payroll_close.sql` (fechamento da folha: gera as contas a pagar do mês e protege essas contas contra edição e exclusão; sem ela o botão **Fechar folha do mês** fica indisponível)
+16. `supabase/migrations/20261216120000_sales_single_table_outbox.sql` (vendas numa tabela só e backup na planilha com fila: **rode antes de publicar o painel e o app de vendas** desta mudança, e depois siga a seção **9.5 Backup na planilha**)
 
 A segunda migração faz o banco recusar qualquer sessão que não tenha sido criada pelo login com Google, mesmo que alguém consiga entrar por outro método. Ela também limita os arquivos enviados a 20 MB e a PDF, Word e imagens.
 
@@ -88,7 +89,7 @@ O app dos funcionários é **um site separado do painel**: fica no repositório 
 
 O funcionário toca no próprio nome, digita o PIN (4 a 6 números) e registra a venda em três passos: endereço, produto e pagamento. Ele fica conectado no celular por 30 dias, até o administrador redefinir o PIN ou desativá-lo.
 
-Cada venda fica gravada no Supabase e entra na hora na planilha, na aba `Entradas`. Se a planilha não tiver essa aba, a venda vai para a aba do mês (`SAÍDA - DEZ26`), na primeira linha livre acima dos totais; quando o mês ainda não tem aba, o script cria uma copiando a última aba de SAÍDA e acerta as somas para começarem na linha 4. O código da venda fica na coluna L, que o script oculta: é ele que permite ao administrador corrigir ou excluir a linha certa pelo painel.
+Cada venda fica gravada no Supabase (tabela `sales`, a única fonte da verdade) e, em instantes, um worker a copia para a planilha, na aba `Entradas` (veja **9.5**). Se a planilha não tiver essa aba, a venda vai para a aba do mês (`SAÍDA - DEZ26`), na primeira linha livre acima dos totais; quando o mês ainda não tem aba, o script cria uma copiando a última aba de SAÍDA e acerta as somas para começarem na linha 4. O código da venda fica na coluna L, que o script oculta: é ele que permite ao administrador corrigir ou excluir a linha certa pelo painel.
 
 ### 9.1 Ligar a planilha (uma vez)
 
@@ -129,17 +130,30 @@ Cada push na `main` de cada repositório publica o respectivo projeto. O painel 
 
 ### 9.4 Uso no dia a dia
 
-- **Painel > Financeiro > Vendas** reúne tudo. **Resumo** soma a planilha do app (aba `Entradas`, lida ao abrir a página) e as planilhas anexadas. **Planilhas** lista as fontes; **Anexar planilhas** lê arquivos de outros anos (.xlsx, .xls, .csv), e a mesma venda em duas planilhas conta uma vez.
+- **Painel > Financeiro > Vendas** reúne tudo, lido do banco. **Resumo** soma as vendas do app e as planilhas anexadas. **Planilhas** lista as fontes; **Anexar planilhas** lê arquivos de outros anos (.xlsx, .xls, .csv) no navegador e grava as vendas no banco (cada arquivo vira um lote; anexar de novo um arquivo com o mesmo nome o substitui, **Remover** apaga o lote). A mesma venda em duas planilhas conta uma vez. Planilhas anexadas não entram nas telas de baixa (á receber) nem de fechamento do dia, mas **também vão para a planilha de backup** (pela mesma fila das vendas do app). Se um dia anexar um arquivo que já é uma cópia da própria planilha de backup, crie o lote com `mirror: false` (ação `importSalesBegin`) para não duplicar as linhas dela.
 - Só administradores veem também:
-  - **Lançamentos:** vendas do mês com a situação na planilha. **Corrigir** altera a venda no banco e na planilha (se a data mudar de mês, a linha vai para a outra aba). **Excluir** tira do banco e da planilha. **Reenviar** tenta de novo quando a planilha estava fora do ar.
+  - **Lançamentos:** vendas do mês com a situação na planilha. **Corrigir** altera a venda no banco e na planilha (se a data mudar de mês, a linha vai para a outra aba). **Excluir** tira do banco na hora (a linha sai da planilha em instantes). **Reenviar** põe a venda de novo na fila do backup.
 - **Painel > Gestão de pessoas > Pessoas**: cadastro único. Cada pessoa tem uma ficha com **Dados**, **Contratos** (cadastrar, editar e encerrar; não existe mais a tela separada de contratos de colaboradores), **Folha de ponto** (consulta do mês; o ponto continua sendo marcado na aba Folha de ponto) e **Acesso ao app** (a aba de acesso só é editável por administradores: liberar com PIN, redefinir PIN, desativar/reativar). O contrato escolhe a pessoa em vez de repetir os dados dela. Pessoa com contrato ou vendas não é excluída, só **arquivada** (o acesso ao app é desativado).
 - O nome no app e na coluna “Resp. Entrega” é o primeiro nome da pessoa; se duas pessoas com acesso ativo tiverem o mesmo primeiro nome, ambas aparecem com a inicial do sobrenome (“João M.”, “João S.”). Mudar o nome da pessoa muda o nome no app.
 - **Painel > Gestão de pessoas > Acessos ao app** (só administradores): consulta de quem tem acesso, redefinir PIN e ativar/desativar. O acesso novo é liberado na ficha da pessoa.
 - Ao encerrar o último contrato vigente de quem tem acesso ao app, o painel pergunta se o acesso também deve ser desativado. Contrato que vence pela data não desativa nada sozinho: a lista de Pessoas mostra o alerta “Acesso ativo sem contrato vigente”.
-- O topo da página mostra se a planilha está conectada e tem o link para abri-la.
+- O topo da página mostra quantas vendas há no banco e a situação do backup (fila, vendas que não chegaram na planilha e o último envio).
 - Funcionários podem registrar vendas de hoje e dos últimos 7 dias. O administrador corrige qualquer data.
 - Depois de 5 PINs errados seguidos, o funcionário fica bloqueado por 10 minutos.
 - No celular, abra o endereço do site dos funcionários e use **Adicionar à tela de início** para ter um ícone de app.
+
+### 9.5 Backup na planilha (fila e worker)
+
+A planilha é só uma **cópia** do banco e nunca deve ser editada à mão: correções são feitas no painel. Toda venda criada, corrigida ou excluída entra numa fila (`sheet_outbox`) na mesma transação do banco; o worker (`/api/sheet-worker`, no projeto do painel) lê a fila a cada minuto e grava na planilha, com nova tentativa (1 min, 5 min, 30 min, 2 h) e, depois da 5ª falha, o item fica como `dead` e o painel mostra o aviso. Uma vez por dia o worker também confere a planilha com o banco e corrige diferenças (linha ausente, diferente ou sobrando); linhas **sem código** na coluna L (histórico anterior ao app) nunca são tocadas.
+
+Para ligar (uma vez, depois da migração 16):
+
+1. **Apps Script:** cole de novo `apps-script/Planilha.gs` (ele ganhou `upsertMany`, `deleteMany` e `listIds`) e publique uma **nova versão** da implantação (**Implantar > Gerenciar implantações > editar > Nova versão**) para manter o mesmo URL. Rode também a função `protegerPlanilha` uma vez: ela deixa as abas de vendas editáveis só pelo dono e pelo script. Enquanto o script antigo estiver publicado, o worker cai para um envio por venda (funciona, mais devagar).
+2. **Segredo do worker:** crie uma senha longa e aleatória (mínimo 24 caracteres) e coloque no projeto **gelobbadm** do Vercel como `SHEET_WORKER_SECRET`. Faça um novo deploy. A rota fica aberta na internet e só responde com esse segredo.
+3. **Agendamento no Supabase:** em **Database > Extensions** ative `pg_cron` e `pg_net`. No **SQL Editor** rode `supabase/sheet_worker_cron.sql`, trocando antes os dois valores marcados (o endereço do painel e o mesmo segredo). Ele guarda os valores no Vault e cria duas tarefas: o envio a cada minuto e a conferência diária.
+4. Confira: **Database > Cron** (ou `select * from cron.job_run_details order by start_time desc limit 5`) deve mostrar `succeeded`, e a coluna `status` de `sheet_outbox` deve ir de `pending` para `sent`.
+
+O app dos funcionários **não espera mais a planilha**: a venda é confirmada assim que grava no banco.
 
 ## 10. Notas fiscais pela Brasil NFe
 
