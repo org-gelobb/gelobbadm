@@ -1837,6 +1837,13 @@
         return;
       }
 
+      // Sem dinheiro a conferir: só consulta, sem formulário.
+      if (noCash) {
+        card.append(closingElement('p', 'closing-meta', 'Nenhuma venda em dinheiro neste dia: não há o que conferir.'));
+        list.append(card);
+        return;
+      }
+
       const form = closingElement('form', 'closing-form');
       form.noValidate = true;
       form.dataset.employeeId = seller.employeeId;
