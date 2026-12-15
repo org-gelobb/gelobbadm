@@ -1,5 +1,6 @@
 // Vendas do painel (login Google). Acesso master do app: só administradores.
-// A leitura da planilha do app (view=rows) e o fechamento do dia (view=closing, confirmClosing,
+// As vendas (view=entries: app + arquivos importados, tudo de public.sales), a importação de arquivos
+// (importSales*) e o fechamento do dia (view=closing, confirmClosing,
 // pendingClosings, reopenClosing) e a baixa das vendas á receber (view=receivables, settleSale,
 // undoSettlement) e o fluxo de caixa (view=cashflow, saveCashflowBalance, saveCashflowSettings) valem também para quem tem acesso ao Financeiro.
 // Pessoas (cadastro, arquivar, excluir) valem também para quem tem acesso à Gestão de pessoas;
@@ -25,14 +26,14 @@ const {
   publicClosing,
   missingTable,
   sheetConfigured,
-  callSheet,
-  syncSaleToSheet,
+  paymentText,
   publicSale,
   employeeDirectory,
   handleFailure
 } = require('./_lib/sales');
 const { buildCashflow, DEFAULT_RECEIVABLE_DAYS } = require('./_lib/cashflow');
 const { recordAudit, diffFields } = require('./_lib/audit');
+const { MAX_CHUNK_ROWS, normalizeChunk, importBatchName } = require('./_lib/sales-import');
 
 
 function readTokenClaims(token) {
@@ -113,7 +114,7 @@ async function listClosing(client, date) {
   closingDate(date);
   await closingTable(client);
   const [salesResult, closingsResult, employeesResult] = await Promise.all([
-    client.from('sales').select(SALE_COLUMNS).eq('sale_date', date).order('created_at').limit(5000),
+    client.from('sales').select(SALE_COLUMNS).eq('sale_date', date).neq('source', 'import').order('created_at').limit(5000),
     client.from('sales_closings').select(CLOSING_COLUMNS).eq('closing_date', date),
     employeeDirectory(client)
   ]);
@@ -221,7 +222,7 @@ async function listReceivables(client) {
   await settlementTable(client);
   const today = todayInSaoPaulo();
   const [salesResult, settlementsResult] = await Promise.all([
-    client.from('sales').select(SALE_COLUMNS).eq('payment', 'a_receber')
+    client.from('sales').select(SALE_COLUMNS).eq('payment', 'a_receber').neq('source', 'import')
       .order('sale_date', { ascending: true }).order('created_at', { ascending: true }).limit(20000),
     client.from('sale_settlements').select(SETTLEMENT_COLUMNS).is('undone_at', null).limit(20000)
   ]);
@@ -278,7 +279,7 @@ async function listCashflow(client) {
     client.from('bill_reminders').select('id, title, amount, due_date, paid_at').is('paid_at', null).limit(5000),
     client.from('bill_reminders').select('series_id, occurrence, amount').not('series_id', 'is', null).limit(10000),
     client.from('bill_series').select('id, title, amount, rule, starts_on, ends_on, max_count, occurrence_offset, last_occurrence, last_due_on, active').eq('active', true).limit(500),
-    client.from('sales').select(SALE_COLUMNS).in('payment', ['a_receber', 'boleto']).limit(20000),
+    client.from('sales').select(SALE_COLUMNS).in('payment', ['a_receber', 'boleto']).neq('source', 'import').limit(20000),
     client.from('sale_settlements').select('sale_id').is('undone_at', null).limit(20000),
     client.from('dashboard_states').select('payload').eq('area', 'invoice').maybeSingle()
   ]);
@@ -548,6 +549,7 @@ const actions = {
 
   async updateSale(client, body) {
     const current = await getSale(client, body.id);
+    if (current.source === 'import') throw new PublicError(400, 'Venda importada não é editada aqui. Corrija o arquivo e anexe de novo.');
     const parsed = parseSaleInput(body);
     if (parsed.error) throw new PublicError(400, parsed.error);
     // Venda de um funcionário do app: o nome vem da pessoa e não é editado aqui.
@@ -555,38 +557,92 @@ const actions = {
     if (!sellerName) throw new PublicError(400, 'Informe o nome do funcionário da venda.');
     const { data, error } = await client
       .from('sales')
-      .update({ ...parsed.sale, seller_name: sellerName, sheet_status: 'pending', sheet_error: null })
+      .update({ ...parsed.sale, seller_name: sellerName })
       .eq('id', current.id)
       .select(SALE_COLUMNS)
       .single();
     if (error) throw error;
     await reopenClosings(client, current.employee_id, [current.sale_date, data.sale_date]);
-    const synced = await syncSaleToSheet(client, data);
-    return { status: 200, body: { sale: publicSale(synced) } };
+    // A fila de backup (trigger do banco) leva a correção para a planilha.
+    return { status: 200, body: { sale: publicSale(data) } };
   },
 
+  // Manda a venda de novo para a fila do backup (ex.: venda que ficou com erro depois de várias tentativas).
   async resyncSale(client, body) {
     const sale = await getSale(client, body.id);
-    const synced = await syncSaleToSheet(client, sale);
-    return { status: 200, body: { sale: publicSale(synced) } };
+    if (sale.sheet_status === 'skipped') throw new PublicError(400, 'Esta venda não é enviada para a planilha.');
+    const { error: queueError } = await client.from('sheet_outbox').insert({ sale_id: sale.id, op: 'upsert' });
+    if (queueError) throw queueError;
+    const { data, error } = await client.from('sales').update({ sheet_status: 'pending', sheet_error: null }).eq('id', sale.id).select(SALE_COLUMNS).single();
+    if (error) throw error;
+    return { status: 200, body: { sale: publicSale(data) } };
   },
 
+  // A venda sai do banco na hora; o trigger põe a exclusão na fila e o worker tira a linha da planilha.
   async deleteSale(client, body) {
     const sale = await getSale(client, body.id);
-    // Tira da planilha antes de apagar do banco, para não sobrar linha sem dono.
-    if (sale.sheet_status === 'synced' || sale.sheet_tab) {
-      try {
-        await callSheet('delete', { id: sale.id, hintTab: sale.sheet_tab || '' });
-      } catch (error) {
-        if (!body.force) {
-          throw new PublicError(502, `Não consegui remover a linha da planilha (${error.message}). Nada foi excluído.`);
-        }
-      }
-    }
+    if (sale.source === 'import') throw new PublicError(400, 'Venda importada: remova a planilha inteira em Vendas > Planilhas.');
     const { error } = await client.from('sales').delete().eq('id', sale.id);
     if (error) throw error;
     await reopenClosings(client, sale.employee_id, [sale.sale_date]);
     return { status: 200, body: { deleted: true } };
+  },
+
+  // ---------- Importação de arquivos (Vendas > Anexar planilhas) ----------
+  // O navegador lê o arquivo e manda as linhas em pedaços: importSalesBegin cria o lote,
+  // importSalesChunk grava cada pedaço (invisível para o painel até o fim) e importSalesFinish
+  // libera o lote, trocando o anterior de mesmo nome e descartando linhas que já existem em outro lote.
+  async importSalesBegin(client, body, user) {
+    const name = importBatchName(body.name);
+    if (!name) throw new PublicError(400, 'Informe o nome do arquivo.');
+    // Lotes abandonados com o mesmo nome (importação interrompida) saem antes de começar outro.
+    const { error: cleanError } = await client.from('sales_imports').delete().eq('status', 'incomplete').eq('name', name);
+    if (cleanError) throw cleanError;
+    const { data, error } = await client
+      .from('sales_imports')
+      .insert({ name, mirror_to_sheet: body.mirror !== false, created_by: user.id, created_by_name: user.name })
+      .select('id')
+      .single();
+    if (error) throw error;
+    return { status: 201, body: { batchId: data.id } };
+  },
+
+  async importSalesChunk(client, body) {
+    if (typeof body.batchId !== 'string' || !uuidPattern.test(body.batchId)) throw new PublicError(400, 'Importação inválida.');
+    if (!Array.isArray(body.rows) || !body.rows.length) throw new PublicError(400, 'Nenhuma linha para importar.');
+    if (body.rows.length > MAX_CHUNK_ROWS) throw new PublicError(400, `Envie no máximo ${MAX_CHUNK_ROWS} linhas por vez.`);
+    const { data: batch, error: batchError } = await client.from('sales_imports').select('id, status').eq('id', body.batchId).maybeSingle();
+    if (batchError) throw batchError;
+    if (!batch || batch.status !== 'incomplete') throw new PublicError(409, 'Esta importação já foi concluída ou cancelada. Anexe o arquivo de novo.');
+    const { valid, skipped } = normalizeChunk(body.rows, batch.id);
+    if (valid.length) {
+      const { error } = await client.from('sales').insert(valid);
+      if (error && error.code === '23505') {
+        // Duas linhas com a mesma chave (o arquivo é mais sujo do que o previsto): grava uma a uma e
+        // numera de novo as repetidas, em vez de perder o pedaço inteiro.
+        for (const row of valid) await insertImportRow(client, row);
+      } else if (error) {
+        throw error;
+      }
+    }
+    return { status: 200, body: { inserted: valid.length, skipped } };
+  },
+
+  async importSalesFinish(client, body) {
+    if (typeof body.batchId !== 'string' || !uuidPattern.test(body.batchId)) throw new PublicError(400, 'Importação inválida.');
+    const { data, error } = await client.rpc('finish_sales_import', { p_batch: body.batchId });
+    if (error) throw error;
+    if (data && data.notFound) throw new PublicError(409, 'Esta importação já foi concluída ou cancelada. Anexe o arquivo de novo.');
+    return { status: 200, body: data };
+  },
+
+  // Remove o lote inteiro (concluído ou não); as vendas dele saem do banco e, se o lote ia para a planilha, de lá também.
+  async importSalesRemove(client, body) {
+    if (typeof body.batchId !== 'string' || !uuidPattern.test(body.batchId)) throw new PublicError(400, 'Importação inválida.');
+    const { data, error } = await client.from('sales_imports').delete().eq('id', body.batchId).select('id');
+    if (error) throw error;
+    if (!data.length) throw new PublicError(404, 'Planilha não encontrada. Atualize a lista.');
+    return { status: 200, body: { removed: true } };
   },
 
   // Registra (ou corrige) quanto dinheiro o entregador entregou no dia.
@@ -709,8 +765,89 @@ const actions = {
   }
 };
 
-const FINANCE_ACTIONS = new Set(['confirmClosing', 'reopenClosing', 'settleSale', 'undoSettlement', 'saveCashflowBalance', 'saveCashflowSettings']);
+const FINANCE_ACTIONS = new Set(['importSalesBegin', 'importSalesChunk', 'importSalesFinish', 'importSalesRemove', 'confirmClosing', 'reopenClosing', 'settleSale', 'undoSettlement', 'saveCashflowBalance', 'saveCashflowSettings']);
 const PEOPLE_ACTIONS = new Set(['createPerson', 'updatePerson', 'archivePerson', 'unarchivePerson', 'deletePerson']);
+
+// Grava uma linha importada; se a chave já existir, troca o número da ocorrência (sufixo depois do ":").
+async function insertImportRow(client, row) {
+  const [hash, occurrence] = row.dedupe_key.split(':');
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const candidate = { ...row, dedupe_key: `${hash}:${Number(occurrence) + attempt}` };
+    const { error } = await client.from('sales').insert(candidate);
+    if (!error) return;
+    if (error.code !== '23505') throw error;
+  }
+  throw new PublicError(409, 'Há linhas repetidas demais no arquivo.');
+}
+
+// ---------- Vendas para o Resumo do painel ----------
+// Todas as vendas visíveis (app + lotes importados concluídos) de public.sales, em linhas curtas:
+// [data, endereço, valor total, valor do gelo, forma de pagamento, qtd de gelo, região, comprovante, origem, lote].
+async function listEntries(client) {
+  const rows = [];
+  const columns = 'sale_date, address, ice_qty, ice_unit, water_qty, water_unit, payment, payment_text, total_amount, region, receipt, source, import_batch_id, batch:import_batch_id(name, status)';
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await client
+      .from('sales')
+      .select(columns)
+      .order('sale_date', { ascending: false })
+      .order('id')
+      .range(from, from + 999);
+    if (error) throw error;
+    data.forEach(sale => {
+      if (sale.source === 'import' && (!sale.batch || sale.batch.status !== 'complete')) return;
+      const total = saleTotal(sale);
+      const iceAmount = sale.total_amount !== null && Number(sale.ice_qty) === 0 && Number(sale.water_qty) === 0
+        ? total
+        : Math.round(Number(sale.ice_qty) * Number(sale.ice_unit) * 100) / 100;
+      rows.push([
+        sale.sale_date,
+        sale.address,
+        total,
+        iceAmount,
+        sale.payment === 'outro' && sale.payment_text ? sale.payment_text : paymentText(sale.payment),
+        Number(sale.ice_qty),
+        sale.region || '',
+        sale.receipt || '',
+        sale.source === 'import' ? sale.batch.name : '',
+        sale.import_batch_id || ''
+      ]);
+    });
+    if (data.length < 1000) break;
+  }
+  return rows;
+}
+
+// Situação do backup na planilha: fila, erros e o endereço do app dos funcionários.
+async function backupStatus(client) {
+  const counts = {};
+  for (const status of ['pending', 'processing', 'dead']) {
+    const { count, error } = await client.from('sheet_outbox').select('id', { count: 'exact', head: true }).eq('status', status);
+    if (error) throw error;
+    counts[status] = count || 0;
+  }
+  const { data, error } = await client.from('sheet_outbox').select('sent_at').eq('status', 'sent').order('sent_at', { ascending: false }).limit(1);
+  if (error) throw error;
+  return { pending: counts.pending + counts.processing, dead: counts.dead, lastSentAt: data.length ? data[0].sent_at : null, configured: sheetConfigured() };
+}
+
+async function listImports(client) {
+  const { data, error } = await client
+    .from('sales_imports')
+    .select('id, name, status, mirror_to_sheet, row_count, created_by_name, created_at, completed_at')
+    .eq('status', 'complete')
+    .order('created_at', { ascending: false })
+    .limit(500);
+  if (error) throw error;
+  return data.map(batch => ({
+    id: batch.id,
+    name: batch.name,
+    rows: batch.row_count,
+    mirrorToSheet: batch.mirror_to_sheet,
+    createdByName: batch.created_by_name,
+    createdAt: batch.created_at
+  }));
+}
 
 async function listSales(client, month) {
   if (!/^\d{4}-\d{2}$/.test(month || '')) throw new PublicError(400, 'Mês inválido.');
@@ -724,6 +861,7 @@ async function listSales(client, month) {
       .select(SALE_COLUMNS)
       .gte('sale_date', start)
       .lt('sale_date', next)
+      .neq('source', 'import')
       .order('sale_date', { ascending: false })
       .order('created_at', { ascending: false })
       .limit(5000),
@@ -755,7 +893,7 @@ module.exports = async function handler(request, response) {
     const view = request.query && typeof request.query.view === 'string' ? request.query.view : '';
     const body = request.body && typeof request.body === 'object' && !Array.isArray(request.body) ? request.body : {};
     const area = request.method === 'GET'
-      ? (view === 'rows' || view === 'closing' || view === 'pendingClosings' || view === 'receivables' || view === 'cashflow' ? 'finance' : view === 'people' ? 'people' : null)
+      ? (view === 'entries' || view === 'closing' || view === 'pendingClosings' || view === 'receivables' || view === 'cashflow' ? 'finance' : view === 'people' ? 'people' : null)
       : (FINANCE_ACTIONS.has(body.action) ? 'finance' : PEOPLE_ACTIONS.has(body.action) ? 'people' : null);
     const user = await requireUser(request, client, area);
 
@@ -784,23 +922,12 @@ module.exports = async function handler(request, response) {
         response.status(200).json(await listSales(client, request.query.month));
         return;
       }
-      if (view === 'rows') {
+      if (view === 'entries') {
         // Endereço do site dos funcionários (projeto separado no Vercel), só para mostrar o link.
         const appUrl = String(process.env.SALES_APP_URL || '').trim().replace(/\/+$/, '');
         const salesAppUrl = /^https:\/\/[a-z0-9.-]+$/i.test(appUrl) ? appUrl : null;
-        if (!sheetConfigured()) {
-          response.status(200).json({ configured: false, salesAppUrl });
-          return;
-        }
-        try {
-          const result = await callSheet('list');
-          response.status(200).json({ configured: true, ok: true, name: result.name, url: result.url, rows: result.rows, salesAppUrl });
-        } catch (error) {
-          // Diagnóstico sem revelar a senha: tamanho e começo do hash do que o Vercel envia.
-          const sent = String(process.env.SHEETS_WEBHOOK_SECRET).trim();
-          const diagnostic = `senha no Vercel: ${sent.length} caracteres, código ${require('crypto').createHash('sha256').update(sent).digest('hex').slice(0, 8)}; endereço termina em …${String(process.env.SHEETS_WEBHOOK_URL).trim().slice(-14)}`;
-          response.status(200).json({ configured: true, ok: false, error: error.message, diagnostic: user.isAdmin ? diagnostic : undefined, salesAppUrl });
-        }
+        const [rows, imports, backup] = await Promise.all([listEntries(client), listImports(client), backupStatus(client)]);
+        response.status(200).json({ ok: true, rows, imports, backup, salesAppUrl });
         return;
       }
       throw new PublicError(400, 'Consulta inválida.');

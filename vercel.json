@@ -3,7 +3,8 @@
   "cleanUrls": false,
   "trailingSlash": false,
   "functions": {
-    "api/fiscal.js": { "maxDuration": 60 }
+    "api/fiscal.js": { "maxDuration": 60 },
+    "api/sheet-worker.js": { "maxDuration": 60 }
   },
   "headers": [
     {

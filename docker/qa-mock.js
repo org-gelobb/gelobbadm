@@ -18,7 +18,6 @@ const addresses = ['R. Conselheiro Nébias, 219', 'Av. Rio Branco, 120', 'R. San
 const rows = [];
 // 6ª coluna: sacos de gelo (5 kg, R$ 10 cada), como o Apps Script atual devolve.
 for (let i = 0; i < 140; i++) { const bags = 3 + (i * 13) % 22; rows.push([iso(2026, (i % 12) + 1, (i * 5) % 27 + 1), pick(addresses, i * 7), bags * 10, i % 4 ? 0 : 15, pick(['pix', 'dinheiro', 'cartao', 'a_receber'], i), bags]); }
-const sources = [{ id: 'planilha-2025', name: 'Vendas 2025.xlsx', addedAt: '2026-01-05', rows: rows.slice(0, 60).map(r => [r[0].replace('2026', '2025'), r[1], r[2] + r[3], 'PIX', 'Centro de São Paulo (aproximado)', '']) }];
 // Pessoas (tabela people do Supabase): ficam na memória do servidor de teste. Os contratos guardam só o personId.
 const peopleDb = [
   { id: '00000000-0000-4000-8000-000000000001', name: 'Marcos Almeida', document: '12345678909', email: 'marcos@example.invalid', phone: '(11) 90000-0001', birth_date: '1990-12-12', archived: false },
@@ -42,7 +41,7 @@ const people = {
   timesheets: [['c1|2026-12', { attendance: { '2026-12-01': 'present', '2026-12-02': 'present', '2026-12-03': 'absent' }, attachment: null }]]
 };
 const suppliers = { contracts: [1, 2].map(i => ({ id: `s${i}`, status: 'active', natureLabel: 'Fornecimento', startDate: '2026-02-01', endDate: '', amount: 4800 * i, compensationType: 'monthly', paymentSchedule: 'monthly', workload: '', paymentFrequencyLabel: 'Mensal', notes: '', party: { name: i === 1 ? 'Água Pura Distribuidora Ltda' : 'Embalagens Paulista S.A.', document: '00.000.000/0001-00', contact: 'Carla', phone: '(11) 3000-0000', email: 'contato@example.invalid', service: i === 1 ? 'Água filtrada' : 'Sacos plásticos' }, files: [] })) };
-const states = { finance: { datasets: { expenses, sales: [] }, salesSources: sources }, people, suppliers };
+const states = { finance: { datasets: { expenses, sales: [] } }, people, suppliers };
 const today = new Date();
 const day = off => { const d = new Date(today.getTime() + off * 864e5); return iso(d.getFullYear(), d.getMonth() + 1, d.getDate()); };
 // paid = [dias desde o pagamento, valor pago] (ou true para pago hoje pelo valor da conta).
@@ -406,6 +405,49 @@ function peopleAction(body) {
   return [200, { person: view(access.person_id) }];
 }
 
+// Vendas no banco (mesmo formato de /api/sales-admin?view=entries): as do app + lotes de arquivos importados.
+// Linha: [data, endereço, valor total, valor do gelo, pagamento, qtd de gelo, região, comprovante, origem, lote].
+const { normalizeChunk } = require(require('path').join(process.env.APP_ROOT || process.cwd(), 'api/_lib/sales-import.js'));
+const importBatches = [{ id: 'b0000000-0000-4000-8000-000000000001', name: 'Vendas 2025', status: 'complete', createdAt: '2026-01-05T12:00:00Z', rows: rows.slice(0, 60).map(r => [r[0].replace('2026', '2025'), r[1], r[2] + r[3], r[2], 'PIX', Math.round(r[2] / 10), 'Centro de São Paulo (aproximado)', '']) }];
+function entriesView() {
+  const app = rows.map(r => [r[0], r[1], r[2] + r[3], r[2], r[4], r[5], '', '', '', '']);
+  const imported = importBatches.filter(b => b.status === 'complete').flatMap(b => b.rows.map(r => [...r.slice(0, 8), b.name, b.id]));
+  return {
+    ok: true, rows: [...app, ...imported], salesAppUrl: 'http://localhost:3001',
+    imports: importBatches.filter(b => b.status === 'complete').map(b => ({ id: b.id, name: b.name, rows: b.rows.length, mirrorToSheet: true, createdByName: 'Admin', createdAt: b.createdAt })),
+    backup: { pending: 2, dead: 0, lastSentAt: new Date().toISOString(), configured: true }
+  };
+}
+function importAction(body) {
+  if (body.action === 'importSalesBegin') {
+    const batch = { id: `b${String(Date.now()).slice(-8)}-0000-4000-8000-000000000000`, name: body.name, status: 'incomplete', createdAt: new Date().toISOString(), rows: [] };
+    importBatches.push(batch);
+    return [201, { batchId: batch.id }];
+  }
+  if (body.action === 'importSalesChunk') {
+    const batch = importBatches.find(b => b.id === body.batchId && b.status === 'incomplete');
+    if (!batch) return [409, { error: 'Esta importação já foi concluída ou cancelada. Anexe o arquivo de novo.' }];
+    const { valid, skipped } = normalizeChunk(body.rows || [], batch.id);
+    valid.forEach(v => batch.rows.push([v.sale_date, v.address, v.total_amount !== null ? v.total_amount : v.ice_qty * v.ice_unit + v.water_qty * v.water_unit, v.ice_qty * v.ice_unit, v.payment_text || v.payment.toUpperCase(), v.ice_qty, v.region || '', v.receipt || '']));
+    return [200, { inserted: valid.length, skipped }];
+  }
+  if (body.action === 'importSalesFinish') {
+    const batch = importBatches.find(b => b.id === body.batchId && b.status === 'incomplete');
+    if (!batch) return [409, { error: 'Esta importação já foi concluída ou cancelada. Anexe o arquivo de novo.' }];
+    const replaced = importBatches.filter(b => b !== batch && b.status === 'complete' && b.name.toLowerCase() === batch.name.toLowerCase());
+    replaced.forEach(b => importBatches.splice(importBatches.indexOf(b), 1));
+    batch.status = 'complete';
+    return [200, { rows: batch.rows.length, alreadyThere: 0, replacedBatches: replaced.length }];
+  }
+  if (body.action === 'importSalesRemove') {
+    const index = importBatches.findIndex(b => b.id === body.batchId);
+    if (index < 0) return [404, { error: 'Planilha não encontrada. Atualize a lista.' }];
+    importBatches.splice(index, 1);
+    return [200, { removed: true }];
+  }
+  return null;
+}
+
 function handle(req, res, url) {
   const send = (type, body, code = 200) => { res.statusCode = code; res.setHeader('Content-Type', type); res.end(body); return true; };
   const json = body => send('application/json', JSON.stringify(body));
@@ -416,7 +458,8 @@ function handle(req, res, url) {
   // (use um banco local de teste, nunca o de produção). O usuário vem do token fictício acima (sub u-admin).
   if (url.pathname === '/api/sales-admin' && process.env.QA_SALES_API !== '1') {
     const view = url.searchParams.get('view');
-    if (view === 'rows') return json({ configured: true, ok: true, name: 'Controle de vendas (fictício)', url: 'https://docs.google.com/spreadsheets/d/mock', salesAppUrl: 'http://localhost:3001', rows });
+    if (view === 'entries') return json(entriesView());
+    if (view === 'pendingClosings') return json({ from: day(-29), today: day(0), days: [], count: 0 });
     if (view === 'sales') return json({ sales, total: sales.reduce((s, x) => s + x.total, 0) });
     if (view === 'people') return json({ people: peopleView(), isAdmin: true });
     if (view === 'receivables') return json(receivablesView());
@@ -427,7 +470,7 @@ function handle(req, res, url) {
       req.on('end', () => {
         let body = {};
         try { body = JSON.parse(raw || '{}'); } catch {}
-        const [code, result] = cashflowAction(body) || (PEOPLE_ACTIONS.includes(body.action) ? peopleAction(body) : receivablesAction(body));
+        const [code, result] = importAction(body) || cashflowAction(body) || (PEOPLE_ACTIONS.includes(body.action) ? peopleAction(body) : receivablesAction(body));
         send('application/json', JSON.stringify(result), code);
       });
       return true;

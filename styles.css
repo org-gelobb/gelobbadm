@@ -1132,6 +1132,7 @@ label.button:focus-within { outline: 2px solid var(--marinho); outline-offset: 2
 #personAccessBody .account-notice { margin-bottom: 12px; }
 @media (max-width: 700px) {
   #personsList .account-user-heading h3 { flex: 1 1 100%; }
+  #salesSourcesList .account-user-heading h3 { flex: 1 1 100%; }
   #personsList .person-badges { flex-basis: 100%; }
   #personDetailPanel .contract-subtabs { flex-wrap: wrap; overflow-x: visible; }
 }

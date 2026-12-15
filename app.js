@@ -298,11 +298,11 @@
   let contractToTerminate = null;
   let selectedTerminationFiles = [];
   let activeModule = 'expenses';
-  // Vendas: planilha do app (lida pelo servidor) + planilhas anexadas (salvas na área financeira).
+  // Vendas: tudo vem de public.sales (vendas do app + lotes de planilhas anexadas).
   let salesView = 'summary';
   let salesSources = [];
   let salesRepeated = 0;
-  const appSheet = { entries: [], loaded: false, request: 0, name: 'Planilha do app', url: '' };
+  const appSheet = { entries: [], loaded: false, request: 0, name: 'App de vendas', url: '' };
   let currentPage = 1;
   const weekdayNames = [
     { index: 1, name: 'Segunda-feira' },
@@ -372,14 +372,7 @@
         expenseCategories,
         expenseOverrides,
         marginTarget,
-        billLinks,
-        // Formato compacto: cada planilha pode ter milhares de vendas.
-        salesSources: salesSources.map(({ id, name, addedAt, entries }) => ({
-          id,
-          name,
-          addedAt,
-          rows: entries.map(entry => [serializeDateOnly(entry.date), entry.address, entry.amount, entry.payment, entry.region, entry.receipt, entry.iceQty ?? null, entry.iceAmount ?? null])
-        }))
+        billLinks
       };
     }
     if (area === 'people') {
@@ -465,32 +458,6 @@
       expenseOverrides = data.payload.expenseOverrides && typeof data.payload.expenseOverrides === 'object' ? data.payload.expenseOverrides : {};
       billLinks = data.payload.billLinks && typeof data.payload.billLinks === 'object' ? data.payload.billLinks : {};
       marginTarget = Number.isFinite(data.payload.marginTarget) && data.payload.marginTarget >= 0.001 && data.payload.marginTarget <= 0.999 ? data.payload.marginTarget : null;
-      salesSources = (data.payload.salesSources || []).map(source => ({
-        id: source.id,
-        name: source.name,
-        addedAt: source.addedAt,
-        entries: source.rows.map(([date, address, amount, payment, region, receipt, iceQty = null, iceAmount = null]) => ({
-          date: restoreDashboardDate(date), address, amount, payment: salePaymentText(payment), region, receipt,
-          iceQty: Number.isFinite(iceQty) ? iceQty : null,
-          iceAmount: Number.isFinite(iceAmount) ? iceAmount : null
-        }))
-      }));
-      // Vendas importadas antes de existirem várias planilhas.
-      if (!salesSources.length && saved.sales && saved.sales.length) {
-        salesSources = [{
-          id: 'importada-antes',
-          name: 'Planilha importada anteriormente',
-          addedAt: '',
-          entries: saved.sales.map(entry => ({
-            date: restoreDashboardDate(entry.date),
-            address: entry.address || entry.description || 'Endereço não informado',
-            amount: entry.amount,
-            payment: salePaymentText(entry.payment),
-            region: entry.region || entry.category || '',
-            receipt: entry.receipt || ''
-          }))
-        }];
-      }
       rebuildSales();
       return;
     }
@@ -1601,10 +1568,11 @@
     }
   }
 
-  async function loadSalesAppSales() {
+  // keepStatus: recarga logo depois de uma ação (corrigir, excluir, reenviar): mantém a mensagem dela na tela.
+  async function loadSalesAppSales({ keepStatus = false } = {}) {
     const month = salesApp.month.value;
     if (!/^\d{4}-\d{2}$/.test(month)) return;
-    salesApp.status.textContent = '';
+    if (!keepStatus) salesApp.status.textContent = '';
     salesApp.summary.textContent = 'Carregando…';
     try {
       const result = await salesAdminRequest('GET', `?view=sales&month=${encodeURIComponent(month)}`);
@@ -1665,7 +1633,7 @@
       const sheetCell = document.createElement('td');
       const badge = document.createElement('span');
       badge.className = `contract-status ${sale.sheetStatus === 'synced' ? '' : sale.sheetStatus === 'error' ? 'ended' : 'suspended'}`.trim();
-      badge.textContent = sale.sheetStatus === 'synced' ? 'Na planilha' : sale.sheetStatus === 'error' ? 'Erro' : 'Pendente';
+      badge.textContent = sale.sheetStatus === 'synced' ? 'No backup' : sale.sheetStatus === 'error' ? 'Erro no backup' : 'Na fila';
       if (sale.sheetError) badge.title = sale.sheetError;
       if (sale.sheetTab) sheetCell.title = sale.sheetTab;
       sheetCell.append(badge);
@@ -1712,24 +1680,22 @@
       openSaleEditor(sale);
       return;
     }
-    if (action === 'delete' && !window.confirm(`Excluir a venda de ${formatIsoDate(sale.saleDate)} em “${sale.address}”? A linha também sai da planilha. Se o fechamento desse dia já foi conferido, ele volta para pendente.`)) return;
+    if (action === 'delete' && !window.confirm(`Excluir a venda de ${formatIsoDate(sale.saleDate)} em “${sale.address}”? A linha também sai da planilha de backup. Se o fechamento desse dia já foi conferido, ele volta para pendente.`)) return;
     button.disabled = true;
-    salesApp.status.textContent = action === 'delete' ? 'Excluindo…' : 'Enviando para a planilha…';
+    salesApp.status.textContent = action === 'delete' ? 'Excluindo…' : 'Colocando na fila do backup…';
     salesApp.status.style.color = '';
     try {
       if (action === 'delete') {
         await salesAdminRequest('POST', '', { action: 'deleteSale', id: sale.id });
         if (editingSaleId === sale.id) closeSaleEditor();
-        salesStatusMessage(salesApp.status, 'Venda excluída do app e da planilha.', true);
+        salesStatusMessage(salesApp.status, 'Venda excluída. A linha sai da planilha de backup em instantes.', true);
       } else {
-        const result = await salesAdminRequest('POST', '', { action: 'resyncSale', id: sale.id });
-        salesStatusMessage(salesApp.status, result.sale.sheetStatus === 'synced'
-          ? 'Venda enviada para a planilha.'
-          : `A planilha recusou: ${result.sale.sheetError || 'erro desconhecido'}`, result.sale.sheetStatus === 'synced');
+        await salesAdminRequest('POST', '', { action: 'resyncSale', id: sale.id });
+        salesStatusMessage(salesApp.status, 'Venda na fila do backup: ela chega na planilha em instantes.', true);
       }
       loadAppSheet();
       loadPendingClosings();
-      await loadSalesAppSales();
+      await loadSalesAppSales({ keepStatus: true });
     } catch (error) {
       button.disabled = false;
       salesStatusMessage(salesApp.status, error.message);
@@ -1753,7 +1719,7 @@
     const submit = salesApp.editForm.querySelector('[type="submit"]');
     submit.disabled = true;
     salesApp.editStatus.style.color = '';
-    salesApp.editStatus.textContent = 'Salvando e atualizando a planilha…';
+    salesApp.editStatus.textContent = 'Salvando a correção…';
     try {
       const result = await salesAdminRequest('POST', '', {
         action: 'updateSale',
@@ -1770,11 +1736,9 @@
       });
       closeSaleEditor();
       loadPendingClosings();
-      salesStatusMessage(salesApp.status, result.sale.sheetStatus === 'synced'
-        ? 'Venda corrigida no app e na planilha.'
-        : `Venda corrigida no app, mas a planilha recusou: ${result.sale.sheetError || 'erro desconhecido'}. Use “Reenviar”.`, result.sale.sheetStatus === 'synced');
+      salesStatusMessage(salesApp.status, 'Venda corrigida. A planilha de backup é atualizada em instantes.', true);
       loadAppSheet();
-      await loadSalesAppSales();
+      await loadSalesAppSales({ keepStatus: true });
     } catch (error) {
       salesStatusMessage(salesApp.editStatus, error.message);
     } finally {
@@ -6681,7 +6645,7 @@
     return XLSX.read(await file.arrayBuffer(), options);
   }
 
-  // ---------- Vendas: planilha do app + planilhas anexadas ----------
+  // ---------- Vendas: app dos funcionários + planilhas anexadas (tudo no banco) ----------
   // <sales-parser>
   // Quantidade de sacos de gelo: célula vazia é 0; texto que não é número fica desconhecido (null).
   function parseSaleQty(value) {
@@ -6718,7 +6682,24 @@
       region: findHeader(headers, ['bairro', 'regiao', 'region']),
       payment: findHeader(headers, ['forma de pagamento', 'pagamento']),
       receipt: findHeader(headers, ['comprovante']),
-      iceQty: findHeader(headers, ['quantidade gelo', 'gelo qtd', 'qtd gelo', 'quantidade de gelo'])
+      iceQty: findHeader(headers, ['quantidade gelo', 'gelo qtd', 'qtd gelo', 'quantidade de gelo']),
+      waterQty: findHeader(headers, ['quantidade agua', 'agua qtd', 'qtd agua', 'quantidade de agua']),
+      seller: findHeader(headers, ['resp. entrega', 'resp entrega', 'responsavel', 'entregador', 'vendedor']),
+      notes: findHeader(headers, ['observacao', 'observacoes', 'obs'])
+    };
+    // Colunas de valor total e unitário do gelo e da água: as que ficam entre a quantidade de gelo e a de água,
+    // e as que vêm depois da quantidade de água (a ordem das duas pode se inverter).
+    const quantityStarts = [indexes.iceQty, indexes.waterQty].filter(index => index >= 0).sort((a, b) => a - b);
+    const segmentColumn = (start, pattern) => {
+      if (start < 0) return -1;
+      const next = quantityStarts.find(index => index > start);
+      return headers.findIndex((header, index) => index > start && (next === undefined || index < next) && pattern.test(header));
+    };
+    const detail = {
+      iceTotal: segmentColumn(indexes.iceQty, /total/),
+      iceUnit: segmentColumn(indexes.iceQty, /unit/),
+      waterTotal: segmentColumn(indexes.waterQty, /total/),
+      waterUnit: segmentColumn(indexes.waterQty, /unit/)
     };
     const totals = totalColumns(headers);
     const amountIndexes = totals.length
@@ -6740,17 +6721,26 @@
       const iceQty = indexes.iceQty >= 0 ? parseSaleQty(row[indexes.iceQty]) : null;
       const iceAmount = iceQty === null ? null
         : totals.length >= 2 ? Math.round(parseAmount(row[totals[0]]) * 100) / 100 : amount;
+      const regionFromFile = valueAt(row, indexes.region) || [valueAt(row, indexes.city), valueAt(row, indexes.state)].filter(Boolean).join(', ');
+      const waterQty = indexes.waterQty >= 0 ? parseSaleQty(row[indexes.waterQty]) : null;
       entries.push({
         date,
         address: address || 'Endereço não informado',
-        region: valueAt(row, indexes.region) ||
-          [valueAt(row, indexes.city), valueAt(row, indexes.state)].filter(Boolean).join(', ') ||
-          'Centro de São Paulo (aproximado)',
+        region: regionFromFile || 'Centro de São Paulo (aproximado)',
         payment: salePaymentText(valueAt(row, indexes.payment)),
         amount,
         receipt: valueAt(row, indexes.receipt),
         iceQty,
-        iceAmount
+        iceAmount,
+        // Detalhes que o banco guarda (quantidade, valor unitário, água, responsável, observação).
+        regionFromFile,
+        rawPayment: valueAt(row, indexes.payment),
+        iceUnit: detail.iceUnit >= 0 ? parseAmount(row[detail.iceUnit]) : 0,
+        waterQty,
+        waterUnit: detail.waterUnit >= 0 ? parseAmount(row[detail.waterUnit]) : 0,
+        waterAmount: detail.waterTotal >= 0 ? Math.round(parseAmount(row[detail.waterTotal]) * 100) / 100 : 0,
+        seller: valueAt(row, indexes.seller),
+        notes: valueAt(row, indexes.notes)
       });
     }
     return { entries, skipped };
@@ -6839,15 +6829,43 @@
     }
   }
 
+  // Vendas vêm do banco (public.sales): as do app e as de cada arquivo importado (lote).
+  // Linha do servidor: [data, endereço, valor total, valor do gelo, pagamento, qtd de gelo, região, comprovante, origem, lote].
+  function entryFromServerRow([rawDate, address, amount, iceAmount, payment, iceQty, region, receipt]) {
+    const date = parseDate(rawDate);
+    if (!isPlausibleSaleDate(date)) return null;
+    return {
+      date,
+      address: String(address || '').trim() || 'Endereço não informado',
+      region: region || 'Centro de São Paulo (aproximado)',
+      payment: salePaymentText(payment),
+      amount: Math.round(Number(amount) * 100) / 100,
+      receipt: receipt || '',
+      // Sacos de 5 kg. Vendas importadas sem a coluna de quantidade ficam com 0.
+      iceQty: Number.isFinite(Number(iceQty)) ? Math.round(Number(iceQty)) : null,
+      iceAmount: Number.isFinite(Number(iceAmount)) ? Math.round(Number(iceAmount) * 100) / 100 : null
+    };
+  }
+
+  function backupStatusText(backup) {
+    if (!backup) return '';
+    if (!backup.configured) return 'backup na planilha não conectado';
+    const parts = [];
+    if (backup.dead) parts.push(`${number.format(backup.dead)} ${backup.dead === 1 ? 'venda não chegou' : 'vendas não chegaram'} na planilha (veja o administrador)`);
+    if (backup.pending) parts.push(`${number.format(backup.pending)} na fila do backup`);
+    if (!parts.length) parts.push(backup.lastSentAt ? `backup em dia (último envio ${new Date(backup.lastSentAt).toLocaleString('pt-BR')})` : 'backup em dia');
+    return parts.join(' · ');
+  }
+
   async function loadAppSheet() {
     const request = ++appSheet.request;
     const node = salesApp.sheetStatus;
     const refreshButton = document.getElementById('salesRefreshButton');
     refreshButton.disabled = true;
     node.className = 'sales-sheet-status';
-    node.textContent = 'Lendo a planilha do app…';
+    node.textContent = 'Lendo as vendas…';
     try {
-      const result = await salesAdminRequest('GET', '?view=rows');
+      const result = await salesAdminRequest('GET', '?view=entries');
       if (request !== appSheet.request) return;
       const appLink = document.getElementById('salesAppLink');
       appLink.replaceChildren();
@@ -6859,48 +6877,37 @@
         link.textContent = 'Abrir o app dos funcionários';
         appLink.append(link);
       }
-      if (!result.configured) throw new Error('Planilha do app não conectada: siga o passo “App de vendas” do SETUP.md.');
-      if (!result.ok) throw new Error(`Planilha do app com problema: ${result.error}${result.diagnostic ? ` (${result.diagnostic})` : ''}`);
-      const entries = [];
+      const appEntries = [];
+      const bySource = new Map(result.imports.map(batch => [batch.id, {
+        id: batch.id,
+        name: batch.name,
+        addedAt: String(batch.createdAt || '').slice(0, 10),
+        entries: []
+      }]));
       let skipped = 0;
-      for (const [rawDate, address, iceTotal, waterTotal, payment, iceQty] of result.rows) {
-        const iceAmount = Math.round(parseAmount(iceTotal) * 100) / 100;
-        const amount = Math.round((iceAmount + parseAmount(waterTotal)) * 100) / 100;
-        const date = parseDate(rawDate);
-        if (!(amount > 0)) continue;
-        if (!isPlausibleSaleDate(date)) {
+      for (const row of result.rows) {
+        const entry = entryFromServerRow(row);
+        if (!entry) {
           skipped += 1;
           continue;
         }
-        entries.push({
-          date,
-          address: String(address || '').trim() || 'Endereço não informado',
-          region: 'Centro de São Paulo (aproximado)',
-          payment: salePaymentText(payment),
-          amount,
-          receipt: '',
-          // Sacos de 5 kg. Sem a 6ª coluna (Apps Script antigo) a quantidade fica desconhecida.
-          iceQty: parseSaleQty(iceQty),
-          iceAmount
-        });
+        const batchId = row[9];
+        if (batchId && bySource.has(batchId)) bySource.get(batchId).entries.push(entry);
+        else appEntries.push(entry);
       }
       const firstLoad = !appSheet.loaded;
       appSheet.loaded = true;
-      appSheet.entries = entries;
-      appSheet.name = result.name || 'Planilha do app';
-      appSheet.url = /^https:\/\/docs\.google\.com\//.test(result.url) ? result.url : '';
+      appSheet.entries = appEntries;
+      appSheet.name = 'App de vendas';
+      appSheet.url = '';
+      salesSources = [...bySource.values()];
       node.replaceChildren();
-      node.classList.add(skipped ? 'warning' : 'ok');
-      node.append('Planilha do app: ');
-      const name = document.createElement(appSheet.url ? 'a' : 'span');
-      if (appSheet.url) {
-        name.href = appSheet.url;
-        name.target = '_blank';
-        name.rel = 'noopener noreferrer';
-      }
-      name.textContent = appSheet.name;
-      node.append(name, ` · ${number.format(entries.length)} ${entries.length === 1 ? 'venda' : 'vendas'}`);
+      node.classList.add(skipped || result.backup.dead ? 'warning' : 'ok');
+      const total = appEntries.length + salesSources.reduce((sum, source) => sum + source.entries.length, 0);
+      node.append(`${number.format(total)} ${total === 1 ? 'venda' : 'vendas'} no banco`);
       if (skipped) node.append(` · ${number.format(skipped)} sem data válida`);
+      const backupText = backupStatusText(result.backup);
+      if (backupText) node.append(` · ${backupText}`);
       // Na primeira leitura, o filtro vai para o ano mais recente.
       if (firstLoad && activeModule === 'sales') elements.year.replaceChildren(new Option('Ano', ''));
       refreshSalesView();
@@ -6915,22 +6922,13 @@
 
   function renderSalesSources() {
     const list = document.getElementById('salesSourcesList');
-    const addRow = (titleText, entries, details, link, sourceId) => {
+    const addRow = (titleText, entries, details, sourceId) => {
       const item = document.createElement('div');
       item.className = 'account-user';
       const heading = document.createElement('div');
       heading.className = 'account-user-heading';
       const title = document.createElement('h3');
-      if (link) {
-        const anchor = document.createElement('a');
-        anchor.href = link;
-        anchor.target = '_blank';
-        anchor.rel = 'noopener noreferrer';
-        anchor.textContent = titleText;
-        title.append(anchor);
-      } else {
-        title.textContent = titleText;
-      }
+      title.textContent = titleText;
       const meta = document.createElement('span');
       const years = [...new Set(entries.map(entry => entry.date.getFullYear()))].sort((a, b) => a - b);
       meta.textContent = [`${number.format(entries.length)} ${entries.length === 1 ? 'venda' : 'vendas'}`, years.join(', '), details].filter(Boolean).join(' · ');
@@ -6948,65 +6946,103 @@
       list.append(item);
     };
     list.replaceChildren();
-    addRow(appSheet.name, appSheet.entries, 'principal, lida automaticamente', appSheet.url, '');
+    addRow(appSheet.name, appSheet.entries, 'principal, vem do app dos funcionários', '');
     salesSources.forEach(source => addRow(source.name, source.entries,
-      source.addedAt ? `anexada em ${formatIsoDate(source.addedAt)}` : '', '', source.id));
+      source.addedAt ? `anexada em ${formatIsoDate(source.addedAt)}` : '', source.id));
     document.getElementById('salesSourcesCount').textContent = `${number.format(salesSources.length)} ${salesSources.length === 1 ? 'anexada' : 'anexadas'}`;
     document.getElementById('salesRepeatedNote').textContent = salesRepeated
       ? `${number.format(salesRepeated)} ${salesRepeated === 1 ? 'venda repetida' : 'vendas repetidas'} entre planilhas (mesma data, endereço e valor) ${salesRepeated === 1 ? 'foi contada' : 'foram contadas'} uma vez só.`
       : '';
   }
 
-  // Só um salvamento por vez: a gravação usa o número de versão do banco.
+  // Só uma importação por vez (cada arquivo vira um lote no banco).
   let salesSourcesBusy = false;
-  async function changeSalesSources(change) {
-    if (salesSourcesBusy) throw new Error('Aguarde: outra planilha ainda está sendo salva.');
-    salesSourcesBusy = true;
-    const previous = salesSources;
-    const attachButton = document.getElementById('salesAttachButton');
-    attachButton.disabled = true;
+  const IMPORT_CHUNK_ROWS = 500;
+
+  // Manda as linhas de um arquivo para o banco, em pedaços: cria o lote, grava cada pedaço e conclui.
+  // O lote só aparece no painel quando conclui; se algo falha no meio, nada fica pela metade.
+  async function importSalesRows(name, entries, onProgress) {
+    const { batchId } = await salesAdminRequest('POST', '', { action: 'importSalesBegin', name, mirror: true });
     try {
-      await change();
-      if (salesSources !== previous) await saveDashboardArea('finance');
+      const seen = new Map();
+      const rows = entries.map(entry => {
+        const key = `${serializeDateOnly(entry.date)}|${normalize(entry.address).replace(/\s+/g, ' ')}|${entry.amount.toFixed(2)}|${entry.iceQty ?? ''}|${entry.waterQty ?? ''}|${normalize(entry.rawPayment).replace(/\s+/g, ' ')}`;
+        const occurrence = (seen.get(key) || 0) + 1;
+        seen.set(key, occurrence);
+        return {
+          date: serializeDateOnly(entry.date),
+          address: entry.address,
+          iceQty: entry.iceQty ?? 0,
+          iceUnit: entry.iceUnit ?? 0,
+          iceTotal: entry.iceAmount ?? 0,
+          waterQty: entry.waterQty ?? 0,
+          waterUnit: entry.waterUnit ?? 0,
+          waterTotal: entry.waterAmount ?? 0,
+          amount: entry.amount,
+          seller: entry.seller || '',
+          notes: entry.notes || '',
+          payment: entry.rawPayment || '',
+          region: entry.regionFromFile || '',
+          receipt: entry.receipt || '',
+          occurrence
+        };
+      });
+      const skipped = {};
+      let sent = 0;
+      for (let from = 0; from < rows.length; from += IMPORT_CHUNK_ROWS) {
+        const part = rows.slice(from, from + IMPORT_CHUNK_ROWS);
+        const result = await salesAdminRequest('POST', '', { action: 'importSalesChunk', batchId, rows: part });
+        Object.entries(result.skipped || {}).forEach(([reason, count]) => { skipped[reason] = (skipped[reason] || 0) + count; });
+        sent += part.length;
+        onProgress(sent, rows.length);
+      }
+      const finished = await salesAdminRequest('POST', '', { action: 'importSalesFinish', batchId });
+      return { ...finished, skipped };
     } catch (error) {
-      salesSources = previous;
+      // Tenta limpar o lote incompleto; se não der, o servidor descarta lotes abandonados depois de um dia.
+      try {
+        await salesAdminRequest('POST', '', { action: 'importSalesRemove', batchId });
+      } catch { /* a limpeza é opcional */ }
       throw error;
-    } finally {
-      salesSourcesBusy = false;
-      attachButton.disabled = false;
-      refreshSalesView();
     }
   }
 
   async function attachSalesFiles(files) {
     if (!files.length) return;
-    const done = [];
-    const problems = [];
-    setInfo('Lendo planilhas…');
-    try {
-      await changeSalesSources(async () => {
-        let next = salesSources;
-        for (const file of files) {
-          try {
-            if (!/\.(xlsx|xls|csv)$/i.test(file.name)) throw new Error('use um arquivo .xlsx, .xls ou .csv.');
-            if (file.size > 25 * 1024 * 1024) throw new Error('o arquivo passa de 25 MB.');
-            const { entries, skipped } = parseSalesWorkbook(await readWorkbook(file));
-            const name = file.name.replace(/\.(xlsx|xls|csv)$/i, '');
-            // Anexar de novo um arquivo com o mesmo nome troca o anterior.
-            next = next.filter(source => normalize(source.name) !== normalize(name));
-            next = next.concat({ id: crypto.randomUUID(), name, addedAt: serializeDateOnly(new Date()), entries });
-            done.push(`${name}: ${number.format(entries.length)} vendas${skipped ? ` (${number.format(skipped)} linhas sem data válida ficaram de fora)` : ''}`);
-          } catch (error) {
-            problems.push(`${file.name}: ${error instanceof Error ? error.message : 'não consegui ler.'}`);
-          }
-        }
-        if (done.length) setInfo('Salvando…');
-        salesSources = next;
-      });
-    } catch (error) {
-      setError(error instanceof Error ? error.message : error?.message || 'Não foi possível salvar as planilhas.');
+    if (salesSourcesBusy) {
+      setError('Aguarde: outra planilha ainda está sendo importada.');
       return;
     }
+    salesSourcesBusy = true;
+    const attachButton = document.getElementById('salesAttachButton');
+    attachButton.disabled = true;
+    const done = [];
+    const problems = [];
+    try {
+      for (const file of files) {
+        try {
+          setInfo(`Lendo ${file.name}…`);
+          if (!/\.(xlsx|xls|csv)$/i.test(file.name)) throw new Error('use um arquivo .xlsx, .xls ou .csv.');
+          if (file.size > 25 * 1024 * 1024) throw new Error('o arquivo passa de 25 MB.');
+          const { entries, skipped } = parseSalesWorkbook(await readWorkbook(file));
+          const name = file.name.replace(/\.(xlsx|xls|csv)$/i, '');
+          const result = await importSalesRows(name, entries, (sent, total) => setInfo(`Enviando ${name}: ${number.format(sent)} de ${number.format(total)} vendas…`));
+          const notes = [];
+          if (skipped) notes.push(`${number.format(skipped)} ${skipped === 1 ? 'linha sem data válida ficou' : 'linhas sem data válida ficaram'} de fora`);
+          const rejected = Object.entries(result.skipped).map(([reason, count]) => `${number.format(count)} ${reason}`);
+          if (rejected.length) notes.push(`não importadas: ${rejected.join(', ')}`);
+          if (result.alreadyThere) notes.push(`${number.format(result.alreadyThere)} já estavam em outra planilha`);
+          if (result.replacedBatches) notes.push('substituiu o arquivo de mesmo nome');
+          done.push(`${name}: ${number.format(result.rows)} vendas${notes.length ? ` (${notes.join('; ')})` : ''}`);
+        } catch (error) {
+          problems.push(`${file.name}: ${error instanceof Error ? error.message : 'não consegui importar.'}`);
+        }
+      }
+    } finally {
+      salesSourcesBusy = false;
+      attachButton.disabled = false;
+    }
+    if (done.length) await loadAppSheet();
     const message = [done.length ? `Anexado: ${done.join('; ')}.` : '', problems.length ? `Não anexado: ${problems.join(' ')}` : ''].filter(Boolean).join(' ');
     if (problems.length) setError(message);
     else setInfo(message);
@@ -7014,10 +7050,11 @@
 
   async function removeSalesSource(id) {
     const source = salesSources.find(item => item.id === id);
-    if (!source || !window.confirm(`Remover a planilha “${source.name}” do painel? O seu arquivo original não é apagado.`)) return;
+    if (!source || !window.confirm(`Remover a planilha “${source.name}” do painel? As vendas dela saem do banco. O seu arquivo original não é apagado.`)) return;
     try {
-      setInfo('Salvando…');
-      await changeSalesSources(() => { salesSources = salesSources.filter(item => item.id !== id); });
+      setInfo('Removendo…');
+      await salesAdminRequest('POST', '', { action: 'importSalesRemove', batchId: id });
+      await loadAppSheet();
       setInfo(`Planilha “${source.name}” removida.`);
     } catch (error) {
       setError(error?.message || 'Não foi possível remover a planilha.');
@@ -7451,7 +7488,7 @@
     document.getElementById('categorySubtitle').textContent = activeModule === 'sales' ? 'Regiões com maior valor vendido' : 'Categorias com maior participação';
     document.getElementById('tableTitle').textContent = activeModule === 'sales' ? 'Vendas registradas' : 'Lançamentos de despesas';
     document.getElementById('tableSubtitle').textContent = activeModule === 'sales'
-      ? 'Vendas da planilha do app e das planilhas anexadas.'
+      ? 'Vendas do app dos funcionários e das planilhas anexadas.'
       : expenseParcelsError
         ? `Despesas lançadas, avisos pagos e notas de entrada. ${expenseParcelsError}`
         : 'Despesas lançadas aqui, avisos de contas pagos e parcelas das notas de entrada.';
@@ -7485,7 +7522,7 @@
     elements.category.options[0].textContent = isSales ? 'Todas as regiões' : 'Todas as categorias';
     elements.search.placeholder = isSales ? 'Buscar endereço ou região' : 'Buscar descrição ou comprovante';
     document.getElementById('footerHint').textContent = isSales
-      ? 'Vendas da planilha do app e das planilhas anexadas.'
+      ? 'Vendas do app dos funcionários e das planilhas anexadas.'
       : 'Importar planilha aceita a aba “Lançamentos” do modelo Controle_Gastos_WhatsApp.xlsx.';
     populateFiltersForActiveModule();
     render();
@@ -7505,7 +7542,7 @@
   }
 
   // ---------- Lucro mensal ----------
-  // Junta as vendas (planilha do app + planilhas anexadas, as mesmas da tela Vendas) e as despesas
+  // Junta as vendas (app + planilhas anexadas, as mesmas da tela Vendas) e as despesas
   // (as mesmas de Despesas: lançadas, avisos pagos e parcelas das notas de entrada).
   // Custo do saco = matéria-prima + embalagem + energia; todo o resto é despesa fixa.
   const profitState = { loading: false };
@@ -7675,7 +7712,7 @@
 
     // Avisos: planilha ainda carregando, com erro, ou vendas sem quantidade de gelo.
     const notices = [];
-    if (profitState.loading) notices.push('Lendo a planilha do app de vendas… os números podem mudar em instantes.');
+    if (profitState.loading) notices.push('Lendo as vendas… os números podem mudar em instantes.');
     else if (!appSheet.loaded && salesApp.sheetStatus.textContent) notices.push(`As vendas do app não entraram: ${salesApp.sheetStatus.textContent}`);
     if (profitState.targetError) notices.push(profitState.targetError);
     const noValueBills = bills.filter(bill => bill.paid_at && billPaidAmount(bill) === null && !billLinkedExpense(bill) && billPaidDate(bill).startsWith(key));
@@ -7684,7 +7721,7 @@
     }
     if (isCurrent) notices.push('Mês em andamento: o resultado ainda vai mudar até o fim do mês.');
     if (item.unknownQty) {
-      notices.push(`${number.format(item.unknownQty)} ${item.unknownQty === 1 ? 'venda está' : 'vendas estão'} sem a quantidade de sacos (planilha anexada sem a coluna “Quantidade Gelo”, ou Apps Script da planilha ainda na versão antiga). O custo por saco e o equilíbrio usam só as vendas com quantidade.`);
+      notices.push(`${number.format(item.unknownQty)} ${item.unknownQty === 1 ? 'venda está' : 'vendas estão'} sem a quantidade de sacos (planilha anexada sem a coluna “Quantidade Gelo”). O custo por saco e o equilíbrio usam só as vendas com quantidade.`);
     }
     const notice = document.getElementById('profitNotice');
     notice.hidden = !notices.length;
@@ -8290,7 +8327,7 @@
     profitState.loading = true;
     renderProfit();
     document.getElementById('profitHeading').focus();
-    // Sempre relê a planilha do app: é ela que traz as vendas e os sacos do mês.
+    // Sempre relê as vendas do banco: elas trazem os valores e os sacos do mês.
     try {
       await loadAppSheet();
     } finally {
