@@ -45,28 +45,24 @@ function supabaseStore(client) {
       }
       return rows;
     },
-    async markSent(items, tabBySale) {
+    // syncSales: o envio gravou a venda na planilha (upsert); false para exclusões e vendas que já não existem.
+    async markSent(items, syncSales) {
       if (!items.length) return;
       check(await client.from('sheet_outbox')
         .update({ status: 'sent', sent_at: nowIso(), locked_until: null, last_error: null, updated_at: nowIso() })
         .in('id', items.map(item => item.id)));
-      // Venda gravada: registra a aba. Vendas da mesma aba entram numa atualização só. Venda editada
-      // enquanto este envio corria (item novo ainda na fila) não é marcada como sincronizada.
+      if (!syncSales) return;
+      // Venda gravada. Venda editada enquanto este envio corria (item novo ainda na fila) não é marcada
+      // como sincronizada.
       const stale = new Set();
       for (const part of chunk(items.map(item => item.sale_id), 100)) {
         const { data, error } = await client.from('sheet_outbox').select('sale_id').in('sale_id', part).in('status', ['pending', 'processing']);
         if (error) throw error;
         data.forEach(row => stale.add(row.sale_id));
       }
-      const byTab = new Map();
-      items.forEach(item => {
-        if (!tabBySale.has(item.sale_id) || stale.has(item.sale_id)) return;
-        const tab = tabBySale.get(item.sale_id);
-        if (!byTab.has(tab)) byTab.set(tab, []);
-        byTab.get(tab).push(item.sale_id);
-      });
-      for (const [tab, ids] of byTab) {
-        check(await client.from('sales').update({ sheet_status: 'synced', sheet_error: null, sheet_tab: tab }).in('id', ids).neq('sheet_status', 'skipped'));
+      const ids = items.map(item => item.sale_id).filter(id => !stale.has(id));
+      for (const part of chunk(ids, 100)) {
+        check(await client.from('sales').update({ sheet_status: 'synced', sheet_error: null }).in('id', part).neq('sheet_status', 'skipped'));
       }
     },
     async markFailed(item, update) {

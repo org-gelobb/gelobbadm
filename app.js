@@ -753,7 +753,7 @@
   // Configurações (Minha conta): cada seção do HTML tem data-settings-permission (finance, invoice, people, suppliers
   // ou admin) e só aparece para quem tem essa permissão. Para uma nova configuração, acrescente uma seção no index.html
   // e, se ela precisar carregar dados ao abrir, um item em settingsLoaders.
-  const settingsLoaders = { settingsCashflow: () => loadCashflow() };
+  const settingsLoaders = { settingsCashflow: () => loadCashflow(), settingsProducts: () => loadProducts({ force: true }).catch(error => salesStatusMessage(productForm.listStatus, error.message)) };
 
   function settingsSectionAllowed(section) {
     const area = section.dataset.settingsPermission;
@@ -1419,10 +1419,8 @@
       date: document.getElementById('salesEditDate'),
       seller: document.getElementById('salesEditSeller'),
       address: document.getElementById('salesEditAddress'),
-      iceQty: document.getElementById('salesEditIceQty'),
-      iceUnit: document.getElementById('salesEditIceUnit'),
-      waterQty: document.getElementById('salesEditWaterQty'),
-      waterUnit: document.getElementById('salesEditWaterUnit'),
+      items: document.getElementById('salesEditItems'),
+      addItem: document.getElementById('salesEditAddItem'),
       payment: document.getElementById('salesEditPayment'),
       notes: document.getElementById('salesEditNotes')
     },
@@ -1617,7 +1615,7 @@
     if (errorMessage || salesAppSales.length === 0) {
       const row = document.createElement('tr');
       const cell = salesCell(row, errorMessage || 'Nenhuma venda registrada pelo app neste mês.', 'empty-row');
-      cell.colSpan = 9;
+      cell.colSpan = 8;
       salesApp.body.append(row);
       return;
     }
@@ -1626,8 +1624,16 @@
       salesCell(row, formatIsoDate(sale.saleDate));
       salesCell(row, sale.sellerName);
       salesCell(row, sale.address, 'sales-address');
-      salesCell(row, sale.iceQty ? `${sale.iceQty} × ${money.format(sale.iceUnit)}` : '—');
-      salesCell(row, sale.waterQty ? `${sale.waterQty} × ${money.format(sale.waterUnit)}` : '—');
+      const productsCell = document.createElement('td');
+      const productsList = document.createElement('div');
+      productsList.className = 'sales-products';
+      (sale.items.length ? sale.items : [null]).forEach(item => {
+        const line = document.createElement('span');
+        line.textContent = item ? `${number.format(item.qty)} × ${item.name} · ${money.format(item.unitPrice)} cada` : 'Sem detalhe';
+        productsList.append(line);
+      });
+      productsCell.append(productsList);
+      row.append(productsCell);
       salesCell(row, money.format(sale.total), 'sales-number');
       salesCell(row, salePaymentText(sale.payment));
       const sheetCell = document.createElement('td');
@@ -1635,7 +1641,6 @@
       badge.className = `contract-status ${sale.sheetStatus === 'synced' ? '' : sale.sheetStatus === 'error' ? 'ended' : 'suspended'}`.trim();
       badge.textContent = sale.sheetStatus === 'synced' ? 'No backup' : sale.sheetStatus === 'error' ? 'Erro no backup' : 'Na fila';
       if (sale.sheetError) badge.title = sale.sheetError;
-      if (sale.sheetTab) sheetCell.title = sale.sheetTab;
       sheetCell.append(badge);
       row.append(sheetCell);
       // Botões num grupo dentro da célula, para a célula continuar sendo célula de tabela.
@@ -1651,6 +1656,271 @@
     });
   }
 
+  // ---------- Produtos (cadastro em Configurações; usados nas vendas) ----------
+  const productsState = { list: [], loading: false, loaded: false, editingId: null };
+
+  async function loadProducts({ force = false } = {}) {
+    if (productsState.loading || (productsState.loaded && !force)) return;
+    productsState.loading = true;
+    try {
+      const result = await salesAdminRequest('GET', '?view=products');
+      productsState.list = result.products;
+      productsState.loaded = true;
+    } finally {
+      productsState.loading = false;
+    }
+    renderProductsSettings();
+  }
+
+  // Uma linha do editor: produto, quantidade, valor unitário e total. keepIds: produtos desativados que a venda já tem.
+  function addSaleItemRow(item, keepIds = new Set()) {
+    const options = productsState.list.filter(product => product.active || keepIds.has(product.id));
+    const used = new Set([...salesApp.edit.items.querySelectorAll('select')].map(select => select.value));
+    if (!item && !options.some(product => !used.has(product.id))) {
+      salesStatusMessage(salesApp.editStatus, 'Todos os produtos já estão na venda.');
+      return;
+    }
+    const row = document.createElement('div');
+    row.className = 'sale-item-row';
+    const select = document.createElement('select');
+    select.setAttribute('aria-label', 'Produto');
+    options.forEach(product => {
+      const option = new Option(product.active ? product.name : `${product.name} (desativado)`, product.id);
+      select.add(option);
+    });
+    const initial = item ? item.productId : (options.find(product => !used.has(product.id)) || options[0] || {}).id;
+    if (initial) select.value = initial;
+    const qty = document.createElement('input');
+    qty.type = 'number'; qty.min = '1'; qty.max = '100000'; qty.step = '1'; qty.inputMode = 'numeric';
+    qty.className = 'sale-item-qty';
+    qty.setAttribute('aria-label', 'Quantidade');
+    qty.placeholder = 'Qtd.';
+    qty.value = item ? item.qty : '';
+    const price = document.createElement('input');
+    price.type = 'number'; price.min = '0'; price.step = '0.01'; price.inputMode = 'decimal';
+    price.className = 'sale-item-price';
+    price.setAttribute('aria-label', 'Valor unitário (R$)');
+    price.placeholder = 'R$ un.';
+    const suggested = options.find(product => product.id === initial);
+    price.value = item ? item.unitPrice : (suggested && suggested.defaultPrice !== null ? suggested.defaultPrice : '');
+    const total = document.createElement('span');
+    total.className = 'sale-item-total';
+    const refresh = () => {
+      const value = Number(qty.value) * Number(price.value);
+      total.textContent = Number.isFinite(value) && value > 0 ? money.format(value) : '—';
+    };
+    qty.addEventListener('input', refresh);
+    price.addEventListener('input', refresh);
+    select.addEventListener('change', () => {
+      const chosen = options.find(product => product.id === select.value);
+      if (chosen && chosen.defaultPrice !== null && !price.value) price.value = chosen.defaultPrice;
+      refresh();
+    });
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'button button-quiet sale-item-remove';
+    remove.textContent = 'Remover';
+    const labelRemove = () => {
+      const chosen = options.find(product => product.id === select.value);
+      remove.setAttribute('aria-label', `Remover ${chosen ? chosen.name : 'produto'} da venda`);
+    };
+    labelRemove();
+    select.addEventListener('change', labelRemove);
+    remove.addEventListener('click', () => {
+      row.remove();
+      syncRemoveButtons();
+    });
+    row.append(select, qty, price, total, remove);
+    refresh();
+    salesApp.edit.items.append(row);
+    syncRemoveButtons();
+  }
+
+  // A venda precisa de ao menos um item: com uma linha só, o botão Remover fica desabilitado.
+  function syncRemoveButtons() {
+    const rows = salesApp.edit.items.querySelectorAll('.sale-item-row');
+    rows.forEach(row => { row.querySelector('.sale-item-remove').disabled = rows.length <= 1; });
+  }
+
+  salesApp.edit.addItem.addEventListener('click', () => {
+    if (salesApp.edit.items.children.length >= 30) return;
+    addSaleItemRow(null);
+  });
+
+  function renderProductsSettings() {
+    const body = document.getElementById('productsBody');
+    if (!body) return;
+    body.replaceChildren();
+    if (!productsState.list.length) {
+      const row = document.createElement('tr');
+      const cell = document.createElement('td');
+      cell.className = 'empty-row';
+      cell.colSpan = 7;
+      cell.textContent = 'Nenhum produto cadastrado.';
+      row.append(cell);
+      body.append(row);
+      return;
+    }
+    productsState.list.forEach(product => {
+      const row = document.createElement('tr');
+      if (!product.active) row.className = 'product-inactive';
+      const name = document.createElement('td');
+      name.textContent = product.featured ? `${product.name} ★` : product.name;
+      name.title = `Chave: ${product.key}`;
+      row.append(name);
+      [product.unit, product.defaultPrice === null ? '—' : money.format(product.defaultPrice), product.group || '—', String(product.sortOrder), product.active ? 'Ativo' : 'Desativado'].forEach(text => {
+        const cell = document.createElement('td');
+        cell.textContent = text;
+        row.append(cell);
+      });
+      const actions = document.createElement('td');
+      actions.className = 'sales-actions';
+      const group = document.createElement('div');
+      group.className = 'sales-actions-group';
+      const button = (label, action) => {
+        const element = document.createElement('button');
+        element.type = 'button';
+        element.className = 'contract-edit-button';
+        element.dataset.productAction = action;
+        element.dataset.productId = product.id;
+        element.textContent = label;
+        return element;
+      };
+      group.append(button('Editar', 'edit'), button(product.active ? 'Desativar' : 'Ativar', 'toggle'));
+      if (!product.isSystem) group.append(button('Apagar', 'delete'));
+      actions.append(group);
+      row.append(actions);
+      body.append(row);
+    });
+  }
+
+  const productForm = {
+    form: document.getElementById('productForm'),
+    status: document.getElementById('productFormStatus'),
+    listStatus: document.getElementById('productsStatus'),
+    save: document.getElementById('productSave'),
+    cancel: document.getElementById('productCancel'),
+    openButton: document.getElementById('productNew'),
+    name: document.getElementById('productName'),
+    unit: document.getElementById('productUnit'),
+    unitPlural: document.getElementById('productUnitPlural'),
+    price: document.getElementById('productPrice'),
+    group: document.getElementById('productGroup'),
+    order: document.getElementById('productOrder'),
+    featured: document.getElementById('productFeatured')
+  };
+
+  // O formulário fica escondido: só aparece para criar um produto novo ou editar um existente.
+  function setProductFormOpen(open) {
+    productForm.form.hidden = !open;
+    productForm.openButton.hidden = open;
+    productForm.openButton.setAttribute('aria-expanded', String(open));
+  }
+
+  function resetProductForm() {
+    productsState.editingId = null;
+    productForm.form.reset();
+    productForm.order.value = '100';
+    productForm.save.textContent = 'Adicionar produto';
+    setProductFormOpen(false);
+  }
+
+  productForm.openButton.addEventListener('click', () => {
+    productsState.editingId = null;
+    productForm.form.reset();
+    productForm.order.value = '100';
+    productForm.save.textContent = 'Adicionar produto';
+    productForm.status.textContent = '';
+    productForm.listStatus.textContent = '';
+    setProductFormOpen(true);
+    productForm.name.focus();
+  });
+
+  function editProduct(product) {
+    productsState.editingId = product.id;
+    productForm.name.value = product.name;
+    productForm.unit.value = product.unit;
+    productForm.unitPlural.value = product.unitPlural;
+    productForm.price.value = product.defaultPrice === null ? '' : String(product.defaultPrice).replace('.', ',');
+    productForm.group.value = product.group;
+    productForm.order.value = String(product.sortOrder);
+    productForm.featured.checked = product.featured;
+    productForm.save.textContent = 'Salvar produto';
+    productForm.status.textContent = '';
+    productForm.listStatus.textContent = '';
+    setProductFormOpen(true);
+    productForm.form.scrollIntoView({ block: 'nearest' });
+    productForm.name.focus();
+  }
+
+  productForm.cancel.addEventListener('click', () => { resetProductForm(); productForm.status.textContent = ''; });
+
+  productForm.form.addEventListener('submit', async event => {
+    event.preventDefault();
+    // Preço com vírgula ("9,50", "1.234,56") ou com ponto decimal ("9.50").
+    const parseProductPrice = text => Number(text.includes(',') ? text.replace(/\./g, '').replace(',', '.') : text);
+    const priceText = productForm.price.value.trim().replace(/\s|R\$/g, '');
+    const name = productForm.name.value.trim();
+    const emptyField = [[productForm.name, 'o nome'], [productForm.unit, 'a unidade'], [productForm.unitPlural, 'a unidade no plural']].find(([field]) => !field.value.trim());
+    if (emptyField) {
+      salesStatusMessage(productForm.status, `Informe ${emptyField[1]} do produto.`);
+      emptyField[0].focus();
+      return;
+    }
+    const payload = {
+      name,
+      unit: productForm.unit.value,
+      unitPlural: productForm.unitPlural.value,
+      defaultPrice: priceText === '' ? null : parseProductPrice(priceText),
+      group: productForm.group.value,
+      sortOrder: Number(productForm.order.value),
+      featured: productForm.featured.checked
+    };
+    if (payload.defaultPrice !== null && !Number.isFinite(payload.defaultPrice)) {
+      salesStatusMessage(productForm.status, 'Informe um preço sugerido válido ou deixe em branco.');
+      return;
+    }
+    productForm.save.disabled = true;
+    productForm.status.style.color = '';
+    productForm.status.textContent = 'Salvando…';
+    try {
+      const editing = productsState.editingId;
+      await salesAdminRequest('POST', '', editing ? { action: 'updateProduct', id: editing, ...payload } : { action: 'createProduct', ...payload });
+      resetProductForm();
+      await loadProducts({ force: true });
+      salesStatusMessage(productForm.listStatus, editing ? 'Produto salvo.' : 'Produto adicionado. Ele já aparece no app de vendas.', true);
+    } catch (error) {
+      salesStatusMessage(productForm.status, error.message);
+    } finally {
+      productForm.save.disabled = false;
+    }
+  });
+
+  document.getElementById('productsBody').addEventListener('click', async event => {
+    const button = event.target.closest('[data-product-action]');
+    if (!button) return;
+    const product = productsState.list.find(entry => entry.id === button.dataset.productId);
+    if (!product) return;
+    const action = button.dataset.productAction;
+    if (action === 'edit') {
+      editProduct(product);
+      return;
+    }
+    if (action === 'delete' && !window.confirm(`Apagar o produto “${product.name}”? Só é possível se ele ainda não tem nenhuma venda.`)) return;
+    button.disabled = true;
+    productForm.listStatus.style.color = '';
+    try {
+      if (action === 'delete') await salesAdminRequest('POST', '', { action: 'deleteProduct', id: product.id });
+      else await salesAdminRequest('POST', '', { action: 'updateProduct', id: product.id, active: !product.active });
+      if (productsState.editingId === product.id) resetProductForm();
+      await loadProducts({ force: true });
+      salesStatusMessage(productForm.listStatus, action === 'delete' ? 'Produto apagado.' : product.active ? 'Produto desativado.' : 'Produto ativado.', true);
+    } catch (error) {
+      button.disabled = false;
+      salesStatusMessage(productForm.listStatus, error.message);
+    }
+  });
+
   function openSaleEditor(sale) {
     editingSaleId = sale.id;
     const field = salesApp.edit;
@@ -1658,13 +1928,14 @@
     field.seller.value = sale.sellerName;
     field.seller.readOnly = Boolean(sale.employeeId);
     field.address.value = sale.address;
-    field.iceQty.value = sale.iceQty || '';
-    field.iceUnit.value = sale.iceQty ? sale.iceUnit : '';
-    field.waterQty.value = sale.waterQty || '';
-    field.waterUnit.value = sale.waterQty ? sale.waterUnit : '';
+    field.items.replaceChildren();
+    const keep = new Set(sale.items.map(item => item.productId));
+    sale.items.forEach(item => addSaleItemRow(item, keep));
+    if (!sale.items.length) addSaleItemRow(null, keep);
     field.payment.value = sale.payment;
     field.notes.value = sale.notes || '';
     salesApp.editStatus.textContent = '';
+    salesApp.status.textContent = '';
     salesApp.editForm.hidden = false;
     salesApp.editForm.scrollIntoView({ block: 'nearest' });
     field.address.focus();
@@ -1677,6 +1948,12 @@
 
   async function runSaleAction(action, sale, button) {
     if (action === 'edit') {
+      try {
+        await loadProducts();
+      } catch (error) {
+        salesStatusMessage(salesApp.status, `Não foi possível carregar os produtos: ${error.message}`);
+        return;
+      }
       openSaleEditor(sale);
       return;
     }
@@ -1714,8 +1991,24 @@
     event.preventDefault();
     if (!editingSaleId) return;
     const field = salesApp.edit;
-    const iceQty = Number(field.iceQty.value || 0);
-    const waterQty = Number(field.waterQty.value || 0);
+    const items = [...field.items.querySelectorAll('.sale-item-row')].map(row => ({
+      productId: row.querySelector('select').value,
+      qty: Number(row.querySelector('.sale-item-qty').value),
+      unitPrice: Number(String(row.querySelector('.sale-item-price').value).replace(',', '.'))
+    }));
+    const itemRows = [...field.items.querySelectorAll('.sale-item-row')];
+    for (let index = 0; index < items.length; index += 1) {
+      const productLabel = itemRows[index].querySelector('select').selectedOptions[0].text;
+      const bad = !(Number.isInteger(items[index].qty) && items[index].qty >= 1 && items[index].qty <= 100000) ? ['.sale-item-qty', `Informe a quantidade de ${productLabel}.`]
+        : !(items[index].unitPrice > 0 && items[index].unitPrice <= 100000) ? ['.sale-item-price', `Informe o valor unitário de ${productLabel}.`]
+          : items.findIndex(other => other.productId === items[index].productId) !== index ? ['select', `${productLabel} aparece duas vezes. Some as quantidades.`]
+            : null;
+      if (bad) {
+        salesStatusMessage(salesApp.editStatus, bad[1]);
+        itemRows[index].querySelector(bad[0]).focus();
+        return;
+      }
+    }
     const submit = salesApp.editForm.querySelector('[type="submit"]');
     submit.disabled = true;
     salesApp.editStatus.style.color = '';
@@ -1727,10 +2020,7 @@
         saleDate: field.date.value,
         sellerName: field.seller.value,
         address: field.address.value,
-        iceQty,
-        iceUnit: iceQty > 0 ? Number(field.iceUnit.value) : 0,
-        waterQty,
-        waterUnit: waterQty > 0 ? Number(field.waterUnit.value) : 0,
+        items,
         payment: field.payment.value,
         notes: field.notes.value
       });

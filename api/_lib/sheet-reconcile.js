@@ -1,9 +1,10 @@
 // Reconciliação diária: compara as vendas do banco com as linhas que têm código na planilha de backup
 // e corrige o que estiver diferente. A planilha é só uma cópia do banco e nunca é editada à mão, então
 // quem sobrescreve é sempre o banco: linha ausente ou diferente é reenviada, linha com código que o
-// banco não conhece é removida. Código repetido na planilha também é só reenviado: o upsertMany do
-// Apps Script mantém uma linha e apaga as cópias. Linha SEM código (histórico anterior ao app) nunca é tocada.
+// banco não conhece é removida. Item repetido na planilha também é só reenviado: o upsertMany do
+// Apps Script reescreve as linhas da venda e apaga as sobras. Linha SEM código (histórico anterior ao app) nunca é tocada.
 const { chunk } = require('./sheet-outbox');
+const { NO_DETAIL } = require('./sales');
 
 // Linhas removidas de uma vez no máximo, como trava de segurança (planilha errada, banco vazio…).
 const MAX_ORPHAN_SHARE = 0.5;
@@ -13,21 +14,31 @@ const LOG_LIMIT = 200;
 const key = value => String(value ?? '').normalize('NFC').trim().toLocaleUpperCase('pt-BR');
 const count = value => (Number.isFinite(Number(value)) ? Number(value) : 0);
 
-// Os campos que a planilha devolve (address, iceQty, waterQty, seller) contra a venda do banco.
-function sameSale(sale, row) {
-  return key(sale.address) === key(row.address) &&
-    count(sale.ice_qty) === count(row.iceQty) &&
-    count(sale.water_qty) === count(row.waterQty) &&
-    key(sale.seller_name) === key(row.seller);
+// Itens como texto comparável: "produto|quantidade", em ordem. Venda sem itens é a linha "Sem detalhe".
+const itemKeys = items => items.map(item => `${key(item.product)}|${count(item.qty)}`).sort();
+
+function dbItems(sale) {
+  const items = (Array.isArray(sale.items) ? sale.items : []).map(item => ({ product: item.product ? item.product.name : '', qty: item.qty }));
+  return items.length ? items : [{ product: NO_DETAIL, qty: 0 }];
 }
 
-// dbSales: vendas que deveriam estar na planilha. sheetRows: linhas da planilha com código.
+// Os campos que a planilha devolve (address, seller e os itens) contra a venda do banco.
+// O produto é comparado pelo nome: renomear um produto reenvia as vendas dele, e a planilha se corrige.
+function sameSale(sale, row) {
+  const sheetItems = Array.isArray(row.items) ? row.items : [];
+  return key(sale.address) === key(row.address) &&
+    key(sale.seller_name) === key(row.seller) &&
+    itemKeys(dbItems(sale)).join(';') === itemKeys(sheetItems).join(';');
+}
+
+// dbSales: vendas que deveriam estar na planilha. sheetRows: uma entrada por venda na planilha (as linhas
+// dos itens já agrupadas pelo código); duplicate = o mesmo produto aparece duas vezes na venda.
 function diffSheet(dbSales, sheetRows) {
   const inSheet = new Map();
   const duplicated = [];
   sheetRows.forEach(row => {
-    if (inSheet.has(row.id)) duplicated.push(row);
-    else inSheet.set(row.id, row);
+    if (row.duplicate) duplicated.push(row);
+    if (!inSheet.has(row.id)) inSheet.set(row.id, row);
   });
   const dbById = new Map(dbSales.map(sale => [sale.id, sale]));
   const missing = [];
@@ -46,7 +57,7 @@ async function loadDbSales(client) {
   for (let from = 0; ; from += 1000) {
     const { data, error } = await client
       .from('sales')
-      .select('id, address, ice_qty, water_qty, seller_name')
+      .select('id, address, seller_name, items:sale_items(qty, product:products(name))')
       .neq('sheet_status', 'skipped')
       .order('id')
       .range(from, from + 999);
@@ -103,7 +114,7 @@ async function reconcile({ client, sheet }) {
   // Trava: se quase tudo na planilha é "desconhecido", provavelmente é a planilha errada.
   const tooMany = sheetRows.length >= MIN_ROWS_FOR_SHARE_GUARD && orphans.length / sheetRows.length > MAX_ORPHAN_SHARE;
   const removable = tooMany ? [] : orphans.filter(row => !pending.has(row.id));
-  removable.forEach(row => log('sobrando', row.id, { tab: row.tab || '' }));
+  removable.forEach(row => log('sobrando', row.id));
   if (tooMany) log('abortado', null, { orphans: orphans.length, rows: sheetRows.length });
 
   for (const part of chunk(resend, 500)) {
@@ -114,7 +125,7 @@ async function reconcile({ client, sheet }) {
     const { error } = await client.from('sheet_outbox').insert(part.map(row => ({
       sale_id: row.id,
       op: 'delete',
-      payload: { id: row.id, hintTab: row.tab || '', row: row.row || null }
+      payload: { id: row.id }
     })));
     if (error) throw error;
   }

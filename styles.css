@@ -1219,3 +1219,26 @@ label.button:focus-within { outline: 2px solid var(--marinho); outline-offset: 2
 .audit-entry-lines { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; font-size: .95rem; overflow-wrap: anywhere; }
 .audit-tag { display: inline-block; font-size: .74rem; font-weight: 700; padding: 1px 8px; border-radius: 999px; background: var(--gelo); color: var(--ink); }
 .audit-dialog .audit-list { max-height: 60vh; overflow-y: auto; }
+
+/* Produtos da venda (editor do painel) e cadastro de produtos */
+.sale-items-editor { border: 1px solid var(--line-soft); border-radius: 8px; padding: 10px 12px 12px; margin: 0; display: grid; gap: 8px; min-width: 0; }
+.sale-items-editor legend { font-size: 13px; font-weight: 600; padding: 0 4px; }
+.sale-item-row { display: grid; grid-template-columns: minmax(0, 2fr) 90px 120px auto auto; gap: 8px; align-items: center; margin-bottom: 6px; }
+.sale-item-row select, .sale-item-row input { width: 100%; min-width: 0; }
+.sale-item-total { font-variant-numeric: tabular-nums; text-align: right; min-width: 80px; }
+.sale-items-editor .button-quiet { justify-self: start; }
+.sales-products { display: grid; gap: 2px; font-size: 13px; }
+.sales-products span { white-space: nowrap; }
+.products-featured { display: flex; align-items: center; gap: 8px; align-self: end; }
+.products-featured input { width: auto; }
+.product-inactive td { color: var(--muted, #6b7280); }
+@media (max-width: 640px) {
+  .sale-item-row { grid-template-columns: 1fr 1fr; }
+  .sale-item-row select { grid-column: 1 / -1; }
+}
+.sale-item-row .sale-item-remove { min-height: 40px; }
+.sale-item-row .sale-item-remove:disabled { opacity: .45; cursor: not-allowed; }
+#productsBody .contract-edit-button { display: inline-flex; min-height: 36px; align-items: center; padding: 5px 10px; font-size: 13px; white-space: nowrap; }
+#productsBody .sales-actions-group { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.products-toolbar { display: flex; justify-content: flex-end; margin: 12px 0; }
+.products-form[hidden] { display: none; }

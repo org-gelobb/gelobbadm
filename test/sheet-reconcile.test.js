@@ -2,13 +2,13 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { diffSheet, reconcile } = require('../api/_lib/sheet-reconcile');
 
-const db = (id, extra = {}) => ({ id, address: `Rua ${id}`, ice_qty: 2, water_qty: 0, seller_name: 'Ana', ...extra });
-const onSheet = (id, extra = {}) => ({ id, tab: 'Entradas', address: `RUA ${id}`, iceQty: 2, waterQty: 0, seller: 'ANA', ...extra });
+const db = (id, extra = {}) => ({ id, address: `Rua ${id}`, seller_name: 'Ana', items: [{ qty: 2, product: { name: 'Gelo 5 kg' } }], ...extra });
+const onSheet = (id, extra = {}) => ({ id, address: `RUA ${id}`, seller: 'ANA', items: [{ product: 'GELO 5 KG', qty: 2 }], ...extra });
 
 test('ausente, diferente e sobrando', () => {
   const result = diffSheet(
     [db('a'), db('b'), db('c')],
-    [onSheet('a'), onSheet('b', { iceQty: 3 }), onSheet('z')]
+    [onSheet('a'), onSheet('b', { items: [{ product: 'Gelo 5 kg', qty: 3 }] }), onSheet('z')]
   );
   assert.deepEqual(result.missing, ['c']);
   assert.deepEqual(result.divergent, ['b']);
@@ -20,8 +20,8 @@ test('maiúsculas, acento e espaços não contam como diferença', () => {
   assert.deepEqual(result, { missing: [], divergent: [], orphans: [], duplicated: [] });
 });
 
-test('código repetido na planilha vira linha duplicada', () => {
-  const result = diffSheet([db('a')], [onSheet('a'), onSheet('a')]);
+test('item repetido na planilha vira linha duplicada', () => {
+  const result = diffSheet([db('a')], [onSheet('a', { duplicate: true })]);
   assert.equal(result.duplicated.length, 1);
 });
 
@@ -43,7 +43,7 @@ test('reconcile: reenvia o que falta, remove o que sobra e registra tudo', async
   const client = fakeClient({ sales: [db('a'), db('b'), db('c')], pending: ['c'] });
   const sheet = { async call(action) {
     assert.equal(action, 'listIds');
-    return { ok: true, legacyRows: 12, rows: [onSheet('a', { iceQty: 9 }), onSheet('z', { tab: 'SAÍDA - MAR26' })] };
+    return { ok: true, legacyRows: 12, rows: [onSheet('a', { items: [{ product: 'Gelo 5 kg', qty: 9 }] }), onSheet('z')] };
   } };
   const report = await reconcile({ client, sheet });
   // b ausente (reenvia); a diferente (reenvia); c ausente mas já está na fila (não duplica); z sobra (remove).
@@ -52,7 +52,7 @@ test('reconcile: reenvia o que falta, remove o que sobra e registra tudo', async
   assert.equal(report.legacyRows, 12);
   const queued = client.inserted.sheet_outbox;
   assert.deepEqual(queued.filter(row => row.op === 'upsert').map(row => row.sale_id).sort(), ['a', 'b']);
-  assert.deepEqual(queued.find(row => row.op === 'delete').payload, { id: 'z', hintTab: 'SAÍDA - MAR26', row: null });
+  assert.deepEqual(queued.find(row => row.op === 'delete').payload, { id: 'z' });
   assert.deepEqual(client.inserted.sheet_sync_log.map(row => row.kind).sort(), ['ausente', 'diferente', 'sobrando']);
 });
 
@@ -70,12 +70,31 @@ test('reconcile: Apps Script antigo sem listIds não é erro', async () => {
   assert.equal(report.reconcile, 'skipped');
 });
 
-test('reconcile: código repetido na planilha só reenvia a venda (o Apps Script mantém uma linha); nunca apaga', async () => {
+test('reconcile: item repetido na planilha só reenvia a venda (o Apps Script mantém uma linha); nunca apaga', async () => {
   const client = fakeClient({ sales: [db('a')] });
-  const sheet = { call: async () => ({ ok: true, rows: [onSheet('a'), onSheet('a')] }) };
+  const sheet = { call: async () => ({ ok: true, rows: [onSheet('a', { duplicate: true })] }) };
   const report = await reconcile({ client, sheet });
   assert.equal(report.removed, 0);
   assert.equal(report.resent, 1);
   assert.equal(client.inserted.sheet_outbox.some(row => row.op === 'delete'), false);
   assert.deepEqual(client.inserted.sheet_sync_log.map(row => row.kind), ['duplicada']);
+});
+
+test('venda com vários produtos: compara o conjunto (produto, quantidade)', () => {
+  const sale = db('a', { items: [{ qty: 1, product: { name: 'Gelo 5 kg' } }, { qty: 2, product: { name: 'Galão de água' } }] });
+  const same = onSheet('a', { items: [{ product: 'Galão de água', qty: 2 }, { product: 'Gelo 5 kg', qty: 1 }] });
+  assert.deepEqual(diffSheet([sale], [same]).divergent, []);
+  const missingItem = onSheet('a', { items: [{ product: 'Gelo 5 kg', qty: 1 }] });
+  assert.deepEqual(diffSheet([sale], [missingItem]).divergent, ['a']);
+});
+
+test('produto renomeado ou item trocado conta como diferença (a planilha é corrigida)', () => {
+  const renamed = onSheet('a', { items: [{ product: 'Gelo em saco', qty: 2 }] });
+  assert.deepEqual(diffSheet([db('a')], [renamed]).divergent, ['a']);
+});
+
+test('venda importada sem itens: a planilha tem a linha "Sem detalhe"', () => {
+  const sale = db('a', { items: [] });
+  const row = onSheet('a', { items: [{ product: 'Sem detalhe', qty: '' }] });
+  assert.deepEqual(diffSheet([sale], [row]).divergent, []);
 });

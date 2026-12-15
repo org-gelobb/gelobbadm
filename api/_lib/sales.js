@@ -29,7 +29,10 @@ function paymentText(value) {
   return code ? PAYMENTS[code] : String(value || '').trim().toLocaleUpperCase('pt-BR');
 }
 const SESSION_DAYS = 30;
-const SALE_COLUMNS = 'id, sale_date, employee_id, seller_name, address, ice_qty, ice_unit, water_qty, water_unit, payment, payment_text, notes, total_amount, source, import_batch_id, region, receipt, sheet_status, sheet_error, sheet_tab, created_at, updated_at';
+// Cabeçalho da venda mais os itens (sale_items) com o produto de cada um.
+const SALE_COLUMNS = 'id, sale_date, employee_id, seller_name, address, payment, payment_text, notes, total_amount, source, import_batch_id, region, receipt, sheet_status, sheet_error, created_at, updated_at, items:sale_items(product_id, qty, unit_price, product:products(key, name, unit, unit_plural, sort_order))';
+const PRODUCT_COLUMNS = 'id, key, name, unit, unit_plural, default_price, featured, product_group, sort_order, active, is_system';
+const MAX_SALE_ITEMS = 30;
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const isoDatePattern = /^(\d{4})-(\d{2})-(\d{2})$/;
 
@@ -161,46 +164,85 @@ function toQty(value) {
   return Number.isInteger(number) ? number : NaN;
 }
 
-// Valida os campos de uma venda. Devolve { sale } ou { error }.
-function parseSaleInput(body) {
+// Valida os campos de uma venda e a lista de itens (body.items: [{ productId, qty, unitPrice }]).
+// products: Map(id → produto) com todos os produtos (inclusive desativados). Produto desativado só é aceito
+// se estiver em keepIds (a venda já o tinha). Devolve { sale, items } ou { error }.
+function parseSaleInput(body, products, { keepIds = [] } = {}) {
   const address = typeof body.address === 'string' ? body.address.trim().replace(/\s+/g, ' ') : '';
-  const iceQty = toQty(body.iceQty ?? 0);
-  const waterQty = toQty(body.waterQty ?? 0);
-  const iceUnit = iceQty > 0 ? toMoney(body.iceUnit) : 0;
-  const waterUnit = waterQty > 0 ? toMoney(body.waterUnit) : 0;
   const notes = typeof body.notes === 'string' ? body.notes.trim().replace(/\s+/g, ' ') : '';
 
   if (!address || address.length > 200) return { error: 'Informe o endereço (até 200 caracteres).' };
   if (FORMULA_START.test(address)) return { error: 'O endereço não pode começar com =, +, - ou @.' };
-  if (!Number.isInteger(iceQty) || !Number.isInteger(waterQty) || iceQty < 0 || waterQty < 0 || iceQty > 100000 || waterQty > 100000) {
-    return { error: 'Informe quantidades válidas.' };
-  }
-  if (iceQty === 0 && waterQty === 0) return { error: 'Informe a quantidade de gelo ou de água.' };
-  if (iceQty > 0 && !(iceUnit > 0 && iceUnit <= 100000)) return { error: 'Informe o valor unitário do gelo.' };
-  if (waterQty > 0 && !(waterUnit > 0 && waterUnit <= 100000)) return { error: 'Informe o valor unitário da água.' };
   if (!Object.prototype.hasOwnProperty.call(PAYMENTS, body.payment)) return { error: 'Escolha a forma de pagamento.' };
   if (notes.length > 200) return { error: 'A observação pode ter até 200 caracteres.' };
   if (FORMULA_START.test(notes)) return { error: 'A observação não pode começar com =, +, - ou @.' };
   if (!isValidIsoDate(body.saleDate)) return { error: 'Informe uma data válida.' };
 
+  const raw = Array.isArray(body.items) ? body.items : [];
+  if (!raw.length) return { error: 'Informe ao menos um produto.' };
+  if (raw.length > MAX_SALE_ITEMS) return { error: `Uma venda pode ter até ${MAX_SALE_ITEMS} produtos.` };
+  const items = [];
+  const seen = new Set();
+  for (const entry of raw) {
+    const productId = entry && typeof entry.productId === 'string' ? entry.productId : '';
+    const product = uuidPattern.test(productId) && products ? products.get(productId) : null;
+    if (!product) return { error: 'Produto não encontrado. Atualize a página.' };
+    if (!product.active && !keepIds.includes(productId)) return { error: `${product.name} está desativado.` };
+    if (seen.has(productId)) return { error: `${product.name} aparece duas vezes. Some as quantidades.` };
+    seen.add(productId);
+    const qty = toQty(entry.qty);
+    const unitPrice = toMoney(entry.unitPrice);
+    if (!Number.isInteger(qty) || qty < 1 || qty > 100000) return { error: `Informe a quantidade de ${product.name}.` };
+    if (!(unitPrice > 0 && unitPrice <= 100000)) return { error: `Informe o valor unitário de ${product.name}.` };
+    items.push({ productId, qty, unitPrice });
+  }
+
   return {
-    sale: {
-      sale_date: body.saleDate,
-      address,
-      ice_qty: iceQty,
-      ice_unit: iceUnit,
-      water_qty: waterQty,
-      water_unit: waterUnit,
-      payment: body.payment,
-      notes
-    }
+    sale: { sale_date: body.saleDate, address, payment: body.payment, notes },
+    items
   };
 }
 
-// Venda importada pode trazer o valor total do arquivo (total_amount), que vale mais que quantidade x unitário.
+function saleItems(sale) {
+  return Array.isArray(sale.items) ? sale.items : [];
+}
+
+// Venda importada pode trazer o valor total do arquivo (total_amount), que vale mais que a soma dos itens.
 function saleTotal(sale) {
   if (sale.total_amount !== null && sale.total_amount !== undefined) return Math.round(Number(sale.total_amount) * 100) / 100;
-  return Math.round((Number(sale.ice_qty) * Number(sale.ice_unit) + Number(sale.water_qty) * Number(sale.water_unit)) * 100) / 100;
+  return Math.round(saleItems(sale).reduce((sum, item) => sum + Number(item.qty) * Number(item.unit_price), 0) * 100) / 100;
+}
+
+// ---------- Produtos ----------
+function publicProduct(product) {
+  return {
+    id: product.id,
+    key: product.key,
+    name: product.name,
+    unit: product.unit,
+    unitPlural: product.unit_plural,
+    defaultPrice: product.default_price === null || product.default_price === undefined ? null : Number(product.default_price),
+    featured: Boolean(product.featured),
+    group: product.product_group || '',
+    sortOrder: Number(product.sort_order) || 0,
+    active: Boolean(product.active),
+    isSystem: Boolean(product.is_system)
+  };
+}
+
+// Todos os produtos (também os desativados, que continuam valendo no histórico): Map(id → produto).
+async function loadProducts(client) {
+  const { data, error } = await client.from('products').select(PRODUCT_COLUMNS).order('sort_order').order('name').limit(2000);
+  if (error) throw error;
+  return new Map(data.map(product => [product.id, product]));
+}
+
+// Grava vendas novas, cada uma com os seus itens, numa só transação (função insert_sales do banco).
+// rows: [{ sale: {...}, items: [{ productId, qty, unitPrice }] }]. Devolve [{ id, duplicate }].
+async function insertSales(client, rows) {
+  const { data, error } = await client.rpc('insert_sales', { p_rows: rows });
+  if (error) throw error;
+  return data;
 }
 
 // ---------- Fechamento do dia (tabela sales_closings) ----------
@@ -253,47 +295,28 @@ function missingTable(error) {
   return Boolean(error && (error.code === '42P01' || error.code === 'PGRST205'));
 }
 
-// Linha no formato da planilha "SAÍDA": colunas B a K (a data, coluna A, vai separada).
-function sheetRow(sale) {
-  const iceQty = Number(sale.ice_qty);
-  const waterQty = Number(sale.water_qty);
-  const iceUnit = Number(sale.ice_unit);
-  const waterUnit = Number(sale.water_unit);
-  // Venda importada só com o valor total: o total vai na coluna do gelo, sem quantidade nem unitário.
-  const totalOnly = iceQty === 0 && waterQty === 0 && Number(sale.total_amount) > 0;
-  return [
-    sale.address.toLocaleUpperCase('pt-BR'),
-    iceQty > 0 ? iceQty : '-',
-    totalOnly ? Number(sale.total_amount) : iceQty > 0 ? Math.round(iceQty * iceUnit * 100) / 100 : 0,
-    iceQty > 0 ? iceUnit : 0,
-    sale.notes ? sale.notes.toLocaleUpperCase('pt-BR') : '-',
-    waterQty > 0 ? waterQty : '-',
-    waterQty > 0 ? Math.round(waterQty * waterUnit * 100) / 100 : 0,
-    waterQty > 0 ? waterUnit : 0,
-    sale.seller_name.toLocaleUpperCase('pt-BR'),
-    sale.payment === 'outro' && sale.payment_text ? paymentText(sale.payment_text) : paymentText(sale.payment)
-  ];
-}
+// Linhas da venda para a aba "Vendas" da planilha: uma por item, com os dados da venda repetidos em todas.
+// Colunas (a data, coluna A, vai separada): endereço, produto, quantidade, valor unitário, total do item,
+// pagamento, responsável pela entrega, observação. Venda sem itens (importada só com o valor total) vira
+// uma linha "Sem detalhe" com o total.
+const NO_DETAIL = 'Sem detalhe';
 
-// Campos separados, para abas com outro layout (ex.: tabela "Entradas").
-function sheetFields(sale) {
-  // Venda importada: a hora do cadastro não existe no arquivo, então fica meio-dia.
-  const time = sale.created_at && sale.source !== 'import'
-    ? new Intl.DateTimeFormat('en-GB', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }).format(new Date(sale.created_at))
-    : '12:00:00';
-  return {
-    time,
-    address: sale.address,
-    iceQty: Number(sale.ice_qty),
-    iceUnit: Number(sale.ice_unit),
-    waterQty: Number(sale.water_qty),
-    waterUnit: Number(sale.water_unit),
-    // Só preenchido quando a venda tem quantidade zero e valor total (importada).
-    totalOnly: Number(sale.ice_qty) === 0 && Number(sale.water_qty) === 0 && Number(sale.total_amount) > 0 ? Number(sale.total_amount) : 0,
-    seller: sale.seller_name,
-    payment: sale.payment === 'outro' && sale.payment_text ? paymentText(sale.payment_text) : paymentText(sale.payment),
-    notes: sale.notes || ''
-  };
+function sheetRows(sale) {
+  const payment = sale.payment === 'outro' && sale.payment_text ? paymentText(sale.payment_text) : paymentText(sale.payment);
+  const common = [payment, sale.seller_name, sale.notes || ''];
+  const items = saleItems(sale).slice().sort((a, b) => {
+    const order = Number(a.product && a.product.sort_order) - Number(b.product && b.product.sort_order);
+    return order || String(a.product && a.product.name).localeCompare(String(b.product && b.product.name), 'pt-BR');
+  });
+  if (!items.length) return [[sale.address, NO_DETAIL, '', '', saleTotal(sale), ...common]];
+  return items.map(item => [
+    sale.address,
+    item.product ? item.product.name : '',
+    Number(item.qty),
+    Number(item.unit_price),
+    Math.round(Number(item.qty) * Number(item.unit_price) * 100) / 100,
+    ...common
+  ]);
 }
 
 // ---------- Planilha (Google Apps Script) ----------
@@ -331,23 +354,32 @@ async function callSheet(action, payload = {}, { timeoutMs = 25000 } = {}) {
 }
 
 function publicSale(sale) {
+  const items = saleItems(sale).slice().sort((a, b) => {
+    const order = Number(a.product && a.product.sort_order) - Number(b.product && b.product.sort_order);
+    return order || String(a.product && a.product.name).localeCompare(String(b.product && b.product.name), 'pt-BR');
+  }).map(item => ({
+    productId: item.product_id,
+    key: item.product ? item.product.key : '',
+    name: item.product ? item.product.name : '',
+    unit: item.product ? item.product.unit : '',
+    unitPlural: item.product ? item.product.unit_plural : '',
+    qty: Number(item.qty),
+    unitPrice: Number(item.unit_price),
+    total: Math.round(Number(item.qty) * Number(item.unit_price) * 100) / 100
+  }));
   return {
     id: sale.id,
     saleDate: sale.sale_date,
     employeeId: sale.employee_id,
     sellerName: sale.seller_name,
     address: sale.address,
-    iceQty: Number(sale.ice_qty),
-    iceUnit: Number(sale.ice_unit),
-    waterQty: Number(sale.water_qty),
-    waterUnit: Number(sale.water_unit),
+    items,
     payment: sale.payment,
     notes: sale.notes,
     total: saleTotal(sale),
     source: sale.source || 'app',
     sheetStatus: sale.sheet_status,
     sheetError: sale.sheet_error,
-    sheetTab: sale.sheet_tab,
     createdAt: sale.created_at
   };
 }
@@ -434,6 +466,9 @@ module.exports = {
   paymentCode,
   paymentText,
   SALE_COLUMNS,
+  PRODUCT_COLUMNS,
+  MAX_SALE_ITEMS,
+  NO_DETAIL,
   PublicError,
   uuidPattern,
   sendError,
@@ -450,13 +485,17 @@ module.exports = {
   isValidIsoDate,
   addDays,
   parseSaleInput,
+  FORMULA_START,
   saleTotal,
+  saleItems,
+  publicProduct,
+  loadProducts,
+  insertSales,
   CLOSING_COLUMNS,
   summarizeDay,
   publicClosing,
   missingTable,
-  sheetRow,
-  sheetFields,
+  sheetRows,
   sheetConfigured,
   callSheet,
   publicSale,

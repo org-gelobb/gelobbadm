@@ -2,15 +2,18 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { runOutbox, failureUpdate, backoffMinutes, MAX_ATTEMPTS } = require('../api/_lib/sheet-outbox');
 
+const gelo = { key: 'gelo-5kg', name: 'Gelo 5 kg', unit: 'saco', unit_plural: 'sacos', sort_order: 10 };
+const agua = { key: 'galao-20l', name: 'Galão de água', unit: 'galão', unit_plural: 'galões', sort_order: 20 };
 const sale = (id, extra = {}) => ({
-  id, sale_date: '2026-03-10', employee_id: null, seller_name: 'Ana', address: `Rua ${id}`, ice_qty: 2, ice_unit: 10,
-  water_qty: 0, water_unit: 0, payment: 'pix', payment_text: null, notes: '', total_amount: null, sheet_tab: null,
+  id, sale_date: '2026-03-10', employee_id: null, seller_name: 'Ana', address: `Rua ${id}`,
+  items: [{ product_id: 'p1', qty: 2, unit_price: 10, product: gelo }],
+  payment: 'pix', payment_text: null, notes: '', total_amount: null,
   created_at: '2026-03-10T15:00:00Z', ...extra
 });
 
 // Banco de mentira: guarda a fila na memória e anota o que o worker fez.
 function fakeStore({ items, sales }) {
-  const state = { queue: items.map(item => ({ attempts: 0, payload: {}, ...item })), sent: [], failed: [], released: [], tabs: new Map(), claims: 0 };
+  const state = { queue: items.map(item => ({ attempts: 0, payload: {}, ...item })), sent: [], failed: [], released: [], synced: [], claims: 0 };
   return {
     state,
     async claim(limit) {
@@ -20,7 +23,7 @@ function fakeStore({ items, sales }) {
       return batch;
     },
     async loadSales(ids) { return sales.filter(entry => ids.includes(entry.id)); },
-    async markSent(list, tabs) { list.forEach(item => { item.status = 'sent'; state.sent.push(item.id); }); tabs.forEach((tab, id) => state.tabs.set(id, tab)); },
+    async markSent(list, syncSales) { list.forEach(item => { item.status = 'sent'; state.sent.push(item.id); if (syncSales) state.synced.push(item.sale_id); }); },
     async markFailed(item, update) { Object.assign(item, update); state.failed.push({ id: item.id, update }); },
     async release(list) { list.forEach(item => { item.status = 'pending'; state.released.push(item.id); }); }
   };
@@ -29,13 +32,13 @@ function fakeStore({ items, sales }) {
 const okSheet = calls => ({
   async call(action, payload) {
     calls.push({ action, payload });
-    if (action === 'upsertMany') return { ok: true, results: payload.sales.map(entry => ({ id: entry.id, ok: true, tab: 'Entradas' })) };
+    if (action === 'upsertMany') return { ok: true, results: payload.sales.map(entry => ({ id: entry.id, ok: true })) };
     if (action === 'deleteMany') return { ok: true, results: payload.items.map(entry => ({ id: entry.id, ok: true })) };
     throw new Error('ação inesperada');
   }
 });
 
-test('envia upserts em lote, registra a aba e marca como enviado', async () => {
+test('envia upserts em lote e marca como enviado e sincronizado', async () => {
   const store = fakeStore({
     items: [{ id: 1, sale_id: 'a', op: 'upsert', status: 'pending' }, { id: 2, sale_id: 'b', op: 'upsert', status: 'pending' }],
     sales: [sale('a'), sale('b')]
@@ -45,19 +48,46 @@ test('envia upserts em lote, registra a aba e marca como enviado', async () => {
   assert.deepEqual(result, { claimed: 2, sent: 2, failed: 0, dead: 0 });
   assert.equal(calls.length, 1, 'uma chamada só para as duas vendas');
   assert.equal(calls[0].action, 'upsertMany');
-  assert.equal(calls[0].payload.sales[0].row.length, 10);
-  assert.equal(store.state.tabs.get('a'), 'Entradas');
+  assert.equal(calls[0].payload.sales[0].rows.length, 1, 'uma linha por item');
+  assert.equal(calls[0].payload.sales[0].rows[0].length, 8);
+  assert.deepEqual(store.state.synced.sort(), ['a', 'b']);
 });
 
-test('exclusão vai em lote com id e aba', async () => {
+test('venda com vários itens vira uma linha por item, com os dados da venda repetidos', async () => {
   const store = fakeStore({
-    items: [{ id: 7, sale_id: 'x', op: 'delete', status: 'pending', payload: { id: 'x', hintTab: 'Entradas' } }],
+    items: [{ id: 1, sale_id: 'a', op: 'upsert', status: 'pending' }],
+    sales: [sale('a', { notes: 'portaria', items: [
+      { product_id: 'p2', qty: 1, unit_price: 15, product: agua },
+      { product_id: 'p1', qty: 2, unit_price: 8, product: gelo }
+    ] })]
+  });
+  const calls = [];
+  await runOutbox({ store, sheet: okSheet(calls) });
+  assert.deepEqual(calls[0].payload.sales[0].rows, [
+    ['Rua a', 'Gelo 5 kg', 2, 8, 16, 'PIX', 'Ana', 'portaria'],
+    ['Rua a', 'Galão de água', 1, 15, 15, 'PIX', 'Ana', 'portaria']
+  ]);
+});
+
+test('venda importada só com o total vira a linha "Sem detalhe"', async () => {
+  const store = fakeStore({
+    items: [{ id: 1, sale_id: 'a', op: 'upsert', status: 'pending' }],
+    sales: [sale('a', { items: [], total_amount: 55 })]
+  });
+  const calls = [];
+  await runOutbox({ store, sheet: okSheet(calls) });
+  assert.deepEqual(calls[0].payload.sales[0].rows, [['Rua a', 'Sem detalhe', '', '', 55, 'PIX', 'Ana', '']]);
+});
+
+test('exclusão vai em lote só com o código da venda', async () => {
+  const store = fakeStore({
+    items: [{ id: 7, sale_id: 'x', op: 'delete', status: 'pending', payload: { id: 'x' } }],
     sales: []
   });
   const calls = [];
   const result = await runOutbox({ store, sheet: okSheet(calls) });
   assert.equal(result.sent, 1);
-  assert.deepEqual(calls[0], { action: 'deleteMany', payload: { items: [{ id: 'x', hintTab: 'Entradas' }] } });
+  assert.deepEqual(calls[0], { action: 'deleteMany', payload: { items: [{ id: 'x' }] } });
 });
 
 test('venda excluída antes do envio: o upsert é dado como enviado e não vai para a planilha', async () => {
@@ -91,7 +121,7 @@ test('erro de uma venda do lote não derruba as outras', async () => {
     sales: [sale('a'), sale('b')]
   });
   const sheet = { async call(action, payload) {
-    return { ok: true, results: [{ id: 'a', ok: true, tab: 'Entradas' }, { id: 'b', ok: false, error: 'Dados da venda incompletos.' }] };
+    return { ok: true, results: [{ id: 'a', ok: true }, { id: 'b', ok: false, error: 'Dados da venda incompletos.' }] };
   } };
   const result = await runOutbox({ store, sheet });
   assert.equal(result.sent, 1);
@@ -99,25 +129,8 @@ test('erro de uma venda do lote não derruba as outras', async () => {
   assert.deepEqual(store.state.sent, [1]);
 });
 
-test('Apps Script antigo (sem upsertMany): cai para um upsert por venda', async () => {
-  const store = fakeStore({
-    items: [{ id: 1, sale_id: 'a', op: 'upsert', status: 'pending' }, { id: 2, sale_id: 'b', op: 'delete', status: 'pending', payload: { id: 'b', hintTab: '' } }],
-    sales: [sale('a')]
-  });
-  const calls = [];
-  const sheet = { async call(action, payload) {
-    calls.push(action);
-    if (action.endsWith('Many')) throw new Error('Ação desconhecida.');
-    return { ok: true, tab: 'SAÍDA - MAR26' };
-  } };
-  const result = await runOutbox({ store, sheet });
-  assert.equal(result.sent, 2);
-  assert.deepEqual(calls.sort(), ['delete', 'deleteMany', 'upsert', 'upsertMany']);
-  assert.equal(store.state.tabs.get('a'), 'SAÍDA - MAR26');
-});
-
 test('acabou o tempo no meio: o que não deu para enviar volta para a fila sem gastar tentativa', async () => {
-  const deletes = Array.from({ length: 10 }, (_, index) => ({ id: index + 1, sale_id: `d${index}`, op: 'delete', status: 'pending', payload: { id: `d${index}`, hintTab: '' } }));
+  const deletes = Array.from({ length: 10 }, (_, index) => ({ id: index + 1, sale_id: `d${index}`, op: 'delete', status: 'pending', payload: { id: `d${index}` } }));
   const upserts = Array.from({ length: 10 }, (_, index) => ({ id: index + 100, sale_id: `u${index}`, op: 'upsert', status: 'pending' }));
   const store = fakeStore({ items: [...deletes, ...upserts], sales: upserts.map(item => sale(item.sale_id)) });
   let clock = 0;

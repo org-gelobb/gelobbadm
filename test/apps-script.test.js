@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 class FakeSheet {
-  constructor(name, id) { this.name = name; this.id = id; this.cells = []; this.hidden = []; }
+  constructor(name, id) { this.name = name; this.id = id; this.cells = []; this.hidden = []; this.frozen = 0; this.formats = []; }
   getName() { return this.name; }
   getSheetId() { return this.id; }
   getLastRow() {
@@ -13,6 +13,7 @@ class FakeSheet {
     return 0;
   }
   hideColumns(column) { this.hidden.push(column); }
+  setFrozenRows(rows) { this.frozen = rows; }
   deleteRow(row) { this.cells.splice(row - 1, 1); }
   getRange(row, column, rows = 1, columns = 1) {
     const sheet = this;
@@ -28,15 +29,18 @@ class FakeSheet {
       getValues: read,
       getValue: () => read()[0][0],
       setValues: write,
-      setValue: value => write([[value]])
+      setValue: value => write([[value]]),
+      setNumberFormat: format => { sheet.formats.push([row, column, rows, columns, format]); },
+      setFontWeight() {}
     };
   }
 }
 
-function load(sheets) {
+function load(sheets = []) {
   const ss = {
     getSheetByName: name => sheets.find(sheet => sheet.name === name) || null,
     getSheets: () => sheets,
+    insertSheet: name => { const sheet = new FakeSheet(name, sheets.length + 1); sheets.push(sheet); return sheet; },
     getSpreadsheetTimeZone: () => 'America/Sao_Paulo',
     getName: () => 'Vendas 2026',
     getUrl: () => 'https://docs.google.com/spreadsheets/d/x'
@@ -45,120 +49,163 @@ function load(sheets) {
   const globals = {
     SpreadsheetApp: {}, LockService: {}, PropertiesService: {}, ContentService: {}, Logger: { log() {} }, Session: {},
     Utilities: {
-      parseDate: text => new Date(`${text.replace(' ', 'T')}-03:00`),
+      parseDate: text => new Date(`${text}T12:00:00-03:00`),
       formatDate: date => date.toISOString().slice(0, 10)
     }
   };
-  const fns = new Function(...Object.keys(globals), `${source}\nreturn { upsertMany, deleteMany, listSaleIds, upsertSale, tableRowValues };`)(...Object.values(globals));
-  return { ss, ...fns };
+  const fns = new Function(...Object.keys(globals), `${source}\nreturn { upsertMany, deleteMany, listSaleIds };`)(...Object.values(globals));
+  return { ss, sheets, ...fns };
 }
 
-const HEADER = ['Data', 'Endereço', 'Gelo qtd', 'Gelo unit.', 'Gelo total', 'Água qtd', 'Água unit.', 'Água total', 'Resp. Entrega', 'Forma de pagamento', 'Observação'];
 const ID_A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const ID_B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const ID_C = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 
-const sale = (id, extra = {}, fields = {}) => ({
-  id, date: '2026-03-10', hintTab: '', row: new Array(10).fill(''),
-  fields: { time: '10:00:00', address: `Rua ${id.slice(0, 1)}`, iceQty: 2, iceUnit: 10, waterQty: 0, waterUnit: 0, totalOnly: 0, seller: 'Ana', payment: 'PIX', notes: '', ...fields },
-  ...extra
+// Linha do servidor: endereço, produto, qtd, unit., total, pagamento, responsável, observação.
+const line = (address, product, qty, unit, extra = []) => [address, product, qty, unit, qty * unit, 'PIX', 'Ana', '', ...extra].slice(0, 8);
+const sale = (id, rows, extra = {}) => ({ id, date: '2026-03-10', rows: rows || [line(`Rua ${id.slice(0, 1)}`, 'Gelo 5 kg', 2, 10)], ...extra });
+const column = (sheet, index) => sheet.cells.slice(1).map(row => row[index]);
+
+test('a aba "Vendas" é criada na primeira venda, com cabeçalho e código oculto', () => {
+  const { ss, sheets, upsertMany } = load();
+  assert.equal(sheets.length, 0);
+  const result = upsertMany(ss, [sale(ID_A)]);
+  assert.deepEqual(result.results, [{ id: ID_A, ok: true }]);
+  const table = ss.getSheetByName('Vendas');
+  assert.deepEqual(table.cells[0], ['Data', 'Endereço', 'Produto', 'Qtd', 'Unit.', 'Total', 'Pagamento', 'Resp. entrega', 'Observação', 'ID da venda']);
+  assert.deepEqual(table.hidden, [10]);
+  assert.equal(table.frozen, 1);
+  assert.equal(table.cells[1][9], ID_A);
+  assert.equal(table.cells[1][5], 20, 'total do item = 2 x 10');
 });
 
-function entradas() {
-  const table = new FakeSheet('Entradas', 1);
-  table.cells[0] = [...HEADER];
-  return table;
-}
-
-test('upsertMany grava várias vendas de uma vez, no fim da aba, com o código na coluna L', () => {
-  const table = entradas();
-  const { ss, upsertMany } = load([table]);
-  const result = upsertMany(ss, [sale(ID_A), sale(ID_B, {}, { waterQty: 3, waterUnit: 5 })]);
-  assert.deepEqual(result.results.map(r => [r.id, r.ok, r.row]), [[ID_A, true, 2], [ID_B, true, 3]]);
-  assert.equal(table.cells[1][11], ID_A);
-  assert.equal(table.cells[2][11], ID_B);
-  assert.equal(table.cells[1][4], 20, 'gelo total = 2 x 10');
-  assert.equal(table.cells[2][7], 15, 'água total = 3 x 5');
-  assert.equal(table.cells[0][11], 'ID app de vendas');
-  assert.deepEqual(table.hidden, [12]);
-});
-
-test('upsertMany sobrescreve a linha da venda que já existe, sem duplicar', () => {
-  const table = entradas();
-  const { ss, upsertMany } = load([table]);
-  upsertMany(ss, [sale(ID_A)]);
-  const second = upsertMany(ss, [sale(ID_A, {}, { address: 'Rua Nova', iceQty: 5, iceUnit: 10 }), sale(ID_C)]);
-  assert.deepEqual(second.results.map(r => r.row), [2, 3]);
+test('venda com 2 itens vira 2 linhas com o mesmo código e os dados da venda repetidos', () => {
+  const { ss, upsertMany } = load();
+  upsertMany(ss, [sale(ID_A, [line('Rua A', 'Gelo 5 kg', 1, 8), line('Rua A', 'Galão de água', 1, 15)])]);
+  const table = ss.getSheetByName('Vendas');
   assert.equal(table.getLastRow(), 3);
-  assert.equal(table.cells[1][1], 'Rua Nova');
-  assert.equal(table.cells[1][4], 50);
+  assert.deepEqual(column(table, 9), [ID_A, ID_A]);
+  assert.deepEqual(column(table, 2), ['Gelo 5 kg', 'Galão de água']);
+  assert.deepEqual(column(table, 1), ['Rua A', 'Rua A']);
+  assert.deepEqual(column(table, 7), ['Ana', 'Ana']);
 });
 
-test('venda importada só com valor total leva o total na coluna do gelo', () => {
-  const table = entradas();
-  const { ss, upsertMany } = load([table]);
-  upsertMany(ss, [sale(ID_A, {}, { iceQty: 0, iceUnit: 0, totalOnly: 80 })]);
-  assert.equal(table.cells[1][2], '');
-  assert.equal(table.cells[1][4], 80);
+test('reenviar a venda com a mesma quantidade de itens sobrescreve as linhas no lugar', () => {
+  const { ss, upsertMany } = load();
+  upsertMany(ss, [sale(ID_A, [line('Rua A', 'Gelo 5 kg', 1, 8), line('Rua A', 'Galão de água', 1, 15)]), sale(ID_B)]);
+  upsertMany(ss, [sale(ID_A, [line('Rua Nova', 'Gelo 5 kg', 5, 8), line('Rua Nova', 'Galão de água', 1, 15)])]);
+  const table = ss.getSheetByName('Vendas');
+  assert.equal(table.getLastRow(), 4, 'não duplica');
+  assert.deepEqual(column(table, 1), ['Rua Nova', 'Rua Nova', 'Rua b']);
+  assert.equal(table.cells[1][5], 40);
+});
+
+test('mudar a quantidade de itens troca as linhas da venda: item incluído, depois removido', () => {
+  const { ss, upsertMany } = load();
+  upsertMany(ss, [sale(ID_A), sale(ID_B)]);
+  const table = ss.getSheetByName('Vendas');
+  upsertMany(ss, [sale(ID_A, [line('Rua a', 'Gelo 5 kg', 2, 10), line('Rua a', 'Cerveja lata', 6, 5)])]);
+  assert.equal(table.getLastRow(), 4);
+  assert.deepEqual(column(table, 9).sort(), [ID_A, ID_A, ID_B].sort());
+  assert.deepEqual(column(table, 2).filter(Boolean).sort(), ['Cerveja lata', 'Gelo 5 kg', 'Gelo 5 kg']);
+  upsertMany(ss, [sale(ID_A, [line('Rua a', 'Cerveja lata', 6, 5)])]);
+  assert.equal(table.getLastRow(), 3);
+  assert.deepEqual(column(table, 9).sort(), [ID_A, ID_B].sort());
+});
+
+test('mudar a data para outro mês não duplica nem cria aba: as mesmas linhas são regravadas', () => {
+  const { ss, sheets, upsertMany } = load();
+  upsertMany(ss, [sale(ID_A, null, { date: '2026-03-10' })]);
+  upsertMany(ss, [sale(ID_A, null, { date: '2026-04-02' })]);
+  const table = ss.getSheetByName('Vendas');
+  assert.equal(sheets.length, 1, 'uma aba só');
+  assert.equal(table.getLastRow(), 2);
+  assert.equal(table.cells[1][0].toISOString().slice(0, 10), '2026-04-02');
+});
+
+test('venda sem itens ("Sem detalhe") é uma linha com o total', () => {
+  const { ss, upsertMany } = load();
+  upsertMany(ss, [sale(ID_A, [['Rua A', 'Sem detalhe', '', '', 80, 'PIX', 'Ana', '']])]);
+  const table = ss.getSheetByName('Vendas');
+  assert.equal(table.cells[1][2], 'Sem detalhe');
+  assert.equal(table.cells[1][5], 80);
 });
 
 test('uma venda inválida não derruba as outras', () => {
-  const table = entradas();
-  const { ss, upsertMany } = load([table]);
+  const { ss, upsertMany } = load();
   const result = upsertMany(ss, [{ id: 'x' }, sale(ID_A)]);
   assert.equal(result.results[0].ok, false);
   assert.equal(result.results[1].ok, true);
-  assert.equal(table.getLastRow(), 2);
+  assert.equal(ss.getSheetByName('Vendas').getLastRow(), 2);
 });
 
 test('texto que parece fórmula entra como texto', () => {
-  const table = entradas();
-  const { ss, upsertMany } = load([table]);
-  upsertMany(ss, [sale(ID_A, {}, { address: '=HYPERLINK("x")' })]);
-  assert.equal(table.cells[1][1], "'=HYPERLINK(\"x\")");
+  const { ss, upsertMany } = load();
+  upsertMany(ss, [sale(ID_A, [line('=HYPERLINK("x")', 'Gelo 5 kg', 1, 8)])]);
+  assert.equal(ss.getSheetByName('Vendas').cells[1][1], "'=HYPERLINK(\"x\")");
 });
 
-test('deleteMany apaga as linhas de baixo para cima e diz o que não achou', () => {
-  const table = entradas();
-  const { ss, upsertMany, deleteMany } = load([table]);
-  upsertMany(ss, [sale(ID_A), sale(ID_B), sale(ID_C)]);
-  const result = deleteMany(ss, [{ id: ID_A, hintTab: 'Entradas' }, { id: ID_C }, { id: 'bbbbbbbb-0000-4000-8000-000000000000' }]);
+test('deleteMany apaga todas as linhas da venda e diz o que não achou', () => {
+  const { ss, upsertMany, deleteMany } = load();
+  upsertMany(ss, [sale(ID_A, [line('Rua A', 'Gelo 5 kg', 1, 8), line('Rua A', 'Galão de água', 1, 15)]), sale(ID_B), sale(ID_C)]);
+  const result = deleteMany(ss, [{ id: ID_A }, { id: ID_C }, { id: 'bbbbbbbb-0000-4000-8000-000000000000' }]);
   assert.deepEqual(result.results.map(r => [r.ok, r.notFound]).sort(), [[true, false], [true, false], [true, true]].sort());
+  const table = ss.getSheetByName('Vendas');
   assert.equal(table.getLastRow(), 2);
-  assert.equal(table.cells[1][11], ID_B, 'só a venda B sobrou');
+  assert.equal(table.cells[1][9], ID_B, 'só a venda B sobrou');
 });
 
-test('listSaleIds devolve as linhas com código e só conta as sem código (histórico)', () => {
-  const table = entradas();
-  table.cells[1] = [new Date(), 'Rua do histórico', 3, 10, 30, '', '', '', 'Zé', 'PIX', ''];
-  const { ss, upsertMany, listSaleIds } = load([table]);
-  upsertMany(ss, [sale(ID_A, {}, { waterQty: 1, waterUnit: 5 })]);
+test('deleteMany sem a aba "Vendas" não falha', () => {
+  const { ss, deleteMany } = load();
+  assert.deepEqual(deleteMany(ss, [{ id: ID_A }]).results, [{ id: ID_A, ok: true, notFound: true }]);
+});
+
+test('listSaleIds agrupa as linhas por venda e só conta as sem código (histórico)', () => {
+  const { ss, upsertMany, listSaleIds } = load();
+  upsertMany(ss, [sale(ID_A, [line('Rua A', 'Gelo 5 kg', 2, 10), line('Rua A', 'Galão de água', 1, 5)])]);
+  const table = ss.getSheetByName('Vendas');
+  table.cells.push([new Date(), 'Rua do histórico', 'Gelo 5 kg', 3, 10, 30, 'PIX', 'Zé', '', '']);
   const listing = listSaleIds(ss);
   assert.equal(listing.legacyRows, 1);
-  assert.equal(listing.rows.length, 1);
-  assert.deepEqual(listing.rows[0], { id: ID_A, tab: 'Entradas', address: 'Rua a', iceQty: 2, waterQty: 1, seller: 'Ana' });
+  assert.deepEqual(listing.rows, [{
+    id: ID_A, address: 'Rua A', seller: 'Ana', duplicate: false,
+    items: [{ product: 'Gelo 5 kg', qty: 2 }, { product: 'Galão de água', qty: 1 }]
+  }]);
 });
 
-test('upsertMany lê a coluna de códigos uma vez só (não faz uma busca por venda)', () => {
-  const table = entradas();
-  let reads = 0;
+test('listSaleIds sem a aba devolve lista vazia', () => {
+  const { ss, listSaleIds } = load();
+  assert.deepEqual(listSaleIds(ss).rows, []);
+});
+
+test('listSaleIds avisa quando o mesmo produto aparece duas vezes na venda', () => {
+  const { ss, upsertMany, listSaleIds } = load();
+  upsertMany(ss, [sale(ID_A)]);
+  const table = ss.getSheetByName('Vendas');
+  table.cells.push([...table.cells[1]]);
+  assert.equal(listSaleIds(ss).rows[0].duplicate, true);
+});
+
+test('upsertMany grava vendas novas num bloco só (poucas chamadas de planilha)', () => {
+  const { ss, sheets, upsertMany } = load([]);
+  upsertMany(ss, [sale(ID_A)]);
+  const table = sheets[0];
+  let calls = 0;
   const original = table.getRange.bind(table);
-  table.getRange = (...args) => { reads += 1; return original(...args); };
-  const { ss, upsertMany } = load([table]);
+  table.getRange = (...args) => { calls += 1; return original(...args); };
   const batch = Array.from({ length: 50 }, (_, index) => sale(`${String(index).padStart(8, '0')}-0000-4000-8000-000000000000`));
   upsertMany(ss, batch);
-  assert.ok(reads < 20, `${reads} leituras/escritas de intervalo para 50 vendas`);
-  assert.equal(table.getLastRow(), 51);
+  assert.ok(calls < 12, `${calls} chamadas de intervalo para 50 vendas`);
+  assert.equal(table.getLastRow(), 52);
 });
 
-test('upsertMany deixa uma linha só quando a mesma venda aparece duplicada na planilha', () => {
-  const table = entradas();
-  const { ss, upsertMany } = load([table]);
+test('a mesma venda duplicada na planilha fica com as linhas certas depois de reenviada', () => {
+  const { ss, upsertMany } = load();
   upsertMany(ss, [sale(ID_A), sale(ID_B)]);
+  const table = ss.getSheetByName('Vendas');
   table.cells.push([...table.cells[1]]);
   assert.equal(table.getLastRow(), 4);
-  upsertMany(ss, [sale(ID_A, {}, { address: 'Rua Corrigida' })]);
-  const ids = table.cells.slice(1).map(row => row[11]);
-  assert.deepEqual(ids.sort(), [ID_A, ID_B].sort());
-  assert.equal(table.cells.find(row => row[11] === ID_A)[1], 'Rua Corrigida');
+  upsertMany(ss, [sale(ID_A, [line('Rua Corrigida', 'Gelo 5 kg', 2, 10)])]);
+  assert.deepEqual(column(table, 9).sort(), [ID_A, ID_B].sort());
+  assert.equal(table.cells.slice(1).find(row => row[9] === ID_A)[1], 'Rua Corrigida');
 });

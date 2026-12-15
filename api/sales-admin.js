@@ -7,6 +7,7 @@
 // liberar e gerenciar o acesso de uma pessoa ao app (PIN, ativar/desativar) é só de administrador.
 const {
   SALE_COLUMNS,
+  PRODUCT_COLUMNS,
   PublicError,
   uuidPattern,
   sendError,
@@ -19,6 +20,11 @@ const {
   isValidIsoDate,
   parseSaleInput,
   saleTotal,
+  saleItems,
+  publicProduct,
+  loadProducts,
+  insertSales,
+  FORMULA_START,
   todayInSaoPaulo,
   addDays,
   CLOSING_COLUMNS,
@@ -33,7 +39,7 @@ const {
 } = require('./_lib/sales');
 const { buildCashflow, DEFAULT_RECEIVABLE_DAYS } = require('./_lib/cashflow');
 const { recordAudit, diffFields } = require('./_lib/audit');
-const { MAX_CHUNK_ROWS, normalizeChunk, importBatchName } = require('./_lib/sales-import');
+const { MAX_CHUNK_ROWS, ICE_KEY, WATER_KEY, normalizeChunk, importBatchName } = require('./_lib/sales-import');
 
 
 function readTokenClaims(token) {
@@ -428,6 +434,85 @@ async function deactivateAccessOf(client, personId) {
   return data.active !== false;
 }
 
+// ---------- Produtos: validação ----------
+function productId(value) {
+  if (typeof value !== 'string' || !uuidPattern.test(value)) throw new PublicError(400, 'Produto inválido.');
+  return value;
+}
+
+function shortText(value, max) {
+  return typeof value === 'string' ? value.trim().replace(/\s+/g, ' ').slice(0, max + 1) : '';
+}
+
+// Confere os campos do produto. partial = alteração: só os campos enviados entram em values.
+function parseProduct(body, partial) {
+  const values = {};
+  const has = name => body[name] !== undefined;
+  if (!partial || has('name')) {
+    const name = shortText(body.name, 80);
+    if (!name || name.length > 80) throw new PublicError(400, 'Informe o nome do produto (até 80 caracteres).');
+    if (FORMULA_START.test(name)) throw new PublicError(400, 'O nome não pode começar com =, +, - ou @.');
+    values.name = name;
+  }
+  for (const [field, column, label] of [['unit', 'unit', 'a unidade'], ['unitPlural', 'unit_plural', 'a unidade no plural']]) {
+    if (!partial || has(field)) {
+      const unit = shortText(body[field], 20);
+      if (!unit || unit.length > 20) throw new PublicError(400, `Informe ${label} (até 20 caracteres).`);
+      values[column] = unit;
+    }
+  }
+  if (!partial || has('defaultPrice')) {
+    const price = body.defaultPrice === null || body.defaultPrice === '' || body.defaultPrice === undefined ? null : Math.round(Number(body.defaultPrice) * 100) / 100;
+    if (price !== null && !(price >= 0 && price <= 100000)) throw new PublicError(400, 'O preço sugerido deve ficar entre 0 e 100.000.');
+    values.default_price = price;
+  }
+  if (has('featured')) {
+    if (typeof body.featured !== 'boolean') throw new PublicError(400, 'Destaque inválido.');
+    values.featured = body.featured;
+  }
+  if (has('active')) {
+    if (typeof body.active !== 'boolean') throw new PublicError(400, 'Situação inválida.');
+    values.active = body.active;
+  }
+  if (has('group')) {
+    const group = shortText(body.group, 40);
+    if (group.length > 40) throw new PublicError(400, 'O grupo pode ter até 40 caracteres.');
+    if (FORMULA_START.test(group)) throw new PublicError(400, 'O grupo não pode começar com =, +, - ou @.');
+    values.product_group = group || null;
+  }
+  // Produto novo sem ordem vai para o fim da lista (os iniciais têm 10 e 20).
+  if (!partial && !has('sortOrder')) values.sort_order = 100;
+  if (has('sortOrder')) {
+    const order = Number(body.sortOrder);
+    if (!Number.isInteger(order) || order < 0 || order > 100000) throw new PublicError(400, 'A ordem deve ser um número inteiro de 0 a 100.000.');
+    values.sort_order = order;
+  }
+  return { name: values.name, values };
+}
+
+function slugify(text) {
+  return String(text).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 36) || 'produto';
+}
+
+// Chave estável a partir do nome ("Cerveja lata" → cerveja-lata); com sufixo se já existir.
+async function freeProductKey(client, name) {
+  const base = slugify(name);
+  const { data, error } = await client.from('products').select('key').like('key', `${base}%`).limit(200);
+  if (error) throw error;
+  const taken = new Set(data.map(row => row.key));
+  if (!taken.has(base)) return base;
+  for (let n = 2; n < 1000; n += 1) {
+    if (!taken.has(`${base}-${n}`)) return `${base}-${n}`;
+  }
+  throw new PublicError(409, 'Já existe produto demais com esse nome.');
+}
+
+function productError(error) {
+  if (error.code === '23505') return new PublicError(409, 'Já existe um produto com esse nome.');
+  if (error.code === '23001') return new PublicError(409, error.message);
+  return error;
+}
+
 const actions = {
   async createPerson(client, body, user) {
     const fields = parsePerson(body, false);
@@ -550,21 +635,53 @@ const actions = {
     return { status: 200, body: { person: await personWithAccess(client, current.person_id) } };
   },
 
+  // ---------- Cadastro de produtos (Configurações > Produtos) ----------
+  async createProduct(client, body) {
+    const fields = parseProduct(body, false);
+    const key = await freeProductKey(client, fields.name);
+    const { data, error } = await client.from('products').insert({ key, ...fields.values }).select(PRODUCT_COLUMNS).single();
+    if (error) throw productError(error);
+    return { status: 201, body: { product: publicProduct(data) } };
+  },
+
+  async updateProduct(client, body) {
+    const id = productId(body.id);
+    const fields = parseProduct(body, true);
+    if (!Object.keys(fields.values).length) throw new PublicError(400, 'Nada para alterar.');
+    const { data, error } = await client.from('products').update(fields.values).eq('id', id).select(PRODUCT_COLUMNS).maybeSingle();
+    if (error) throw productError(error);
+    if (!data) throw new PublicError(404, 'Produto não encontrado. Atualize a lista.');
+    return { status: 200, body: { product: publicProduct(data) } };
+  },
+
+  // Produto sem nenhuma venda e que não é inicial pode ser apagado; os outros só se desativam.
+  async deleteProduct(client, body) {
+    const id = productId(body.id);
+    const { data, error } = await client.from('products').delete().eq('id', id).select('id');
+    if (error && error.code === '23503') throw new PublicError(409, 'Este produto já tem vendas. Desative em vez de apagar.');
+    if (error) throw productError(error);
+    if (!data.length) throw new PublicError(404, 'Produto não encontrado. Atualize a lista.');
+    return { status: 200, body: { deleted: true } };
+  },
+
   async updateSale(client, body) {
     const current = await getSale(client, body.id);
     if (current.source === 'import') throw new PublicError(400, 'Venda importada não é editada aqui. Corrija o arquivo e anexe de novo.');
-    const parsed = parseSaleInput(body);
+    // Produto desativado só continua valendo nos itens que a venda já tinha.
+    const keepIds = saleItems(current).map(item => item.product_id);
+    const parsed = parseSaleInput(body, await loadProducts(client), { keepIds });
     if (parsed.error) throw new PublicError(400, parsed.error);
     // Venda de um funcionário do app: o nome vem da pessoa e não é editado aqui.
     const sellerName = current.employee_id ? current.seller_name : cleanName(body.sellerName);
     if (!sellerName) throw new PublicError(400, 'Informe o nome do funcionário da venda.');
-    const { data, error } = await client
-      .from('sales')
-      .update({ ...parsed.sale, seller_name: sellerName })
-      .eq('id', current.id)
-      .select(SALE_COLUMNS)
-      .single();
+    // Cabeçalho e itens trocam juntos, numa transação só (função update_sale do banco).
+    const { error } = await client.rpc('update_sale', {
+      p_sale: current.id,
+      p_fields: { ...parsed.sale, seller_name: sellerName },
+      p_items: parsed.items
+    });
     if (error) throw error;
+    const data = await getSale(client, current.id);
     await reopenClosings(client, current.employee_id, [current.sale_date, data.sale_date]);
     // A fila de backup (trigger do banco) leva a correção para a planilha.
     return { status: 200, body: { sale: publicSale(data) } };
@@ -617,9 +734,18 @@ const actions = {
     const { data: batch, error: batchError } = await client.from('sales_imports').select('id, status').eq('id', body.batchId).maybeSingle();
     if (batchError) throw batchError;
     if (!batch || batch.status !== 'incomplete') throw new PublicError(409, 'Esta importação já foi concluída ou cancelada. Anexe o arquivo de novo.');
-    const { valid, skipped } = normalizeChunk(body.rows, batch.id);
+    const { data: initial, error: productError } = await client.from('products').select('id, key').in('key', [ICE_KEY, WATER_KEY]);
+    if (productError) throw productError;
+    const productIds = Object.fromEntries(initial.map(product => [product.key, product.id]));
+    if (!productIds[ICE_KEY] || !productIds[WATER_KEY]) throw new PublicError(500, 'Produtos iniciais ausentes. Rode a migração de produtos no Supabase.');
+    const { valid, skipped } = normalizeChunk(body.rows, batch.id, productIds);
     if (valid.length) {
-      const { error } = await client.from('sales').insert(valid);
+      let error = null;
+      try {
+        await insertSales(client, valid);
+      } catch (insertError) {
+        error = insertError;
+      }
       if (error && error.code === '23505') {
         // Duas linhas com a mesma chave (o arquivo é mais sujo do que o previsto): grava uma a uma e
         // numera de novo as repetidas, em vez de perder o pedaço inteiro.
@@ -773,22 +899,26 @@ const PEOPLE_ACTIONS = new Set(['createPerson', 'updatePerson', 'archivePerson',
 
 // Grava uma linha importada; se a chave já existir, troca o número da ocorrência (sufixo depois do ":").
 async function insertImportRow(client, row) {
-  const [hash, occurrence] = row.dedupe_key.split(':');
+  const [hash, occurrence] = row.sale.dedupe_key.split(':');
   for (let attempt = 0; attempt < 100; attempt += 1) {
-    const candidate = { ...row, dedupe_key: `${hash}:${Number(occurrence) + attempt}` };
-    const { error } = await client.from('sales').insert(candidate);
-    if (!error) return;
-    if (error.code !== '23505') throw error;
+    const candidate = { ...row, sale: { ...row.sale, dedupe_key: `${hash}:${Number(occurrence) + attempt}` } };
+    try {
+      await insertSales(client, [candidate]);
+      return;
+    } catch (error) {
+      if (error.code !== '23505') throw error;
+    }
   }
   throw new PublicError(409, 'Há linhas repetidas demais no arquivo.');
 }
 
 // ---------- Vendas para o Resumo do painel ----------
 // Todas as vendas visíveis (app + lotes importados concluídos) de public.sales, em linhas curtas:
-// [data, endereço, valor total, valor do gelo, forma de pagamento, qtd de gelo, região, comprovante, origem, lote].
+// [data, endereço, valor total, valor do gelo, forma de pagamento, qtd de gelo, região, comprovante, origem, lote,
+// itens]. Os itens são [[chave do produto, quantidade, total]].
 async function listEntries(client) {
   const rows = [];
-  const columns = 'sale_date, address, ice_qty, ice_unit, water_qty, water_unit, payment, payment_text, total_amount, region, receipt, source, import_batch_id, batch:import_batch_id(name, status)';
+  const columns = 'sale_date, address, payment, payment_text, total_amount, region, receipt, source, import_batch_id, batch:import_batch_id(name, status), items:sale_items(qty, unit_price, product:products(key))';
   for (let from = 0; ; from += 1000) {
     const { data, error } = await client
       .from('sales')
@@ -800,20 +930,25 @@ async function listEntries(client) {
     data.forEach(sale => {
       if (sale.source === 'import' && (!sale.batch || sale.batch.status !== 'complete')) return;
       const total = saleTotal(sale);
-      const iceAmount = sale.total_amount !== null && Number(sale.ice_qty) === 0 && Number(sale.water_qty) === 0
+      const items = saleItems(sale);
+      // Colunas 3 e 5 (valor e quantidade do gelo) seguem para o Lucro mensal por saco; o Lucro por produto
+      // (issue #57) passa a ler a coluna 10, com todos os itens: [chave do produto, quantidade, total].
+      const ice = items.find(item => item.product && item.product.key === ICE_KEY);
+      const iceAmount = sale.total_amount !== null && !items.length
         ? total
-        : Math.round(Number(sale.ice_qty) * Number(sale.ice_unit) * 100) / 100;
+        : ice ? Math.round(Number(ice.qty) * Number(ice.unit_price) * 100) / 100 : 0;
       rows.push([
         sale.sale_date,
         sale.address,
         total,
         iceAmount,
         sale.payment === 'outro' && sale.payment_text ? sale.payment_text : paymentText(sale.payment),
-        Number(sale.ice_qty),
+        ice ? Number(ice.qty) : 0,
         sale.region || '',
         sale.receipt || '',
         sale.source === 'import' ? sale.batch.name : '',
-        sale.import_batch_id || ''
+        sale.import_batch_id || '',
+        items.map(item => [item.product ? item.product.key : '', Number(item.qty), Math.round(Number(item.qty) * Number(item.unit_price) * 100) / 100])
       ]);
     });
     if (data.length < 1000) break;
@@ -896,7 +1031,7 @@ module.exports = async function handler(request, response) {
     const view = request.query && typeof request.query.view === 'string' ? request.query.view : '';
     const body = request.body && typeof request.body === 'object' && !Array.isArray(request.body) ? request.body : {};
     const area = request.method === 'GET'
-      ? (view === 'entries' || view === 'closing' || view === 'pendingClosings' || view === 'receivables' || view === 'cashflow' ? 'finance' : view === 'people' ? 'people' : null)
+      ? (view === 'entries' || view === 'products' || view === 'closing' || view === 'pendingClosings' || view === 'receivables' || view === 'cashflow' ? 'finance' : view === 'people' ? 'people' : null)
       : (FINANCE_ACTIONS.has(body.action) ? 'finance' : PEOPLE_ACTIONS.has(body.action) ? 'people' : null);
     const user = await requireUser(request, client, area);
 
@@ -919,6 +1054,11 @@ module.exports = async function handler(request, response) {
       }
       if (view === 'closing') {
         response.status(200).json(await listClosing(client, request.query.date));
+        return;
+      }
+      if (view === 'products') {
+        const products = await loadProducts(client);
+        response.status(200).json({ products: [...products.values()].map(publicProduct) });
         return;
       }
       if (view === 'sales') {
@@ -944,3 +1084,6 @@ module.exports = async function handler(request, response) {
     handleFailure(response, error, 'Sales admin request failed:');
   }
 };
+
+module.exports.parseProduct = parseProduct;
+module.exports.slugify = slugify;
