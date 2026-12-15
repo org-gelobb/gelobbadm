@@ -277,6 +277,9 @@
   }
   let expenseCategories = [...DEFAULT_EXPENSE_CATEGORIES];
   let expenseOverrides = {};
+  // Destino do custo de cada categoria no Lucro mensal: { categoria: { to: 'general' | 'shared' | 'product:<chave>', split?: { chave: % } } }.
+  // Categoria sem regra aqui usa o padrão (matéria-prima, embalagem e energia são rateadas; o resto é despesa geral).
+  let categoryAllocations = {};
   // Meta de margem do Lucro mensal (fração, ex.: 0,15 = 15%); uma só para todos os meses. null = sem meta.
   let marginTarget = null;
   // Conta paga (id do aviso) → id da despesa lançada que representa o mesmo pagamento. Valor '' = "não é duplicada".
@@ -362,6 +365,31 @@
     return result;
   }
 
+  // Nomes que mexeriam no protótipo do objeto não podem ser categoria.
+  const isSafeAllocationKey = name => typeof name === 'string' && !['__proto__', 'constructor', 'prototype'].includes(name);
+
+  // Só destinos válidos e percentuais entre 0 e 100 entram; o que vier estragado do banco é ignorado.
+  function restoreCategoryAllocations(saved) {
+    const result = {};
+    if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return result;
+    Object.keys(saved).forEach(category => {
+      if (!isSafeAllocationKey(category)) return;
+      const rule = saved[category];
+      if (!rule || typeof rule !== 'object' || !ProfitCalc.isDestination(rule.to)) return;
+      const next = { to: rule.to };
+      if (rule.to === ProfitCalc.SHARED && rule.split && typeof rule.split === 'object') {
+        const split = {};
+        Object.keys(rule.split).forEach(key => {
+          const percent = Number(rule.split[key]);
+          if (Number.isFinite(percent) && percent > 0 && percent <= 100) split[key] = percent;
+        });
+        if (Object.keys(split).length) next.split = split;
+      }
+      result[category] = next;
+    });
+    return result;
+  }
+
   function buildDashboardPayload(area) {
     if (area === 'finance') {
       return {
@@ -371,6 +399,7 @@
         },
         expenseCategories,
         expenseOverrides,
+        categoryAllocations,
         marginTarget,
         billLinks
       };
@@ -456,6 +485,7 @@
         ? canonicalExpenseCategories(data.payload.expenseCategories.filter(item => typeof item === 'string' && item.trim()))
         : [...DEFAULT_EXPENSE_CATEGORIES];
       expenseOverrides = data.payload.expenseOverrides && typeof data.payload.expenseOverrides === 'object' ? data.payload.expenseOverrides : {};
+      categoryAllocations = restoreCategoryAllocations(data.payload.categoryAllocations);
       billLinks = data.payload.billLinks && typeof data.payload.billLinks === 'object' ? data.payload.billLinks : {};
       marginTarget = Number.isFinite(data.payload.marginTarget) && data.payload.marginTarget >= 0.001 && data.payload.marginTarget <= 0.999 ? data.payload.marginTarget : null;
       rebuildSales();
@@ -753,7 +783,7 @@
   // Configurações (Minha conta): cada seção do HTML tem data-settings-permission (finance, invoice, people, suppliers
   // ou admin) e só aparece para quem tem essa permissão. Para uma nova configuração, acrescente uma seção no index.html
   // e, se ela precisar carregar dados ao abrir, um item em settingsLoaders.
-  const settingsLoaders = { settingsCashflow: () => loadCashflow(), settingsProducts: () => loadProducts({ force: true }).catch(error => salesStatusMessage(productForm.listStatus, error.message)) };
+  const settingsLoaders = { settingsCashflow: () => loadCashflow(), settingsProducts: () => loadProducts({ force: true }).catch(error => salesStatusMessage(productForm.listStatus, error.message)), settingsCostAllocation: () => { renderProfitAllocations(); return loadProducts().then(renderProfitAllocations).catch(error => { document.getElementById('profitAllocationStatus').textContent = error.message || 'Não foi possível carregar os produtos.'; }); } };
 
   function settingsSectionAllowed(section) {
     const area = section.dataset.settingsPermission;
@@ -6516,6 +6546,10 @@
   document.getElementById('homeCashflowAlert').addEventListener('click', showCashflow);
   document.getElementById('billsCashflowAlert').addEventListener('click', () => { setBillsOpen(false); showCashflow(); });
   document.getElementById('profitMonth').addEventListener('change', renderProfit);
+  document.getElementById('profitGroup').addEventListener('change', event => {
+    profitState.group = event.target.value;
+    renderProfit();
+  });
   document.getElementById('profitTarget').addEventListener('change', async event => {
     const input = event.target;
     const raw = input.value.trim().replace('%', '').replace(',', '.');
@@ -7131,8 +7165,9 @@
   }
 
   // Vendas vêm do banco (public.sales): as do app e as de cada arquivo importado (lote).
-  // Linha do servidor: [data, endereço, valor total, valor do gelo, pagamento, qtd de gelo, região, comprovante, origem, lote].
-  function entryFromServerRow([rawDate, address, amount, iceAmount, payment, iceQty, region, receipt]) {
+  // Linha do servidor: [data, endereço, valor total, pagamento, região, comprovante, origem, lote, itens].
+  // Cada item: [chave do produto, quantidade, total, nome, unidade, unidade no plural, grupo].
+  function entryFromServerRow([rawDate, address, amount, payment, region, receipt, , , rawItems]) {
     const date = parseDate(rawDate);
     if (!isPlausibleSaleDate(date)) return null;
     return {
@@ -7142,9 +7177,16 @@
       payment: salePaymentText(payment),
       amount: Math.round(Number(amount) * 100) / 100,
       receipt: receipt || '',
-      // Sacos de 5 kg. Vendas importadas sem a coluna de quantidade ficam com 0.
-      iceQty: Number.isFinite(Number(iceQty)) ? Math.round(Number(iceQty)) : null,
-      iceAmount: Number.isFinite(Number(iceAmount)) ? Math.round(Number(iceAmount) * 100) / 100 : null
+      // Venda importada sem detalhe de quantidade fica sem itens.
+      items: (Array.isArray(rawItems) ? rawItems : []).map(([key, qty, total, name, unit, unitPlural, group]) => ({
+        key: String(key || ''),
+        qty: Number(qty) || 0,
+        total: Math.round((Number(total) || 0) * 100) / 100,
+        name: name || '',
+        unit: unit || '',
+        unitPlural: unitPlural || '',
+        group: group || ''
+      })).filter(item => item.key && item.qty > 0)
     };
   }
 
@@ -7192,7 +7234,7 @@
           skipped += 1;
           continue;
         }
-        const batchId = row[9];
+        const batchId = row[7];
         if (batchId && bySource.has(batchId)) bySource.get(batchId).entries.push(entry);
         else appEntries.push(entry);
       }
@@ -7845,26 +7887,9 @@
   // ---------- Lucro mensal ----------
   // Junta as vendas (app + planilhas anexadas, as mesmas da tela Vendas) e as despesas
   // (as mesmas de Despesas: lançadas, avisos pagos e parcelas das notas de entrada).
-  // Custo do saco = matéria-prima + embalagem + energia; todo o resto é despesa fixa.
-  const profitState = { loading: false };
-
-  const PROFIT_COST_GROUPS = [
-    { key: 'raw', label: 'Matéria-prima' },
-    { key: 'packaging', label: 'Embalagem' },
-    { key: 'energy', label: 'Energia' }
-  ];
-
-  function profitCostGroup(entry) {
-    const category = normalize(entry.category);
-    if (category.startsWith('materia')) return 'raw';
-    if (category.startsWith('embalage')) return 'packaging';
-    // Mão de obra (folha e salários lançados à mão): continua despesa fixa, só aparece em linha própria.
-    if (category.startsWith('salario')) return 'labor';
-    if (/energia|eletric/.test(category)) return 'energy';
-    // Conta de luz lançada como "Contas" (o padrão dos avisos pagos) também é energia.
-    if (/\b(energia|luz|eletrica|enel|eletropaulo)\b/.test(normalize(entry.description))) return 'energy';
-    return 'fixed';
-  }
+  // O cálculo mora em profit.js (dados puros, com testes). Aqui só entram os dados do painel e a tela.
+  const profitState = { loading: false, group: '' };
+  const NO_GROUP_LABEL = 'Sem grupo';
 
   function profitMonthKey(date) {
     return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
@@ -7883,62 +7908,45 @@
 
   const roundMoney = value => Math.round(value * 100) / 100;
 
-  // Totais por mês: { 'AAAA-MM': {...} }.
+  // Itens de uma venda para o lucro: os do banco ou, nas planilhas anexadas (formato antigo, só gelo e água), montados das colunas.
+  function profitSaleItems(entry) {
+    if (Array.isArray(entry.items)) return entry.items;
+    const items = [];
+    if (Number.isFinite(entry.iceQty) && entry.iceQty > 0) {
+      items.push({ key: 'gelo-5kg', qty: entry.iceQty, total: Number.isFinite(entry.iceAmount) ? entry.iceAmount : entry.amount });
+    }
+    if (Number.isFinite(entry.waterQty) && entry.waterQty > 0) {
+      const iceTotal = items.length ? items[0].total : 0;
+      items.push({ key: 'galao-20l', qty: entry.waterQty, total: entry.waterAmount > 0 ? entry.waterAmount : Math.max(0, roundMoney(entry.amount - iceTotal)) });
+    }
+    return items;
+  }
+
+  // Totais por mês: { 'AAAA-MM': {...} } (ver profit.js).
   function profitMonths() {
-    const months = new Map();
-    const month = key => {
-      if (!months.has(key)) {
-        months.set(key, {
-          key, sales: 0, saleCount: 0, bags: 0, bagSales: 0, unknownQty: 0,
-          expenses: 0, expenseCount: 0, raw: 0, packaging: 0, energy: 0, labor: 0, fixed: 0
-        });
-      }
-      return months.get(key);
-    };
+    const sales = [];
     datasets.sales.forEach(entry => {
       if (!(entry.date instanceof Date) || Number.isNaN(entry.date.getTime())) return;
-      const item = month(profitMonthKey(entry.date));
-      item.sales += entry.amount;
-      item.saleCount += 1;
-      if (Number.isFinite(entry.iceQty)) {
-        item.bags += entry.iceQty;
-        item.bagSales += Number.isFinite(entry.iceAmount) ? entry.iceAmount : entry.amount;
-      } else {
-        item.unknownQty += 1;
-      }
+      sales.push({ monthKey: profitMonthKey(entry.date), amount: entry.amount, items: profitSaleItems(entry) });
     });
+    const expenses = [];
     [...datasets.expenses, ...derivedExpenses()].forEach(entry => {
       if (!(entry.date instanceof Date) || Number.isNaN(entry.date.getTime())) return;
-      const amount = Number(entry.amount) || 0;
-      const item = month(profitMonthKey(entry.date));
-      item.expenses += amount;
-      item.expenseCount += 1;
-      item[profitCostGroup(entry)] += amount;
+      expenses.push({
+        monthKey: profitMonthKey(entry.date),
+        amount: Number(entry.amount) || 0,
+        category: entry.category,
+        description: entry.description,
+        allocation: entry.allocation
+      });
     });
-    months.forEach(item => {
-      ['sales', 'bagSales', 'expenses', 'raw', 'packaging', 'energy', 'labor', 'fixed'].forEach(field => { item[field] = roundMoney(item[field]); });
-      item.profit = roundMoney(item.sales - item.expenses);
-      item.margin = item.sales > 0 ? item.profit / item.sales : null;
-      item.variable = roundMoney(item.raw + item.packaging + item.energy);
-      // Despesas fixas do equilíbrio = mão de obra + todas as outras (a mão de obra só muda de linha).
-      item.fixedTotal = roundMoney(item.labor + item.fixed);
-      item.costPerBag = item.bags > 0 ? item.variable / item.bags : null;
-      item.pricePerBag = item.bags > 0 ? item.bagSales / item.bags : null;
-      item.spread = item.costPerBag === null ? null : item.pricePerBag - item.costPerBag;
-      // Sem sobra por saco nenhuma quantidade dá lucro; sem despesa fixa, o equilíbrio é zero.
-      item.breakEven = item.spread === null ? null
-        : item.spread <= 0 ? Infinity
-          : item.fixedTotal <= 0 ? 0 : Math.ceil(item.fixedTotal / item.spread);
-    });
-    return months;
+    return ProfitCalc.profitMonths({ sales, expenses, categoryAllocations });
   }
 
   const percent = new Intl.NumberFormat('pt-BR', { style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1 });
-  const bagText = count => `${number.format(count)} ${count === 1 ? 'saco' : 'sacos'}`;
+  const unitCount = (count, product) => ProfitCalc.unitText(count, product);
 
-  function emptyProfitMonth(key) {
-    return { key, sales: 0, saleCount: 0, bags: 0, bagSales: 0, unknownQty: 0, expenses: 0, expenseCount: 0, raw: 0, packaging: 0, energy: 0, labor: 0, fixed: 0, fixedTotal: 0, profit: 0, margin: null, variable: 0, costPerBag: null, pricePerBag: null, spread: null, breakEven: null };
-  }
+  const emptyProfitMonth = key => ProfitCalc.emptyMonth(key);
 
   function renderProfitMonthOptions(months) {
     const select = document.getElementById('profitMonth');
@@ -8002,16 +8010,25 @@
     return { below: margin < marginTarget, gap };
   }
 
+  const DESTINATION_LABELS = { general: 'Despesa geral', shared: 'Rateado entre os produtos' };
+  function destinationLabel(to) {
+    if (DESTINATION_LABELS[to]) return DESTINATION_LABELS[to];
+    const key = String(to).slice(ProfitCalc.PRODUCT_PREFIX.length);
+    const product = productsState.list.find(candidate => candidate.key === key);
+    return `Só ${product ? product.name : key}`;
+  }
+
   function renderProfit() {
     const page = document.getElementById('profitPage');
     if (page.hidden) return;
+    if (!productsState.loaded && !productsState.loading) loadProducts().then(renderProfit).catch(() => {});
     const months = profitMonths();
     const key = renderProfitMonthOptions(months);
     const item = months.get(key) || emptyProfitMonth(key);
     const isCurrent = key === profitMonthKey(new Date());
     const set = (id, text) => { document.getElementById(id).textContent = text; };
 
-    // Avisos: planilha ainda carregando, com erro, ou vendas sem quantidade de gelo.
+    // Avisos: planilha ainda carregando, com erro, vendas sem produto ou custo sem produto para ratear.
     const notices = [];
     if (profitState.loading) notices.push('Lendo as vendas… os números podem mudar em instantes.');
     else if (!appSheet.loaded && salesApp.sheetStatus.textContent) notices.push(`As vendas do app não entraram: ${salesApp.sheetStatus.textContent}`);
@@ -8021,8 +8038,14 @@
       notices.push(`${number.format(noValueBills.length)} ${noValueBills.length === 1 ? 'conta paga está sem valor' : 'contas pagas estão sem valor'} em ${profitMonthLabel(key)} e entra${noValueBills.length === 1 ? '' : 'm'} como R$ 0,00 no lucro (${noValueBills.slice(0, 3).map(bill => bill.title).join(', ')}${noValueBills.length > 3 ? '…' : ''}). Informe o valor em Contas a pagar.`);
     }
     if (isCurrent) notices.push('Mês em andamento: o resultado ainda vai mudar até o fim do mês.');
-    if (item.unknownQty) {
-      notices.push(`${number.format(item.unknownQty)} ${item.unknownQty === 1 ? 'venda está' : 'vendas estão'} sem a quantidade de sacos (planilha anexada sem a coluna “Quantidade Gelo”). O custo por saco e o equilíbrio usam só as vendas com quantidade.`);
+    if (item.noDetailCount) {
+      notices.push(`${number.format(item.noDetailCount)} ${item.noDetailCount === 1 ? 'venda está' : 'vendas estão'} sem o detalhe dos produtos (${money.format(item.noDetailSales)}), por exemplo de planilha anexada sem as colunas de quantidade. Elas entram nos totais, mas ficam de fora do custo e do equilíbrio de cada produto.`);
+    }
+    if (Math.abs(item.itemsGap) >= 0.01) {
+      notices.push(`Em algumas vendas a soma dos itens difere do total da venda (${money.format(Math.abs(item.itemsGap))} ${item.itemsGap > 0 ? 'a mais no total' : 'a mais nos itens'}), por exemplo em planilha anexada. A receita por produto usa os itens; as vendas do mês usam o total.`);
+    }
+    if (item.sharedUnallocated > 0) {
+      notices.push(`${money.format(item.sharedUnallocated)} de custo não foi para nenhum produto: o produto escolhido não vendeu no mês, ou nenhum produto foi vendido. Ele entra no custo variável da empresa.`);
     }
     const notice = document.getElementById('profitNotice');
     notice.hidden = !notices.length;
@@ -8058,53 +8081,258 @@
     setProfitDelta('profitSalesDelta', profitDelta(item, previous, 'sales'));
     setProfitDelta('profitExpensesDelta', profitDelta(item, previous, 'expenses', { higherIsBetter: false }));
     set('profitSales', money.format(item.sales));
-    set('profitSalesSub', `${number.format(item.saleCount)} ${item.saleCount === 1 ? 'venda' : 'vendas'}${item.bags ? ` · ${bagText(item.bags)}` : ''}`);
+    set('profitSalesSub', `${number.format(item.saleCount)} ${item.saleCount === 1 ? 'venda' : 'vendas'}`);
     set('profitExpenses', money.format(item.expenses));
     set('profitExpensesSub', `${number.format(item.expenseCount)} ${item.expenseCount === 1 ? 'lançamento' : 'lançamentos'}`);
 
-    // Custo por saco.
-    profitLines(document.getElementById('profitCostLines'), [
-      ...PROFIT_COST_GROUPS.map(group => [group.label, money.format(item[group.key])]),
-      ['Custo do saco no mês', money.format(item.variable), 'profit-line-total'],
-      ['Sacos vendidos', item.bags ? bagText(item.bags) : '—']
-    ]);
-    set('profitCostPerBag', item.costPerBag === null ? '—' : money.format(item.costPerBag));
-    set('profitCostPerBagSub', item.costPerBag === null
-      ? 'Sem sacos vendidos com quantidade no mês.'
-      : `${money.format(item.variable)} ÷ ${bagText(item.bags)}`);
-    set('profitCostNote', 'Energia: categoria com “energia” no nome ou despesa com “energia” ou “luz” na descrição (ex.: o aviso da conta de luz). Matéria-prima e embalagem: pelas categorias de mesmo nome.');
+    renderProfitProducts(item);
 
-    // Ponto de equilíbrio.
+    // Custos do mês: o que é variável (vai para os produtos) e o que é despesa geral.
+    const variableLines = item.costLines.filter(line => line.to !== ProfitCalc.GENERAL);
+    profitLines(document.getElementById('profitCostLines'), [
+      ...(variableLines.length ? variableLines.map(line => [`${line.category} · ${destinationLabel(line.to)}`, money.format(line.amount)]) : [['Sem custos variáveis no mês', '—']]),
+      ['Custo variável (vai para os produtos)', money.format(item.variable), 'profit-line-total'],
+      ['Despesas gerais (fixas)', money.format(item.fixedTotal), 'profit-line-total']
+    ]);
+    set('profitVariable', item.sales > 0 || item.variable > 0 ? money.format(item.variable) : '—');
+    set('profitVariableSub', item.variableRatio === null
+      ? 'Sem vendas no mês.'
+      : `${percent.format(item.variableRatio)} das vendas do mês.`);
+    set('profitCostNote', 'Cada categoria tem um destino (em Configurações › Financeiro › Destino dos custos): rateado entre os produtos, direto num produto ou despesa geral. Sem escolha, matéria-prima, embalagem e energia são rateadas, e o resto é despesa geral.');
+
+    // Ponto de equilíbrio da empresa, em reais.
     profitLines(document.getElementById('profitBreakEvenLines'), [
       ['Mão de obra', money.format(item.labor)],
       ['Outras despesas fixas', money.format(item.fixed)],
       ['Despesas fixas (total)', money.format(item.fixedTotal), 'profit-line-total'],
-      ['Preço médio do saco', item.pricePerBag === null ? '—' : money.format(item.pricePerBag)],
-      ['Custo por saco', item.costPerBag === null ? '—' : money.format(item.costPerBag)],
-      ['Sobra por saco', item.spread === null ? '—' : money.format(item.spread), 'profit-line-total']
+      ['Custo variável ÷ vendas', item.variableRatio === null ? '—' : percent.format(item.variableRatio)],
+      ['Sobra de cada R$ 1,00 vendido', item.variableRatio === null ? '—' : money.format(Math.max(0, 1 - item.variableRatio)), 'profit-line-total']
     ]);
     const breakEvenNode = document.getElementById('profitBreakEven');
-    breakEvenNode.classList.toggle('profit-negative', item.breakEven === Infinity);
-    breakEvenNode.textContent = item.breakEven === null ? '—'
-      : item.breakEven === Infinity ? 'Não fecha'
-        : `${bagText(item.breakEven)}/mês`;
-    set('profitBreakEvenSub', item.breakEven === null
-      ? 'Precisa de sacos vendidos com quantidade no mês.'
-      : item.breakEven === Infinity
-        ? 'Cada saco custa mais do que vende: nenhuma quantidade paga as despesas fixas.'
-        : `${money.format(item.fixedTotal)} ÷ ${money.format(item.spread)} por saco. Água não entra nesta conta.`);
+    breakEvenNode.classList.toggle('profit-negative', item.breakEvenSales === Infinity);
+    breakEvenNode.textContent = item.breakEvenSales === null ? '—'
+      : item.breakEvenSales === Infinity ? 'Não fecha'
+        : `${money.format(item.breakEvenSales)}/mês`;
+    set('profitBreakEvenSub', item.breakEvenSales === null
+      ? 'Precisa de vendas no mês.'
+      : item.breakEvenSales === Infinity
+        ? (item.fixedTotal > 0
+          ? 'O custo variável é igual ou maior que as vendas: nenhuma quantidade paga as despesas fixas.'
+          : 'O custo variável é igual ou maior que as vendas: o mês fecha no prejuízo mesmo sem despesas fixas.')
+        : `${money.format(item.fixedTotal)} ÷ (1 − ${percent.format(item.variableRatio)}). Vale para o mix de produtos vendido neste mês.`);
     const meter = document.getElementById('profitMeter');
-    meter.hidden = !(Number.isFinite(item.breakEven) && item.breakEven > 0);
+    meter.hidden = !(Number.isFinite(item.breakEvenSales) && item.breakEvenSales > 0);
     if (!meter.hidden) {
-      const share = item.bags / item.breakEven;
+      const share = item.sales / item.breakEvenSales;
       document.getElementById('profitMeterFill').style.width = `${Math.min(100, share * 100)}%`;
       meter.classList.toggle('reached', share >= 1);
       set('profitMeterText', share >= 1
-        ? `${bagText(item.bags)} vendidos: ${bagText(item.bags - item.breakEven)} acima do equilíbrio.`
-        : `${bagText(item.bags)} vendidos: faltam ${bagText(item.breakEven - item.bags)} para o equilíbrio.`);
+        ? `${money.format(item.sales)} vendidos: ${money.format(item.sales - item.breakEvenSales)} acima do equilíbrio.`
+        : `${money.format(item.sales)} vendidos: faltam ${money.format(item.breakEvenSales - item.sales)} para o equilíbrio.`);
     }
 
     renderProfitHistory(months, key);
+  }
+
+  // Bloco "Por produto": uma linha por produto vendido no mês, com filtro por grupo.
+  function renderProfitProducts(item) {
+    const groupField = document.getElementById('profitGroupField');
+    const groupSelect = document.getElementById('profitGroup');
+    const groups = [...new Set(item.products.map(product => product.group || NO_GROUP_LABEL))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+    const hasGroups = item.products.some(product => product.group);
+    groupField.hidden = !hasGroups;
+    if (!hasGroups || !groups.includes(profitState.group)) profitState.group = '';
+    groupSelect.replaceChildren(new Option('Todos os grupos', ''), ...groups.map(group => new Option(group, group)));
+    groupSelect.value = profitState.group;
+
+    const shown = item.products.filter(product => !profitState.group || (product.group || NO_GROUP_LABEL) === profitState.group);
+    const body = document.getElementById('profitProductsBody');
+    const foot = document.getElementById('profitProductsFoot');
+    body.replaceChildren();
+    foot.replaceChildren();
+    if (!shown.length) {
+      const row = body.insertRow();
+      const cell = row.insertCell();
+      cell.colSpan = 9;
+      cell.className = 'empty-row';
+      cell.textContent = item.products.length ? 'Nenhum produto neste grupo.' : 'Nenhum produto vendido com detalhe neste mês.';
+      return;
+    }
+    const money2 = value => (value === null ? '—' : money.format(value));
+    shown.forEach(product => {
+      const row = body.insertRow();
+      const cell = (text, className) => {
+        const node = row.insertCell();
+        node.textContent = text;
+        if (className) node.className = className;
+        return node;
+      };
+      cell(product.name);
+      cell(unitCount(product.qty, product), 'amount');
+      cell(money.format(product.revenue), 'amount');
+      cell(money.format(product.cost), 'amount');
+      cell(`${money2(product.unitCost)}`, 'amount');
+      cell(money2(product.avgPrice), 'amount');
+      cell(money2(product.spread), `amount${product.spread !== null && product.spread < 0 ? ' profit-negative' : ''}`);
+      cell(product.margin === null ? '—' : percent.format(product.margin), `amount${product.margin !== null && product.margin < 0 ? ' profit-negative' : ''}`);
+      cell(product.breakEven === null ? '—' : product.breakEven === Infinity ? 'Não fecha' : unitCount(product.breakEven, product), 'amount');
+    });
+    // Sem filtro de grupo, a tabela fecha com os totais do mês (as vendas sem produto entram na receita).
+    const wholeMonth = !profitState.group;
+    if (wholeMonth && item.noDetailCount) {
+      const row = body.insertRow();
+      const label = row.insertCell();
+      label.textContent = `Sem produto (${number.format(item.noDetailCount)} ${item.noDetailCount === 1 ? 'venda' : 'vendas'})`;
+      label.title = 'Vendas sem o detalhe dos produtos: entram nos totais, mas não no custo de nenhum produto.';
+      const soldCell = row.insertCell();
+      soldCell.className = 'amount';
+      soldCell.textContent = '—';
+      const revenueCell = row.insertCell();
+      revenueCell.className = 'amount';
+      revenueCell.textContent = money.format(item.noDetailSales);
+      for (let n = 0; n < 6; n += 1) {
+        const dash = row.insertCell();
+        dash.className = 'amount';
+        dash.textContent = '—';
+      }
+    }
+    const revenue = wholeMonth ? item.sales : shown.reduce((sum, product) => sum + product.revenue, 0);
+    const cost = wholeMonth ? item.variable : shown.reduce((sum, product) => sum + product.cost, 0);
+    const totalRow = foot.insertRow();
+    const totalCell = (text, className, span, label) => {
+      const node = totalRow.insertCell();
+      node.textContent = text;
+      if (className) node.className = className;
+      if (span) node.colSpan = span;
+      if (label) node.dataset.label = label;
+    };
+    totalCell(wholeMonth ? 'Total do mês' : `Total de ${profitState.group}`, '', 2);
+    totalCell(money.format(revenue), 'amount', 0, 'Receita');
+    totalCell(money.format(cost), 'amount', 0, 'Custo');
+    totalCell('', '', 2);
+    totalCell('', '', 1);
+    totalCell(revenue > 0 ? percent.format((revenue - cost) / revenue) : '—', 'amount', 0, 'Margem');
+    totalCell('', '');
+    document.getElementById('profitProductsNote').textContent = 'Custo = despesas apontadas para o produto + a parte rateada. Sobra = preço médio − custo por unidade. Equilíbrio = a parte das despesas gerais que cabe ao produto (pela fatia da receita) ÷ sobra por unidade.';
+  }
+
+  // "Destino dos custos": o que cada categoria de despesa é para o Lucro mensal.
+  function profitAllocationCategories() {
+    const names = [...expenseCategories];
+    [...datasets.expenses, ...derivedExpenses()].forEach(entry => {
+      if (entry.category && !names.some(name => normalize(name) === normalize(entry.category))) names.push(entry.category);
+    });
+    return names;
+  }
+
+  function allocationRuleFor(category) {
+    const wanted = normalize(category);
+    const name = Object.keys(categoryAllocations).find(candidate => normalize(candidate) === wanted);
+    return name ? { name, rule: categoryAllocations[name] } : null;
+  }
+
+  async function saveCategoryAllocation(category, rule) {
+    const status = document.getElementById('profitAllocationStatus');
+    if (!isSafeAllocationKey(category)) {
+      status.textContent = 'Esse nome de categoria não pode receber um destino.';
+      return;
+    }
+    status.textContent = 'Salvando…';
+    try {
+      await saveExpenseChange(() => {
+        const found = allocationRuleFor(category);
+        if (found) delete categoryAllocations[found.name];
+        if (rule) categoryAllocations[category] = rule;
+      });
+      status.textContent = 'Destino salvo. O Lucro mensal já usa o novo destino.';
+    } catch (error) {
+      status.textContent = error.message || 'Não foi possível salvar o destino.';
+    }
+    renderProfit();
+    renderProfitAllocations();
+  }
+
+  function renderProfitAllocations() {
+    const body = document.getElementById('profitAllocationBody');
+    if (!body) return;
+    // Não redesenha enquanto a pessoa digita um percentual.
+    if (body.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return;
+    const products = productsState.list.filter(product => product.active);
+    // O redesenho troca os controles; guarda qual tinha o foco para devolvê-lo ao novo.
+    const focused = body.contains(document.activeElement) ? document.activeElement.getAttribute('aria-label') : null;
+    body.replaceChildren();
+    profitAllocationCategories().forEach(category => {
+      const found = allocationRuleFor(category);
+      const current = found ? found.rule.to : '';
+      const row = body.insertRow();
+      row.insertCell().textContent = category;
+      const defaultTo = ProfitCalc.destinationOf({ category }, {}).to;
+      const selectCell = row.insertCell();
+      const select = document.createElement('select');
+      select.setAttribute('aria-label', `Destino do custo da categoria ${category}`);
+      select.add(new Option(`Padrão (${DESTINATION_LABELS[defaultTo].toLowerCase()})`, ''));
+      select.add(new Option(DESTINATION_LABELS.shared, ProfitCalc.SHARED));
+      select.add(new Option(DESTINATION_LABELS.general, ProfitCalc.GENERAL));
+      products.forEach(product => select.add(new Option(`Só ${product.name}`, `${ProfitCalc.PRODUCT_PREFIX}${product.key}`)));
+      if (current.startsWith(ProfitCalc.PRODUCT_PREFIX) && ![...select.options].some(option => option.value === current)) select.add(new Option(destinationLabel(current), current));
+      select.value = current;
+      select.addEventListener('change', () => saveCategoryAllocation(category, select.value ? { to: select.value } : null));
+      selectCell.append(select);
+
+      const splitCell = row.insertCell();
+      if (current === ProfitCalc.SHARED && products.length > 1) {
+        const split = (found.rule.split) || {};
+        const group = document.createElement('div');
+        group.className = 'profit-split';
+        products.forEach(product => {
+          const label = document.createElement('label');
+          label.append(`${product.name} `);
+          const input = document.createElement('input');
+          input.type = 'text';
+          input.inputMode = 'decimal';
+          input.size = 4;
+          input.placeholder = 'auto';
+          input.value = split[product.key] ? String(split[product.key]).replace('.', ',') : '';
+          input.dataset.key = product.key;
+          input.setAttribute('aria-label', `Percentual de ${category} para ${product.name}`);
+          input.addEventListener('keydown', event => {
+            if (event.key === 'Enter') { event.preventDefault(); group.querySelector('button').click(); }
+          });
+          label.append(input, ' %');
+          group.append(label);
+        });
+        const apply = document.createElement('button');
+        apply.type = 'button';
+        apply.className = 'button';
+        apply.textContent = 'Aplicar';
+        apply.setAttribute('aria-label', `Aplicar a divisão do rateio de ${category}`);
+        apply.addEventListener('click', () => {
+          const next = {};
+          let total = 0;
+          let invalid = false;
+          group.querySelectorAll('input').forEach(input => {
+            const text = input.value.trim().replace(',', '.');
+            input.removeAttribute('aria-invalid');
+            if (!text) return;
+            const value = Number(text);
+            if (!Number.isFinite(value) || value <= 0 || value > 100) { invalid = true; input.setAttribute('aria-invalid', 'true'); }
+            else { next[input.dataset.key] = value; total += value; }
+          });
+          const status = document.getElementById('profitAllocationStatus');
+          if (invalid) { status.textContent = 'Use percentuais maiores que 0 e até 100, ou deixe em branco.'; return; }
+          if (Object.keys(next).length && Math.abs(total - 100) > 0.01) { status.textContent = `Os percentuais somam ${String(roundMoney(total)).replace('.', ',')}%. A soma precisa ser 100%.`; return; }
+          saveCategoryAllocation(category, Object.keys(next).length ? { to: ProfitCalc.SHARED, split: next } : { to: ProfitCalc.SHARED });
+        });
+        group.append(apply);
+        splitCell.append(group);
+      } else {
+        splitCell.textContent = current === ProfitCalc.SHARED ? 'Pela receita do mês' : '—';
+      }
+    });
+    if (focused) {
+      const again = [...body.querySelectorAll('[aria-label]')].find(node => node.getAttribute('aria-label') === focused);
+      if (again) again.focus();
+    }
   }
 
   function renderProfitHistory(months, key) {
@@ -8145,7 +8373,7 @@
     if (!rows.length) {
       const row = body.insertRow();
       const cell = row.insertCell();
-      cell.colSpan = 8;
+      cell.colSpan = 7;
       cell.className = 'empty-row';
       cell.textContent = 'Sem vendas nem despesas nos últimos 12 meses.';
       return;
@@ -8166,9 +8394,8 @@
       cell(item.margin === null ? '—' : `${rowStatus && rowStatus.below ? '▼ ' : ''}${percent.format(item.margin)}`,
         `amount${item.margin !== null && item.margin < 0 ? ' profit-negative' : ''}${rowStatus && rowStatus.below ? ' profit-below-target' : ''}`);
       if (rowStatus && rowStatus.below) row.cells[row.cells.length - 1].title = `Abaixo da meta de ${percent.format(marginTarget)}`;
-      cell(item.bags ? number.format(item.bags) : '—', 'amount');
-      cell(item.costPerBag === null ? '—' : money.format(item.costPerBag), 'amount');
-      cell(item.breakEven === null ? '—' : item.breakEven === Infinity ? 'Não fecha' : number.format(item.breakEven), 'amount');
+      cell(money.format(item.variable), 'amount');
+      cell(item.breakEvenSales === null ? '—' : item.breakEvenSales === Infinity ? 'Não fecha' : money.format(item.breakEvenSales), 'amount');
     });
   }
 
@@ -8628,7 +8855,7 @@
     profitState.loading = true;
     renderProfit();
     document.getElementById('profitHeading').focus();
-    // Sempre relê as vendas do banco: elas trazem os valores e os sacos do mês.
+    // Sempre relê as vendas do banco: elas trazem os valores e os itens (produto e quantidade) do mês.
     try {
       await loadAppSheet();
     } finally {
@@ -9030,6 +9257,7 @@
     remove: document.getElementById('expenseDelete'),
     cancel: document.getElementById('expenseCancel'),
     save: document.getElementById('expenseSave'),
+    allocation: document.getElementById('expenseAllocation'),
     categoriesPanel: document.getElementById('expenseCategoriesPanel'),
     categoryList: document.getElementById('expenseCategoryList'),
     categoryForm: document.getElementById('expenseCategoryForm'),
@@ -9217,6 +9445,7 @@
         payee: override.payee || parcel.supplierName || '',
         receipt: '',
         receiptFile: override.receiptFile || null,
+        allocation: override.allocation || '',
         notes: override.notes || parcel.note || '',
         paidOn,
         updatedBy: override.updatedBy || '',
@@ -9245,6 +9474,7 @@
         payee: override.payee || '',
         receipt: '',
         receiptFile: override.receiptFile || null,
+        allocation: override.allocation || '',
         notes: override.notes || '',
         paidOn,
         updatedBy: override.updatedBy || '',
@@ -9307,11 +9537,13 @@
     const snapshot = {
       expenses: datasets.expenses,
       overrides: expenseOverrides,
+      allocations: categoryAllocations,
       categories: expenseCategories,
       links: billLinks
     };
     datasets.expenses = datasets.expenses.map(entry => ({ ...entry }));
     expenseOverrides = JSON.parse(JSON.stringify(expenseOverrides));
+    categoryAllocations = JSON.parse(JSON.stringify(categoryAllocations));
     expenseCategories = [...expenseCategories];
     billLinks = { ...billLinks };
     change();
@@ -9320,6 +9552,7 @@
     } catch (error) {
       datasets.expenses = snapshot.expenses;
       expenseOverrides = snapshot.overrides;
+      categoryAllocations = snapshot.allocations;
       expenseCategories = snapshot.categories;
       billLinks = snapshot.links;
       throw error;
@@ -9591,7 +9824,7 @@
   function applyExpenseUpdate(entry, changes) {
     const stamp = { updatedBy: currentUser ? currentUser.email : '', updatedAt: new Date().toISOString() };
     if (entry.source === 'nfe' || entry.source === 'bill') {
-      const allowed = ['category', 'payment', 'payee', 'notes', 'receiptFile'];
+      const allowed = ['category', 'payment', 'payee', 'notes', 'receiptFile', 'allocation'];
       const current = expenseOverrides[entry.id] || {};
       const next = { ...current, ...stamp };
       allowed.forEach(field => { if (field in changes) next[field] = field === 'receiptFile' ? serializeReceiptFile(changes[field]) : changes[field]; });
@@ -9606,6 +9839,16 @@
     if (selected && !list.includes(selected)) list.push(selected);
     expense.category.replaceChildren(new Option('Escolha a categoria', ''), ...list.map(item => new Option(item, item)));
     expense.category.value = selected || '';
+  }
+
+  // "Destino do custo" da despesa no Lucro mensal. Vazio = o destino da categoria.
+  function fillAllocationSelect(selected) {
+    const options = [new Option('Padrão da categoria', ''), new Option(DESTINATION_LABELS.shared, ProfitCalc.SHARED), new Option(DESTINATION_LABELS.general, ProfitCalc.GENERAL)];
+    productsState.list.filter(product => product.active || `${ProfitCalc.PRODUCT_PREFIX}${product.key}` === selected)
+      .forEach(product => options.push(new Option(`Só ${product.name}`, `${ProfitCalc.PRODUCT_PREFIX}${product.key}`)));
+    if (selected && !options.some(option => option.value === selected)) options.push(new Option(destinationLabel(selected), selected));
+    expense.allocation.replaceChildren(...options);
+    expense.allocation.value = selected || '';
   }
 
   function syncReceiptControls(file) {
@@ -9633,6 +9876,8 @@
     expense.description.value = entry ? entry.description || '' : '';
     [expense.date, expense.amount, expense.description].forEach(field => { field.disabled = derived; });
     fillCategorySelect(entry ? entry.category : '');
+    fillAllocationSelect(entry && entry.allocation ? entry.allocation : '');
+    if (!productsState.loaded) loadProducts().then(() => { if (!expense.form.hidden) fillAllocationSelect(expense.allocation.value); }).catch(() => {});
     const payments = [...expense.payment.options].map(option => option.value);
     if (entry && entry.payment && !payments.includes(entry.payment)) expense.payment.add(new Option(entry.payment, entry.payment));
     expense.payment.value = entry ? entry.payment || '' : '';
@@ -9692,6 +9937,7 @@
         payment: expense.payment.value,
         payee: expense.payee.value.trim().replace(/\s+/g, ' '),
         notes: expense.notes.value.trim(),
+        allocation: expense.allocation.value,
         receiptFile
       };
       await saveExpenseChange(() => {

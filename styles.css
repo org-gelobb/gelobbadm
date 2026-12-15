@@ -755,9 +755,10 @@ footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8p
   .sales-sheet-status { border-radius: var(--r-md); }
 
   /* Tabelas viram listas de cartões; os rótulos vêm de ui-enhance.js */
-  table.stack, table.stack tbody, table.stack tr, table.stack td { display: block; }
+  table.stack, table.stack tbody, table.stack tfoot, table.stack tr, table.stack td { display: block; }
   table.stack thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-  table.stack tbody tr { padding: 14px 16px; border-top: 1px solid var(--line); }
+  table.stack tbody tr, table.stack tfoot tr { padding: 14px 16px; border-top: 1px solid var(--line); }
+  table.stack tfoot td:empty { display: none; }
   table.stack td { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; padding: 4px 0; border: 0; text-align: right; white-space: normal !important; }
   table.stack td::before { content: attr(data-label); flex: 0 0 auto; color: var(--muted); font-size: 12px; font-weight: 700; text-align: left; }
   table.stack td:first-child:not(.empty-row) { display: block; padding: 0 0 8px; color: var(--ink); font-size: 16px; font-weight: 800; text-align: left; }
@@ -818,6 +819,20 @@ footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8p
 .profit-kpis .kpi.margin-above-target .kpi-sub { color: var(--green); font-weight: 700; }
 .profit-table td.profit-below-target { color: var(--red); font-weight: 700; background: var(--red-soft); }
 .profit-table td.amount { white-space: nowrap; }
+/* Sombra na borda que ainda tem coluna escondida: some quando a tabela já está toda à vista (o fundo "local" cobre a sombra). */
+.table-scroll.profit-table {
+  background:
+    linear-gradient(to right, var(--surface) 30%, rgba(255, 255, 255, 0)) left center / 36px 100% no-repeat local,
+    linear-gradient(to left, var(--surface) 30%, rgba(255, 255, 255, 0)) right center / 36px 100% no-repeat local,
+    radial-gradient(farthest-side at 0 50%, rgba(10, 28, 89, 0.22), rgba(10, 28, 89, 0)) left center / 12px 100% no-repeat scroll,
+    radial-gradient(farthest-side at 100% 50%, rgba(10, 28, 89, 0.22), rgba(10, 28, 89, 0)) right center / 12px 100% no-repeat scroll;
+}
+.table-scroll.profit-table:focus-visible { outline: 2px solid var(--marinho); outline-offset: 2px; }
+.profit-table tfoot td { font-weight: 700; border-top: 1.5px solid var(--marinho); }
+.profit-table select { max-width: 100%; }
+.profit-split { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.profit-split label { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; }
+.profit-split input { width: 4.5em; padding: 4px 6px; }
 .profit-table th, .profit-table td { padding-left: 8px; padding-right: 8px; }
 .profit-table tr.profit-row-selected td.profit-below-target { color: var(--red); background: var(--red-soft); box-shadow: inset 0 0 0 1px var(--red); }
 .profit-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }

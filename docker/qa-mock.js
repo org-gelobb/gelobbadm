@@ -443,12 +443,20 @@ function peopleAction(body) {
 }
 
 // Vendas no banco (mesmo formato de /api/sales-admin?view=entries): as do app + lotes de arquivos importados.
-// Linha: [data, endereço, valor total, valor do gelo, pagamento, qtd de gelo, região, comprovante, origem, lote].
+// Linha: [data, endereço, total, pagamento, região, comprovante, origem, lote, itens].
 const { normalizeChunk } = require(require('path').join(process.env.APP_ROOT || process.cwd(), 'api/_lib/sales-import.js'));
 const importBatches = [{ id: 'b0000000-0000-4000-8000-000000000001', name: 'Vendas 2025', status: 'complete', createdAt: '2026-01-05T12:00:00Z', rows: rows.slice(0, 60).map(r => [r[0].replace('2026', '2025'), r[1], r[2] + r[3], r[2], 'PIX', Math.round(r[2] / 10), 'Centro de São Paulo (aproximado)', '']) }];
 function entriesView() {
-  const app = rows.map(r => [r[0], r[1], r[2] + r[3], r[2], r[4], r[5], '', '', '', '']);
-  const imported = importBatches.filter(b => b.status === 'complete').flatMap(b => b.rows.map(r => [...r.slice(0, 8), b.name, b.id]));
+  // Coluna 11: itens [chave, quantidade, total, nome, unidade, unidade no plural, grupo].
+  const metaOf = key => { const p = mockProducts.find(product => product.key === key); return [p.name, p.unit, p.unitPlural, p.group]; };
+  const itemsOf = (iceQty, iceTotal, waterTotal, i) => [
+    ...(iceQty > 0 ? [['gelo-5kg', iceQty, iceTotal, ...metaOf('gelo-5kg')]] : []),
+    ...(waterTotal > 0 ? [['galao-20l', Math.round(waterTotal / 15), waterTotal, ...metaOf('galao-20l')]] : []),
+    ...(i % 9 === 0 ? [['cerveja-lata', 12, 60, ...metaOf('cerveja-lata')]] : [])
+  ];
+  // Uma venda a cada 31 vem sem itens (importada sem detalhe), para exercitar a linha "Sem produto".
+  const app = rows.map((r, i) => { const items = i % 31 === 7 ? [] : itemsOf(r[5], r[2], r[3], i); return [r[0], r[1], r[2] + r[3] + (i % 9 === 0 ? 60 : 0), r[4], '', '', '', '', items]; });
+  const imported = importBatches.filter(b => b.status === 'complete').flatMap(b => b.rows.map(r => [r[0], r[1], r[2], r[4], r[6], r[7], b.name, b.id, itemsOf(r[5], r[3], r[2] - r[3], 1)]));
   return {
     ok: true, rows: [...app, ...imported], salesAppUrl: 'http://localhost:3001',
     imports: importBatches.filter(b => b.status === 'complete').map(b => ({ id: b.id, name: b.name, rows: b.rows.length, mirrorToSheet: true, createdByName: 'Admin', createdAt: b.createdAt })),

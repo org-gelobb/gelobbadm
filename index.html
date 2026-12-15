@@ -229,7 +229,7 @@
             <svg viewBox="0 0 24 24" fill="none"><path d="M4 17.5 9.5 12l3.5 3.5L20 8.5M15 8.5h5v5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </span>
           <span class="home-choice-title">Lucro mensal</span>
-          <span class="home-choice-description">Vendas menos despesas, custo por saco e ponto de equilíbrio.</span>
+          <span class="home-choice-description">Vendas menos despesas, lucro por produto e ponto de equilíbrio.</span>
         </button>
         <button class="home-choice" id="homeCashflowButton" type="button" aria-controls="cashflowPage">
           <span class="home-choice-icon" aria-hidden="true">
@@ -446,6 +446,17 @@
             </div>
             <p class="account-status" id="productsStatus" role="status" aria-live="polite"></p>
           </section>
+          <section class="settings-section" id="settingsCostAllocation" data-settings-permission="finance" aria-labelledby="settingsCostAllocationTitle">
+            <h3 id="settingsCostAllocationTitle">Financeiro › Destino dos custos</h3>
+            <p class="cashflow-hint">Para onde vai cada categoria de despesa no Lucro mensal por produto: rateada entre os produtos, direto num produto ou despesa geral (fixa). Uma despesa pode ter um destino só dela, no formulário de Despesas. Em categorias sem destino escolhido (como Contas), uma conta de luz é rateada pela descrição; o resto é despesa geral.</p>
+            <p class="account-status" id="profitAllocationStatus" role="status" aria-live="polite"></p>
+            <div class="table-scroll sales-app-table profit-table" tabindex="0" role="region" aria-label="Destino dos custos por categoria">
+              <table>
+                <thead><tr><th scope="col">Categoria</th><th scope="col">Destino</th><th scope="col">Divisão do rateio</th></tr></thead>
+                <tbody id="profitAllocationBody"><tr><td class="empty-row" colspan="3">Carregando…</td></tr></tbody>
+              </table>
+            </div>
+          </section>
         </section>
       </div>
     </section>
@@ -580,6 +591,7 @@
         <label class="contract-field" for="expenseAmount">Valor (R$)<input id="expenseAmount" type="text" inputmode="decimal" autocomplete="off" required></label>
         <label class="contract-field full-width" for="expenseDescription">Descrição<input id="expenseDescription" type="text" maxlength="120" autocomplete="off" required></label>
         <label class="contract-field" for="expenseCategory">Categoria<select id="expenseCategory" required></select></label>
+        <label class="contract-field" for="expenseAllocation">Destino do custo (Lucro mensal)<select id="expenseAllocation"></select></label>
         <label class="contract-field" for="expensePayment">Forma de pagamento
           <select id="expensePayment">
             <option value="">—</option>
@@ -1112,7 +1124,7 @@
       <div class="sales-app-heading">
         <div class="contracts-heading">
           <h1 id="profitHeading" tabindex="-1">Lucro mensal</h1>
-          <p>Vendas menos despesas do mês, quanto custa cada saco de 5 kg e quantos sacos pagam as despesas fixas.</p>
+          <p>Vendas menos despesas do mês, quanto cada produto custa e deixa de sobra e quanto a empresa precisa vender para pagar as despesas fixas.</p>
         </div>
         <div class="sales-area-actions">
           <label class="filter-field"><span>Meta de margem (%)</span><input id="profitTarget" type="text" inputmode="decimal" autocomplete="off" placeholder="Sem meta"></label>
@@ -1128,16 +1140,31 @@
         <article class="card kpi"><div class="kpi-top"><span>Despesas</span></div><div class="kpi-value" id="profitExpenses">—</div><div class="kpi-sub" id="profitExpensesSub">—</div><div class="kpi-delta" id="profitExpensesDelta"></div></article>
       </section>
 
+      <section class="card panel" aria-labelledby="profitProductsTitle">
+        <div class="panel-heading">
+          <div><h2 id="profitProductsTitle">Por produto</h2><p class="panel-subtitle">Quanto cada produto vendeu, custou e deixou de sobra no mês.</p></div>
+          <label class="filter-field" id="profitGroupField" hidden><span>Grupo</span><select id="profitGroup" aria-label="Filtrar produtos por grupo"></select></label>
+        </div>
+        <div class="table-scroll sales-app-table profit-table" tabindex="0" role="region" aria-label="Tabela por produto">
+          <table>
+            <thead><tr><th scope="col">Produto</th><th scope="col" class="amount">Vendido</th><th scope="col" class="amount">Receita</th><th scope="col" class="amount">Custo</th><th scope="col" class="amount">Custo/un.</th><th scope="col" class="amount">Preço médio</th><th scope="col" class="amount">Sobra/un.</th><th scope="col" class="amount">Margem</th><th scope="col" class="amount">Equilíbrio</th></tr></thead>
+            <tbody id="profitProductsBody"><tr><td class="empty-row" colspan="9">Carregando…</td></tr></tbody>
+            <tfoot id="profitProductsFoot"></tfoot>
+          </table>
+        </div>
+        <p class="profit-footnote" id="profitProductsNote"></p>
+      </section>
+
       <div class="profit-grid">
         <section class="card panel profit-panel" aria-labelledby="profitCostTitle">
-          <div class="panel-heading"><div><h2 id="profitCostTitle">Custo por saco de 5 kg</h2><p class="panel-subtitle">(Matéria-prima + embalagem + energia) ÷ sacos vendidos no mês.</p></div></div>
+          <div class="panel-heading"><div><h2 id="profitCostTitle">Custos do mês</h2><p class="panel-subtitle">O que vai para os produtos e o que é despesa geral.</p></div></div>
           <dl class="profit-lines" id="profitCostLines"></dl>
-          <div class="profit-result"><span>Custo por saco</span><strong id="profitCostPerBag">—</strong><small id="profitCostPerBagSub"></small></div>
+          <div class="profit-result"><span>Custo variável</span><strong id="profitVariable">—</strong><small id="profitVariableSub"></small></div>
           <p class="profit-footnote" id="profitCostNote"></p>
         </section>
 
         <section class="card panel profit-panel" aria-labelledby="profitBreakEvenTitle">
-          <div class="panel-heading"><div><h2 id="profitBreakEvenTitle">Ponto de equilíbrio</h2><p class="panel-subtitle">Sacos por mês que pagam as despesas fixas.</p></div></div>
+          <div class="panel-heading"><div><h2 id="profitBreakEvenTitle">Ponto de equilíbrio da empresa</h2><p class="panel-subtitle">Quanto vender no mês para pagar as despesas fixas.</p></div></div>
           <dl class="profit-lines" id="profitBreakEvenLines"></dl>
           <div class="profit-result"><span>Equilíbrio</span><strong id="profitBreakEven">—</strong><small id="profitBreakEvenSub"></small></div>
           <div class="profit-meter" id="profitMeter" hidden>
@@ -1150,10 +1177,10 @@
       <section class="card panel" aria-labelledby="profitHistoryTitle">
         <div class="panel-heading"><div><h2 id="profitHistoryTitle">Últimos 12 meses</h2><p class="panel-subtitle">Lucro de cada mês até o escolhido acima.</p></div></div>
         <div class="chart-wrap" id="profitChart"><div class="chart-empty">Carregando…</div></div>
-        <div class="table-scroll sales-app-table profit-table">
+        <div class="table-scroll sales-app-table profit-table" tabindex="0" role="region" aria-label="Histórico dos últimos 12 meses">
           <table>
-            <thead><tr><th scope="col">Mês</th><th scope="col" class="amount">Vendas</th><th scope="col" class="amount">Despesas</th><th scope="col" class="amount">Lucro</th><th scope="col" class="amount">Margem</th><th scope="col" class="amount">Sacos</th><th scope="col" class="amount">Custo/saco</th><th scope="col" class="amount">Equilíbrio</th></tr></thead>
-            <tbody id="profitHistoryBody"><tr><td class="empty-row" colspan="8">Carregando…</td></tr></tbody>
+            <thead><tr><th scope="col">Mês</th><th scope="col" class="amount">Vendas</th><th scope="col" class="amount">Despesas</th><th scope="col" class="amount">Lucro</th><th scope="col" class="amount">Margem</th><th scope="col" class="amount">Custo variável</th><th scope="col" class="amount">Equilíbrio</th></tr></thead>
+            <tbody id="profitHistoryBody"><tr><td class="empty-row" colspan="7">Carregando…</td></tr></tbody>
           </table>
         </div>
       </section>
@@ -1869,6 +1896,7 @@
   <script async id="xlsxLibrary" src="/vendor/xlsx-0.20.3.full.min.js"></script>
   <script src="/vendor/echarts-5.6.0.min.js"></script>
   <script src="/accountant-export.js"></script>
+  <script src="/profit.js"></script>
   <script src="/app.js"></script>
   <script src="/fiscal.js"></script>
   <script src="/control.js"></script>
