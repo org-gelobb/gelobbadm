@@ -2271,15 +2271,13 @@
 
   // ---------- A receber: baixa das vendas á receber ----------
   // A venda continua com pagamento á receber; a baixa (data, forma e quem deu) é um registro à parte,
-  // guardado só no Supabase. Desfazer a baixa devolve a venda para a lista em aberto.
+  // guardado só no Supabase.
   const receivables = {
     panel: document.getElementById('salesReceivablesPanel'),
     summary: document.getElementById('receivablesSummary'),
     status: document.getElementById('receivablesStatus'),
     refresh: document.getElementById('receivablesRefresh'),
     openBody: document.getElementById('receivablesOpenBody'),
-    settledBody: document.getElementById('receivablesSettledBody'),
-    settledNote: document.getElementById('receivablesSettledNote'),
     form: document.getElementById('receivableForm'),
     formSale: document.getElementById('receivableFormSale'),
     date: document.getElementById('receivableDate'),
@@ -2319,7 +2317,6 @@
       receivables.data = null;
         receivables.summary.textContent = '—';
       receivableEmptyRow(receivables.openBody, error.message, 6);
-      receivableEmptyRow(receivables.settledBody, '—', 8);
     } finally {
       if (request === receivables.request) receivables.refresh.disabled = false;
     }
@@ -2328,11 +2325,10 @@
   function renderReceivables() {
     const data = receivables.data;
     if (!data) return;
-    const { open, openTotal, settled } = data;
+    const { open, openTotal } = data;
     receivables.summary.textContent = open.length
       ? `${number.format(open.length)} ${open.length === 1 ? 'venda' : 'vendas'} em aberto · ${money.format(openTotal)}`
       : 'Nenhuma venda á receber em aberto.';
-    receivables.settledNote.textContent = `· recebidas nos últimos ${data.settledDays} dias`;
 
     if (!open.length) receivableEmptyRow(receivables.openBody, 'Nada a receber. Todas as vendas á receber já tiveram baixa.', 6);
     else {
@@ -2353,33 +2349,6 @@
         button.type = 'button';
         button.dataset.receivableSettle = sale.id;
         button.setAttribute('aria-label', `Dar baixa na venda de ${formatIsoDate(sale.saleDate)}, ${sale.address}, ${money.format(sale.total)}`);
-        actionsCell.append(button);
-      });
-    }
-
-    if (!settled.length) receivableEmptyRow(receivables.settledBody, `Nenhuma baixa nos últimos ${data.settledDays} dias.`, 8);
-    else {
-      receivables.settledBody.replaceChildren();
-      settled.forEach(sale => {
-        const row = receivables.settledBody.insertRow();
-        salesCell(row, formatIsoDate(sale.saleDate));
-        salesCell(row, sale.sellerName);
-        salesCell(row, sale.address);
-        salesCell(row, money.format(sale.total), 'amount');
-        const receivedCell = row.insertCell();
-        receivedCell.className = 'receivable-by';
-        receivedCell.append(formatIsoDate(sale.settlement.receivedOn), closingElement('small', '', sale.daysOpen ? `${daysOpenText(sale.daysOpen)} depois da venda` : 'no dia da venda'));
-        salesCell(row, RECEIVED_METHODS[sale.settlement.method] || sale.settlement.method);
-        const byCell = row.insertCell();
-        byCell.className = 'receivable-by';
-        const when = new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' }).format(new Date(sale.settlement.settledAt));
-        byCell.append(sale.settlement.settledByName || '—', closingElement('small', '', `em ${when}`));
-        const actionsCell = row.insertCell();
-        actionsCell.className = 'sales-actions';
-        const button = closingElement('button', 'contract-edit-button', 'Desfazer');
-        button.type = 'button';
-        button.dataset.receivableUndo = sale.settlement.id;
-        button.setAttribute('aria-label', `Desfazer a baixa da venda de ${formatIsoDate(sale.saleDate)}, ${sale.address}`);
         actionsCell.append(button);
       });
     }
@@ -2444,22 +2413,6 @@
     } catch (error) {
       receivables.save.disabled = false;
       salesStatusMessage(receivables.formStatus, error.message);
-    }
-  });
-
-  receivables.settledBody.addEventListener('click', async event => {
-    const button = event.target.closest('[data-receivable-undo]');
-    if (!button || !receivables.data) return;
-    const sale = receivables.data.settled.find(item => item.settlement.id === button.dataset.receivableUndo);
-    if (!sale || !window.confirm(`Desfazer a baixa da venda de ${formatIsoDate(sale.saleDate)} (${sale.address}, ${money.format(sale.total)})? Ela volta para a lista em aberto.`)) return;
-    button.disabled = true;
-    try {
-      await salesAdminRequest('POST', '', { action: 'undoSettlement', id: sale.settlement.id });
-      await loadReceivables();
-      salesStatusMessage(receivables.status, `Baixa desfeita: ${sale.address} voltou para em aberto.`, true);
-    } catch (error) {
-      button.disabled = false;
-      salesStatusMessage(receivables.status, error.message);
     }
   });
 

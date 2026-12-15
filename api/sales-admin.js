@@ -199,7 +199,6 @@ async function listPendingClosings(client) {
 // ---------- Baixa das vendas á receber ----------
 const SETTLEMENT_COLUMNS = 'id, sale_id, received_on, method, settled_by_name, settled_at';
 const SETTLEMENT_METHODS = new Set(['dinheiro', 'pix', 'cartao', 'boleto']);
-const RECENT_SETTLEMENT_DAYS = 60;
 
 async function settlementTable(client) {
   const { error } = await client.from('sale_settlements').select('id').limit(1);
@@ -226,43 +225,20 @@ function receivableSale(sale, today) {
   };
 }
 
-// Vendas á receber sem baixa (todas, da mais antiga para a mais nova) e as baixas recebidas
-// nos últimos RECENT_SETTLEMENT_DAYS dias, para conferir ou desfazer.
+// Vendas á receber sem baixa, todas, da mais antiga para a mais nova.
 async function listReceivables(client) {
   await settlementTable(client);
   const today = todayInSaoPaulo();
   const [salesResult, settlementsResult] = await Promise.all([
     client.from('sales').select(SALE_COLUMNS).eq('payment', 'a_receber').neq('source', 'import')
       .order('sale_date', { ascending: true }).order('created_at', { ascending: true }).limit(20000),
-    client.from('sale_settlements').select(SETTLEMENT_COLUMNS).is('undone_at', null).limit(20000)
+    client.from('sale_settlements').select('sale_id').is('undone_at', null).limit(20000)
   ]);
   for (const result of [salesResult, settlementsResult]) if (result.error) throw result.error;
-  const settlements = new Map(settlementsResult.data.map(row => [row.sale_id, row]));
-  const open = [];
-  const settled = [];
-  const since = addDays(today, -(RECENT_SETTLEMENT_DAYS - 1));
-  salesResult.data.forEach(sale => {
-    const settlement = settlements.get(sale.id);
-    if (!settlement) {
-      open.push(receivableSale(sale, today));
-      return;
-    }
-    if (settlement.received_on < since) return;
-    settled.push({
-      ...receivableSale(sale, today),
-      daysOpen: daysBetween(sale.sale_date, settlement.received_on),
-      settlement: {
-        id: settlement.id,
-        receivedOn: settlement.received_on,
-        method: settlement.method,
-        settledByName: settlement.settled_by_name,
-        settledAt: settlement.settled_at
-      }
-    });
-  });
-  settled.sort((a, b) => (a.settlement.settledAt < b.settlement.settledAt ? 1 : -1));
-  const cents = list => list.reduce((sum, sale) => sum + Math.round(sale.total * 100), 0) / 100;
-  return { today, open, openTotal: cents(open), settled, settledDays: RECENT_SETTLEMENT_DAYS };
+  const settled = new Set(settlementsResult.data.map(row => row.sale_id));
+  const open = salesResult.data.filter(sale => !settled.has(sale.id)).map(sale => receivableSale(sale, today));
+  const openTotal = open.reduce((sum, sale) => sum + Math.round(sale.total * 100), 0) / 100;
+  return { today, open, openTotal };
 }
 
 // ---------- Fluxo de caixa (Financeiro) ----------
