@@ -150,7 +150,7 @@ async function listClosing(client, date) {
   return { date, sellers, ...summarizeDay(salesResult.data) };
 }
 
-// Dias com venda e sem conferência (ou reabertos) nos últimos PENDING_DAYS dias, incluindo hoje.
+// Dias com venda em dinheiro e sem conferência (ou reabertos) nos últimos PENDING_DAYS dias, incluindo hoje.
 // A janela é limitada porque as vendas de antes do fechamento existir nunca foram conferidas.
 const PENDING_DAYS = 30;
 
@@ -159,7 +159,7 @@ async function listPendingClosings(client) {
   const today = todayInSaoPaulo();
   const from = addDays(today, -(PENDING_DAYS - 1));
   const [salesResult, closingsResult, employeesResult] = await Promise.all([
-    client.from('sales').select('employee_id, seller_name, sale_date').not('employee_id', 'is', null)
+    client.from('sales').select('employee_id, seller_name, sale_date, payment').not('employee_id', 'is', null)
       .gte('sale_date', from).lte('sale_date', today).limit(20000),
     client.from('sales_closings').select('employee_id, closing_date, needs_review').not('employee_id', 'is', null)
       .gte('closing_date', from).lte('closing_date', today),
@@ -173,6 +173,9 @@ async function listPendingClosings(client) {
     const key = `${sale.sale_date}|${sale.employee_id}`;
     const closing = closings.get(key);
     if (closing && !closing.needs_review) return;
+    // PIX, cartão, boleto e á receber não passam pela mão do entregador: só dia com dinheiro pede conferência
+    // (ou dia reaberto, porque a venda mudou depois de conferido).
+    if (!closing && sale.payment !== 'dinheiro') return;
     if (!days.has(sale.sale_date)) days.set(sale.sale_date, new Map());
     days.get(sale.sale_date).set(sale.employee_id, {
       employeeId: sale.employee_id,
