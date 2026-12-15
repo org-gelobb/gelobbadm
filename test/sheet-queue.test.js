@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { parseSaleFilters, parseLogFilters, listQueue, listLog, resendItem, PAGE_SIZE } = require('../api/_lib/sheet-queue');
+const { parseSaleFilters, parseLogFilters, listQueue, listLog, resendItem, expensesStatus, PAGE_SIZE } = require('../api/_lib/sheet-queue');
 
 const SALE = '00000000-0000-4000-8000-000000000001';
 const SALE2 = '00000000-0000-4000-8000-000000000002';
@@ -231,4 +231,93 @@ test('vendas gravadas juntas (mesmo created_at e data) saem em ordem estável pe
   const result = await listQueue(client, {});
   // id decrescente como último critério: sempre a mesma ordem, página após página.
   assert.deepEqual(result.items.map(item => item.address), ['c', 'b', 'a']);
+});
+
+// ---------- Despesas na planilha (issue #66) ----------
+const exp = (id, extra = {}) => ({ id, entity: 'expenses', sale_id: null, op: 'upsert', status: 'sent', attempts: 0, last_error: null, sent_at: null, next_try_at: null, summary: null, created_at: '2026-03-10T15:00:00Z', ...extra });
+
+test('despesas: sem nenhum envio ainda', async () => {
+  const status = await expensesStatus(fakeClient({}));
+  assert.deepEqual([status.available, status.status, status.failed, status.canResend, status.summary, status.sentAt, status.itemId], [true, 'never', false, false, null, null, null]);
+});
+
+test('despesas: o último envio concluído traz o resumo e a hora', async () => {
+  const client = fakeClient({ outbox: [exp(1, { sent_at: '2026-03-10T15:01:00Z', summary: { added: 3, updated: 1, removed: 2, total: 40 } }), exp(2, { status: 'sent', sent_at: '2026-03-11T09:00:00Z', summary: { added: 0, updated: 4, removed: 0, total: 40, extra: 'x' } })] });
+  const status = await expensesStatus(client);
+  assert.equal(status.status, 'sent');
+  assert.equal(status.itemId, 2);
+  assert.equal(status.sentAt, '2026-03-11T09:00:00Z');
+  assert.deepEqual(status.summary, { added: 0, updated: 4, removed: 0, total: 40, skipped: 0 }, 'só os números conhecidos');
+  assert.equal(status.canResend, false);
+});
+
+test('despesas: envio pendente mostra a próxima tentativa e guarda o resumo do último envio que deu certo', async () => {
+  const client = fakeClient({ outbox: [exp(1, { sent_at: '2026-03-10T15:01:00Z', summary: { added: 1, updated: 0, removed: 0, total: 9 } }), exp(2, { status: 'pending', attempts: 1, next_try_at: '2026-03-11T09:05:00Z', last_error: 'Planilha ocupada.' })] });
+  const status = await expensesStatus(client);
+  assert.equal(status.status, 'pending');
+  assert.equal(status.nextTryAt, '2026-03-11T09:05:00Z');
+  assert.equal(status.attempts, 1);
+  assert.deepEqual(status.summary, { added: 1, updated: 0, removed: 0, total: 9, skipped: 0 });
+  assert.equal(status.sentAt, '2026-03-10T15:01:00Z');
+  assert.equal(status.failed, false);
+});
+
+test('despesas: falha vale até um envio mais novo dar certo; itens substituídos não contam', async () => {
+  const client = fakeClient({ outbox: [exp(1, { status: 'dead', attempts: 5, last_error: 'Erro' }), exp(2, { status: 'superseded' })] });
+  const dead = await expensesStatus(client);
+  assert.deepEqual([dead.status, dead.failed, dead.canResend, dead.itemId, dead.lastError], ['dead', true, true, 1, 'Erro']);
+  client.tables.sheet_outbox.push(exp(3, { status: 'sent', sent_at: '2026-03-12T10:00:00Z' }));
+  const fixed = await expensesStatus(client);
+  assert.deepEqual([fixed.status, fixed.failed], ['sent', false]);
+});
+
+test('despesas: sem permissão de ver o erro, o texto não sai', async () => {
+  const client = fakeClient({ outbox: [exp(1, { status: 'dead', last_error: 'Senha 1a2b3c' })] });
+  assert.equal((await expensesStatus(client, { includeError: false })).lastError, '');
+  assert.equal((await expensesStatus(client, { includeError: false })).failed, true);
+});
+
+test('despesas: vendas não entram no estado das despesas', async () => {
+  const client = fakeClient({ outbox: [row(1, { status: 'dead', last_error: 'da venda' })] });
+  assert.equal((await expensesStatus(client)).status, 'never');
+});
+
+test('despesas: antes da migração (sem a coluna entity) a tela fica sem o bloco, sem erro', async () => {
+  const client = { from: () => { const q = { select: () => q, eq: () => q, in: () => q, order: () => q, limit: () => Promise.resolve({ data: null, error: { code: '42703', message: 'column sheet_outbox.entity does not exist' } }) }; return q; } };
+  assert.deepEqual(await expensesStatus(client), { available: false, status: 'never', failed: false });
+  const other = { from: () => { const q = { select: () => q, eq: () => q, in: () => q, order: () => q, limit: () => Promise.resolve({ data: null, error: { code: '57014', message: 'timeout' } }) }; return q; } };
+  await assert.rejects(() => expensesStatus(other), error => error.code === '57014');
+});
+
+test('a fila traz o bloco de despesas só na primeira página', async () => {
+  const sales = Array.from({ length: PAGE_SIZE + 5 }, (_, index) => sale(`s${String(index).padStart(3, '0')}`, { sheet_status: 'synced', sale_date: `2026-03-${String((index % 27) + 1).padStart(2, '0')}`, created_at: '2026-03-10T15:00:00Z', items: [] }));
+  const client = fakeClient({ sales, outbox: [exp(1, { status: 'sent', sent_at: '2026-03-10T15:01:00Z', summary: { added: 1, updated: 0, removed: 0, total: 5 } })] });
+  const first = await listQueue(client, {});
+  assert.equal(first.expenses.status, 'sent');
+  assert.equal(first.expenses.summary.total, 5);
+  const next = await listQueue(client, { offset: String(PAGE_SIZE) });
+  assert.equal(next.expenses, undefined);
+});
+
+test('erro ao ler o estado das despesas não derruba a lista de vendas: só o bloco some', async () => {
+  const base = fakeClient({ sales: [sale('s1', { sheet_status: 'synced', items: [], created_at: '2026-03-10T15:00:00Z' })] });
+  const failing = { ...base, from: table => {
+    const query = base.from(table);
+    if (table !== 'sheet_outbox') return query;
+    const select = query.select.bind(query);
+    query.select = (columns, opts) => {
+      if (typeof columns === 'string' && columns.includes('summary')) throw new Error('banco fora');
+      return select(columns, opts);
+    };
+    return query;
+  } };
+  const original = console.error;
+  console.error = () => {};
+  try {
+    const result = await listQueue(failing, {});
+    assert.equal(result.items.length, 1);
+    assert.equal(result.expenses.available, false);
+  } finally {
+    console.error = original;
+  }
 });

@@ -268,11 +268,9 @@
   const DEFAULT_EXPENSE_CATEGORIES = ['Contas', 'Alimentação', 'Compras', 'Transporte', 'Assinaturas', 'Embalagens', 'Matéria-prima',
     'Manutenção', 'Combustível', 'Aluguel', 'Salários/pagamentos', 'Impostos', 'Outros'];
   // "Salários" (lançamentos antigos/manuais) e "Salários/pagamentos" (folha) são a mesma categoria.
-  const PAYROLL_EXPENSE_CATEGORY = 'Salários/pagamentos';
-  function canonicalExpenseCategory(name) {
-    if (typeof name !== 'string') return name;
-    return name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase() === 'salarios' ? PAYROLL_EXPENSE_CATEGORY : name;
-  }
+  // A regra das despesas (categoria, derivadas de contas e notas) é a mesma do servidor: expenses-core.js.
+  const PAYROLL_EXPENSE_CATEGORY = ExpensesCore.PAYROLL_CATEGORY;
+  const canonicalExpenseCategory = ExpensesCore.canonicalCategory;
   function canonicalExpenseCategories(list) {
     return [...new Set(list.map(canonicalExpenseCategory))];
   }
@@ -520,6 +518,7 @@
     if (hasPermission('finance')) {
       await loadBills();
       loadExpenseParcels();
+      loadExpenseBackupNotice();
     }
     renderContractRecords();
     if (hasPermission('people')) {
@@ -1306,6 +1305,7 @@
     }
     closeSidebar();
     activeModule = module;
+    if (module === 'expenses') loadExpenseBackupNotice();
     homePage.hidden = true;
     financePage.hidden = true;
     elements.peoplePage.hidden = true;
@@ -3299,10 +3299,7 @@
     return amount === null || amount === undefined ? '—' : money.format(Number(amount));
   }
 
-  function billPaidAmount(bill) {
-    if (bill.paid_amount !== null && bill.paid_amount !== undefined) return Number(bill.paid_amount);
-    return bill.amount !== null && bill.amount !== undefined ? Number(bill.amount) : null;
-  }
+  const billPaidAmount = ExpensesCore.billPaidAmount;
 
   // ---------- Recorrência: regras, dias úteis e feriados ----------
   // Regra (bill_series.rule):
@@ -8850,6 +8847,8 @@
     clear: document.getElementById('sheetQueueClear'),
     refresh: document.getElementById('sheetQueueRefresh'),
     statusText: document.getElementById('sheetQueueStatusText'),
+    expenses: document.getElementById('sheetQueueExpenses'),
+    expensesList: document.getElementById('sheetQueueExpensesList'),
     removals: document.getElementById('sheetQueueRemovals'),
     removalsList: document.getElementById('sheetQueueRemovalsList'),
     list: document.getElementById('sheetQueueList'),
@@ -8874,6 +8873,21 @@
     sobrando: 'Linha sobrando na planilha: removida',
     abortado: 'Conferência interrompida por segurança (linhas demais desconhecidas)'
   };
+  // Conferência das despesas: uma linha por tipo, com quantas despesas foram corrigidas.
+  const sheetExpenseLogLabels = {
+    despesas_ausente: count => `${number.format(count)} ${count === 1 ? 'despesa ausente' : 'despesas ausentes'} na planilha: reenviadas`,
+    despesas_diferente: count => `${number.format(count)} ${count === 1 ? 'despesa diferente' : 'despesas diferentes'} na planilha: reenviadas`,
+    despesas_sobrando: count => `${number.format(count)} ${count === 1 ? 'linha sobrando' : 'linhas sobrando'} na aba Despesas: ${count === 1 ? 'removida' : 'removidas'}`,
+    despesas_abortado: count => `Conferência das despesas interrompida por segurança (${number.format(count)} linhas desconhecidas na aba)`
+  };
+  function sheetLogText(entry) {
+    const format = sheetExpenseLogLabels[entry.kind];
+    if (format) {
+      const detail = entry.detail || {};
+      return format(Number(detail.count ?? detail.orphans) || 0);
+    }
+    return sheetLogLabels[entry.kind] || entry.kind;
+  }
 
   function stopSheetQueueRefresh() {
     if (sheetQueueRefreshTimer) window.clearInterval(sheetQueueRefreshTimer);
@@ -9003,7 +9017,7 @@
       who.textContent = entry.label;
       line.append(who, document.createTextNode(' — '));
     }
-    line.append(document.createTextNode(sheetLogLabels[entry.kind] || entry.kind));
+    line.append(document.createTextNode(sheetLogText(entry)));
     lines.append(line);
     card.append(head, lines);
     return card;
@@ -9011,6 +9025,83 @@
 
   function renderSheetQueueItems() {
     sheetQueueEls.list.replaceChildren(...sheetQueueState.items.map(item => (sheetQueueState.tab === 'log' ? renderSheetLog(item) : renderSheetSale(item))));
+  }
+
+  const sheetExpenseStatusLabels = { never: 'Ainda não enviadas', pending: 'Na fila', processing: 'Enviando', sent: 'Enviadas', dead: 'Falhou' };
+
+  // Despesas na planilha: situação do último envio, o que ele mudou (incluídas, alteradas, removidas) e Reenviar se falhou.
+  function renderSheetExpenses(expenses) {
+    const section = sheetQueueEls.expenses;
+    // O bloco é recriado a cada leitura: se o foco estava no Reenviar, ele volta para o botão novo (ou para o título).
+    const hadFocus = sheetQueueEls.expensesList.contains(document.activeElement);
+    if (!expenses || expenses.available === false) {
+      section.hidden = true;
+      sheetQueueEls.expensesList.replaceChildren();
+      return;
+    }
+    section.hidden = false;
+    section.classList.toggle('is-failed', Boolean(expenses.failed));
+    const card = document.createElement('article');
+    card.className = 'audit-entry';
+    const head = document.createElement('div');
+    head.className = 'audit-entry-head';
+    const when = document.createElement('span');
+    when.textContent = expenses.sentAt ? `Último envio: ${auditTimeLabel(expenses.sentAt)}` : 'Nenhum envio concluído ainda';
+    head.append(when);
+    if (expenses.attempts && (expenses.status === 'dead' || expenses.status === 'pending')) {
+      const attempts = document.createElement('span');
+      attempts.textContent = `${expenses.attempts} ${expenses.attempts === 1 ? 'tentativa' : 'tentativas'}`;
+      head.append(attempts);
+    }
+    const lines = document.createElement('ul');
+    lines.className = 'audit-entry-lines';
+    const line = document.createElement('li');
+    const tone = expenses.status === 'dead' ? 'is-dead' : expenses.status === 'sent' ? 'is-ok' : '';
+    line.append(sheetTag(sheetExpenseStatusLabels[expenses.status] || expenses.status, tone));
+    const summary = expenses.summary;
+    if (summary) {
+      const part = (value, one, many) => `${number.format(value)} ${value === 1 ? one : many}`;
+      line.append(document.createTextNode(` ${part(summary.total, 'despesa', 'despesas')} na planilha · ${part(summary.added, 'incluída', 'incluídas')} · ${part(summary.updated, 'alterada', 'alteradas')} · ${part(summary.removed, 'removida', 'removidas')} no último envio`));
+    } else {
+      line.append(document.createTextNode(' Sem resumo de envio ainda.'));
+    }
+    lines.append(line);
+    if (summary && summary.skipped) {
+      const guard = document.createElement('li');
+      guard.append(sheetTag('Atenção', 'is-dead'), document.createTextNode(` ${number.format(summary.skipped)} ${summary.skipped === 1 ? 'linha' : 'linhas'} da aba Despesas não ${summary.skipped === 1 ? 'é conhecida' : 'são conhecidas'} e ${summary.skipped === 1 ? 'não foi removida' : 'não foram removidas'} por segurança. Confira se a planilha é a certa.`));
+      lines.append(guard);
+    }
+    card.append(head, lines);
+    if (expenses.status === 'pending' && expenses.nextTryAt) {
+      const next = document.createElement('p');
+      next.className = 'panel-subtitle';
+      next.textContent = `Próximo envio: ${auditTimeLabel(expenses.nextTryAt)}`;
+      card.append(next);
+    }
+    if (expenses.lastError && expenses.status !== 'sent') {
+      const error = document.createElement('p');
+      error.className = 'sheet-queue-error';
+      error.textContent = expenses.lastError;
+      card.append(error);
+    }
+    if (expenses.canResend && expenses.itemId) {
+      const actions = document.createElement('div');
+      actions.className = 'sheet-queue-actions';
+      const button = sheetResendButton(expenses.itemId);
+      button.dataset.sheetResendKind = 'expenses';
+      actions.append(button);
+      card.append(actions);
+    }
+    sheetQueueEls.expensesList.replaceChildren(card);
+    if (hadFocus) {
+      const heading = document.getElementById('sheetQueueExpensesHeading');
+      const again = card.querySelector('[data-sheet-resend]');
+      if (again) again.focus();
+      else {
+        heading.tabIndex = -1;
+        heading.focus();
+      }
+    }
   }
 
   // Remoções da planilha que falharam (venda já excluída, linha ainda lá): só Reenviar.
@@ -9072,6 +9163,8 @@
     sheetQueueState.items = [];
     sheetQueueState.hasMore = false;
     sheetQueueEls.list.replaceChildren();
+    sheetQueueEls.expenses.hidden = true;
+    sheetQueueEls.expensesList.replaceChildren();
     sheetQueueEls.removals.hidden = true;
     sheetQueueEls.removalsList.replaceChildren();
     sheetQueueEls.more.hidden = true;
@@ -9102,7 +9195,10 @@
       sheetQueueState.hasMore = Boolean(result.hasMore);
       if (sheetQueueState.tab === 'queue') {
         sheetQueueState.totals = { pending: Number(result.pending) || 0, dead: Number(result.dead) || 0 };
-        if (reset) renderSheetRemovals(Array.isArray(result.removals) ? result.removals : [], Number(result.removalsTotal) || 0);
+        if (reset) {
+          renderSheetExpenses(result.expenses);
+          renderSheetRemovals(Array.isArray(result.removals) ? result.removals : [], Number(result.removalsTotal) || 0);
+        }
       }
       sheetQueueEls.more.hidden = !sheetQueueState.hasMore;
       renderSheetQueueItems();
@@ -9214,10 +9310,11 @@
     if (sale) runSaleAction(button.dataset.saleAction, sale, button);
   });
 
-  // Reenviar uma remoção da planilha que falhou.
-  sheetQueueEls.removalsList.addEventListener('click', async event => {
+  // Reenviar um item que falhou: uma remoção da planilha ou o envio das despesas.
+  async function resendSheetItem(event) {
     const button = event.target.closest('[data-sheet-resend]');
     if (!button || button.disabled) return;
+    const isExpenses = button.dataset.sheetResendKind === 'expenses';
     button.disabled = true;
     try {
       const result = await salesAdminRequest('POST', '', { action: 'resendQueueItem', id: Number(button.dataset.sheetResend) });
@@ -9225,12 +9322,16 @@
       await loadSheetQueue({ reset: true });
       setSheetQueueStatus(result && result.discarded
         ? 'A venda foi excluída depois da falha, então o item foi descartado.'
-        : 'Remoção reenviada: ela entra na fila e a linha sai da planilha em até 1–2 minutos.');
+        : isExpenses
+          ? 'Despesas reenviadas: a aba Despesas é atualizada em até 1–2 minutos.'
+          : 'Remoção reenviada: ela entra na fila e a linha sai da planilha em até 1–2 minutos.');
     } catch (error) {
       button.disabled = false;
       setSheetQueueStatus(error && error.message ? error.message : 'Não foi possível reenviar agora.', 'error');
     }
-  });
+  }
+  sheetQueueEls.removalsList.addEventListener('click', resendSheetItem);
+  sheetQueueEls.expensesList.addEventListener('click', resendSheetItem);
 
   // Gestão de pessoas › Acessos ao app: funcionários do app de vendas (somente administrador).
   function showAppAccess() {
@@ -9711,16 +9812,15 @@
 
   function restoreExpense(entry) {
     // Despesas importadas antes do campo "Favorecido": a coluna Comprovante trazia quem recebeu.
-    const legacy = entry.payee === undefined;
-    const receiptIsLink = /^https?:\/\//i.test(entry.receipt || '');
+    const { payee, receipt } = ExpensesCore.payeeAndReceipt(entry);
     return {
       ...entry,
       category: canonicalExpenseCategory(entry.category),
       id: entry.id || newExpenseId(),
       source: entry.source || 'import',
       date: restoreDashboardDate(entry.date),
-      payee: legacy ? (receiptIsLink ? '' : entry.receipt || '') : entry.payee || '',
-      receipt: legacy && !receiptIsLink ? '' : entry.receipt || '',
+      payee,
+      receipt,
       receiptFile: entry.receiptFile && entry.receiptFile.path ? entry.receiptFile : null
     };
   }
@@ -9746,9 +9846,10 @@
     return serializeDateOnly(new Date());
   }
 
+  // O dia de um instante, no fuso do navegador.
+  const localDayOf = timestamp => serializeDateOnly(new Date(timestamp));
   function billPaidDate(bill) {
-    if (bill.paid_on) return bill.paid_on;
-    return bill.paid_at ? serializeDateOnly(new Date(bill.paid_at)) : '';
+    return ExpensesCore.billPaidDate(bill, localDayOf);
   }
 
   // ---------- Conta paga x despesa lançada ----------
@@ -9846,65 +9947,22 @@
   }
 
   function derivedExpenses() {
+    const derived = ExpensesCore.derivedExpenses({
+      parcels: expenseParcels,
+      bills,
+      overrides: expenseOverrides,
+      linkedBillIds: expenseLinkedBills,
+      billLinks,
+      expenseIds: datasets.expenses.map(entry => entry.id)
+    }, { dayOf: localDayOf });
+    // O núcleo devolve datas em texto; a tela trabalha com Date.
     const out = [];
-    expenseParcels.forEach(parcel => {
-      const override = expenseOverrides[parcel.id] || {};
-      const bill = parcel.billId ? bills.find(item => item.id === parcel.billId) : null;
-      const paidOn = bill ? (bill.paid_at ? billPaidDate(bill) : '') : (parcel.paidAt || '');
-      const paidAmount = bill && bill.paid_at ? billPaidAmount(bill) : null;
-      let date;
+    derived.forEach(entry => {
       try {
-        date = restoreDashboardDate(parcel.dueDate);
+        out.push({ ...entry, date: restoreDashboardDate(entry.date) });
       } catch {
-        return;
+        // data inválida: a despesa fica de fora, como antes
       }
-      out.push({
-        id: parcel.id,
-        source: 'nfe',
-        date,
-        description: `NF-e ${parcel.number ?? '—'} · ${parcel.supplierName || 'Fornecedor'}${parcel.installments > 1 ? ` (${parcel.installment}/${parcel.installments})` : ''}`,
-        category: canonicalExpenseCategory(override.category || parcel.category || 'Outros'),
-        payment: override.payment || '',
-        amount: paidOn && paidAmount !== null ? paidAmount : Number(parcel.value) || 0,
-        dueAmount: Number(parcel.value) || 0,
-        payee: override.payee || parcel.supplierName || '',
-        receipt: '',
-        receiptFile: override.receiptFile || null,
-        allocation: override.allocation || '',
-        notes: override.notes || parcel.note || '',
-        paidOn,
-        updatedBy: override.updatedBy || '',
-        updatedAt: override.updatedAt || ''
-      });
-    });
-    bills.forEach(bill => {
-      if (!bill.paid_at || expenseLinkedBills.has(bill.id) || billLinkedExpense(bill)) return;
-      const id = `bill:${bill.id}`;
-      const override = expenseOverrides[id] || {};
-      const paidOn = billPaidDate(bill);
-      let date;
-      try {
-        date = restoreDashboardDate(paidOn);
-      } catch {
-        return;
-      }
-      out.push({
-        id,
-        source: 'bill',
-        date,
-        description: bill.title,
-        category: canonicalExpenseCategory(override.category) || (bill.kind === 'payroll' ? PAYROLL_EXPENSE_CATEGORY : 'Contas'),
-        payment: override.payment || '',
-        amount: billPaidAmount(bill) ?? 0,
-        payee: override.payee || '',
-        receipt: '',
-        receiptFile: override.receiptFile || null,
-        allocation: override.allocation || '',
-        notes: override.notes || '',
-        paidOn,
-        updatedBy: override.updatedBy || '',
-        updatedAt: override.updatedAt || ''
-      });
     });
     return out;
   }
@@ -9928,6 +9986,38 @@
 
   function findExpense(id) {
     return moduleEntries().find(entry => entry.id === id) || null;
+  }
+
+  // Aviso curto quando o último envio das despesas para a planilha falhou. Só o administrador vê o erro e o link da fila.
+  let expenseBackupNoticeLoading = false;
+  async function loadExpenseBackupNotice() {
+    const node = document.getElementById('expenseBackupNotice');
+    if (!node || expenseBackupNoticeLoading) return;
+    expenseBackupNoticeLoading = true;
+    try {
+      const result = await salesAdminRequest('GET', '?view=expensesBackup');
+      node.replaceChildren();
+      if (!result || !result.failed) {
+        node.hidden = true;
+        return;
+      }
+      node.append('As despesas não foram enviadas para a planilha de backup.');
+      if (result.isAdmin) {
+        if (result.lastError) node.append(` ${result.lastError}`);
+        const link = document.createElement('button');
+        link.type = 'button';
+        link.className = 'link-button';
+        link.textContent = 'Ver fila da planilha';
+        link.addEventListener('click', () => showSheetQueue('queue'));
+        node.append(' ', link);
+      }
+      node.hidden = false;
+    } catch {
+      // O aviso é um extra: se a consulta falha, a tela de despesas segue sem ele.
+      node.hidden = true;
+    } finally {
+      expenseBackupNoticeLoading = false;
+    }
   }
 
   async function loadExpenseParcels() {

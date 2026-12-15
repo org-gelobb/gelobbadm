@@ -53,7 +53,7 @@ function load(sheets = []) {
       formatDate: date => date.toISOString().slice(0, 10)
     }
   };
-  const fns = new Function(...Object.keys(globals), `${source}\nreturn { upsertMany, deleteMany, listSaleIds };`)(...Object.values(globals));
+  const fns = new Function(...Object.keys(globals), `${source}\nreturn { upsertMany, deleteMany, listSaleIds, upsertExpenses, deleteExpenses, listExpenses };`)(...Object.values(globals));
   return { ss, sheets, ...fns };
 }
 
@@ -208,4 +208,98 @@ test('a mesma venda duplicada na planilha fica com as linhas certas depois de re
   upsertMany(ss, [sale(ID_A, [line('Rua Corrigida', 'Gelo 5 kg', 2, 10)])]);
   assert.deepEqual(column(table, 9).sort(), [ID_A, ID_B].sort());
   assert.equal(table.cells.slice(1).find(row => row[9] === ID_A)[1], 'Rua Corrigida');
+});
+
+// ---------- Aba "Despesas" ----------
+const EXP_BILL = 'bill:11111111-1111-4111-8111-111111111111';
+const EXP_NFE = 'nfe:35260312345678000190550010000001231000001234:2';
+// Linha do servidor: descrição, categoria, forma de pagamento, valor, favorecido, observações, anexo, origem.
+const expenseRow = (description, amount = 100) => [description, 'Contas', 'PIX', amount, 'Cemig', '', '', 'Aviso de conta'];
+const expense = (id, description, extra = {}) => ({ id, date: '2026-03-10', row: expenseRow(description), hash: 'abcdef0123456789', ...extra });
+
+test('a aba "Despesas" é criada na primeira gravação, com cabeçalho e ID e hash ocultos', () => {
+  const { ss, sheets, upsertExpenses } = load();
+  assert.equal(sheets.length, 0);
+  const result = upsertExpenses(ss, [expense(EXP_BILL, 'Luz')]);
+  assert.deepEqual(result.results, [{ id: EXP_BILL, ok: true }]);
+  const table = ss.getSheetByName('Despesas');
+  assert.deepEqual(table.cells[0], ['Data', 'Descrição', 'Categoria', 'Forma de pagamento', 'Valor (R$)', 'Favorecido', 'Observações', 'Anexo', 'Origem', 'ID da despesa', 'Hash']);
+  assert.deepEqual(table.hidden, [10]);
+  assert.equal(table.frozen, 1);
+  assert.equal(table.cells[1][1], 'Luz');
+  assert.equal(table.cells[1][4], 100);
+  assert.equal(table.cells[1][9], EXP_BILL);
+  assert.equal(table.cells[1][10], 'abcdef0123456789');
+  assert.equal(ss.getSheetByName('Vendas'), null, 'não cria a aba de vendas');
+});
+
+test('ids que não são UUID (conta paga, parcela de nota, lançamento) são aceitos', () => {
+  const { ss, upsertExpenses } = load();
+  const result = upsertExpenses(ss, [expense(EXP_BILL, 'Luz'), expense(EXP_NFE, 'NF-e 123'), expense('4f2a7c1e-9d3b-4c52-8e11-0a1b2c3d4e5f', 'Gasolina')]);
+  assert.deepEqual(result.results.map(entry => entry.ok), [true, true, true]);
+  assert.equal(ss.getSheetByName('Despesas').getLastRow(), 4);
+});
+
+test('reenviar a despesa sobrescreve a linha no lugar, sem duplicar', () => {
+  const { ss, upsertExpenses } = load();
+  upsertExpenses(ss, [expense(EXP_BILL, 'Luz'), expense(EXP_NFE, 'NF-e 123')]);
+  upsertExpenses(ss, [expense(EXP_BILL, 'Luz de março', { hash: '0123456789abcdef' })]);
+  const table = ss.getSheetByName('Despesas');
+  assert.equal(table.getLastRow(), 3);
+  assert.deepEqual(column(table, 1), ['Luz de março', 'NF-e 123']);
+  assert.equal(table.cells[1][10], '0123456789abcdef');
+});
+
+test('linha repetida do mesmo ID é removida ao reenviar', () => {
+  const { ss, upsertExpenses, listExpenses } = load();
+  upsertExpenses(ss, [expense(EXP_BILL, 'Luz')]);
+  const table = ss.getSheetByName('Despesas');
+  table.cells.push(table.cells[1].slice());
+  assert.equal(listExpenses(ss).rows[0].duplicate, true);
+  upsertExpenses(ss, [expense(EXP_BILL, 'Luz')]);
+  assert.equal(table.getLastRow(), 2);
+  assert.equal(listExpenses(ss).rows[0].duplicate, false);
+});
+
+test('despesa inválida não derruba as outras', () => {
+  const { ss, upsertExpenses } = load();
+  const result = upsertExpenses(ss, [{ id: 'x y' }, expense(EXP_BILL, 'Luz'), expense('ok-1', 'Gás', { hash: 'zzzz' }), expense('ok-2', 'Água', { row: ['curto'] })]);
+  assert.deepEqual(result.results.map(entry => entry.ok), [false, true, false, false]);
+  assert.equal(ss.getSheetByName('Despesas').getLastRow(), 2);
+});
+
+test('texto que parece fórmula entra como texto', () => {
+  const { ss, upsertExpenses } = load();
+  upsertExpenses(ss, [expense(EXP_BILL, '=HYPERLINK("http://x")', { row: ['=1+1', '+cmd', '-x', 5, '@a', '=b', '', 'Lançamento'] })]);
+  const cells = ss.getSheetByName('Despesas').cells[1];
+  assert.deepEqual(cells.slice(1, 9), ["'=1+1", "'+cmd", "'-x", 5, "'@a", "'=b", '', 'Lançamento']);
+});
+
+test('excluir despesas pelo ID; ID desconhecido não é erro; linha sem ID nunca é tocada', () => {
+  const { ss, upsertExpenses, deleteExpenses } = load();
+  upsertExpenses(ss, [expense(EXP_BILL, 'Luz'), expense(EXP_NFE, 'NF-e 123')]);
+  const table = ss.getSheetByName('Despesas');
+  table.cells.push(['2026-01-05', 'Feita à mão', '', '', 50]);
+  const result = deleteExpenses(ss, [EXP_BILL, 'nao-existe', 'id inválido']);
+  assert.deepEqual(result.results, [{ id: EXP_BILL, ok: true, notFound: false }, { id: 'nao-existe', ok: true, notFound: true }, { id: 'id inválido', ok: false, error: 'Despesa inválida.' }]);
+  assert.deepEqual(column(table, 1), ['NF-e 123', 'Feita à mão']);
+});
+
+test('listExpenses devolve id e hash, e só conta linhas feitas à mão', () => {
+  const { ss, upsertExpenses, listExpenses } = load();
+  assert.deepEqual(listExpenses(ss).rows, [], 'sem a aba: lista vazia, sem erro');
+  upsertExpenses(ss, [expense(EXP_BILL, 'Luz', { hash: 'aaaaaaaa11111111' }), expense(EXP_NFE, 'NF-e 123', { hash: 'bbbbbbbb22222222' })]);
+  ss.getSheetByName('Despesas').cells.push(['2026-01-05', 'Feita à mão']);
+  const listing = listExpenses(ss);
+  assert.deepEqual(listing.rows, [{ id: EXP_BILL, hash: 'aaaaaaaa11111111', duplicate: false }, { id: EXP_NFE, hash: 'bbbbbbbb22222222', duplicate: false }]);
+  assert.equal(listing.legacyRows, 1);
+});
+
+test('despesa nova entra depois da última linha com dados, sem passar por cima de linhas feitas à mão', () => {
+  const { ss, upsertExpenses } = load();
+  upsertExpenses(ss, [expense(EXP_BILL, 'Luz')]);
+  const table = ss.getSheetByName('Despesas');
+  table.cells.push(['2026-01-05', 'Feita à mão']);
+  upsertExpenses(ss, [expense(EXP_NFE, 'NF-e 123')]);
+  assert.deepEqual(column(table, 1), ['Luz', 'Feita à mão', 'NF-e 123']);
 });

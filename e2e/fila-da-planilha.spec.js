@@ -129,12 +129,74 @@ test.describe('Fila da planilha', () => {
   test('a aba Conferência diária lista as correções e esconde situação e busca', async ({ page }) => {
     await openQueue(page);
     await page.locator('#sheetQueueTabLog').click();
-    await expect(cards(page)).toHaveCount(2);
+    await expect(cards(page)).toHaveCount(4);
     await expect(page.locator('#sheetQueueList')).toContainText('Venda ausente na planilha: reenviada');
     await expect(page.locator('#sheetQueueList')).toContainText('Linha sobrando na planilha: removida');
+    // Correções das despesas: uma linha por tipo, com a quantidade.
+    await expect(page.locator('#sheetQueueList')).toContainText('3 despesas ausentes na planilha: reenviadas');
+    await expect(page.locator('#sheetQueueList')).toContainText('1 linha sobrando na aba Despesas: removida');
     await expect(page.locator('#sheetQueueStatus')).toBeHidden();
     await expect(page.locator('#sheetQueueSearch')).toBeHidden();
     await expect(page.locator('#sheetQueueRemovals')).toBeHidden();
+  });
+
+  // Chama o mock direto (o servidor de QA aceita qualquer token): põe o envio das despesas em falha ou volta ao normal.
+  const mockAction = (page, action) => page.evaluate(async name => {
+    const response = await fetch('/api/sales-admin', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: name }) });
+    return response.status;
+  }, action);
+
+  test('o bloco Despesas mostra o último envio e o resumo, sem Reenviar quando está tudo certo', async ({ page }) => {
+    await openQueue(page);
+    const block = page.locator('#sheetQueueExpenses');
+    await expect(block).toBeVisible();
+    await expect(block.getByRole('heading', { name: 'Despesas na planilha' })).toBeVisible();
+    await expect(block).toContainText('Enviadas');
+    await expect(block).toContainText('48 despesas na planilha');
+    await expect(block).toContainText('2 incluídas');
+    await expect(block).toContainText('1 alterada');
+    await expect(block).toContainText('0 removidas');
+    await expect(block).toContainText('Último envio');
+    await expect(block.getByRole('button', { name: 'Reenviar' })).toHaveCount(0);
+    // Só a aba Fila mostra o bloco.
+    await page.locator('#sheetQueueTabLog').click();
+    await expect(block).toBeHidden();
+    await page.locator('#sheetQueueTabQueue').click();
+    await expect(block).toBeVisible();
+  });
+
+  test('envio das despesas que falhou: aviso em Despesas com link, Reenviar na Fila e o aviso some', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.locator('#sidebarCompras')).toBeAttached();
+    expect(await mockAction(page, 'qaFailExpenses')).toBe(200);
+    try {
+      await page.reload();
+      await expect(page.locator('#sidebarCompras')).toBeAttached();
+      await page.evaluate(() => document.getElementById('sidebarCompras').click());
+      const notice = page.locator('#expenseBackupNotice');
+      await expect(notice).toBeVisible();
+      await expect(notice).toContainText('As despesas não foram enviadas para a planilha de backup');
+      await expect(notice).toContainText('Planilha ocupada');
+      await notice.getByRole('button', { name: 'Ver fila da planilha' }).click();
+      await expect(page.getByRole('heading', { level: 1, name: 'Fila da planilha' })).toBeVisible();
+
+      const block = page.locator('#sheetQueueExpenses');
+      await expect(block).toContainText('Falhou');
+      await expect(block).toContainText('5 tentativas');
+      await expect(block).toContainText('Planilha ocupada');
+      await block.getByRole('button', { name: 'Reenviar' }).click();
+      await expect(page.locator('#sheetQueueStatusText')).toContainText('Despesas reenviadas');
+      await expect(block).toContainText('Na fila');
+      await expect(block).toContainText('Próximo envio');
+      await expect(block.getByRole('button', { name: 'Reenviar' })).toHaveCount(0);
+
+      // De volta em Despesas o aviso já não aparece.
+      await page.evaluate(() => document.getElementById('sidebarCompras').click());
+      await expect(page.getByRole('heading', { level: 1, name: 'Despesas' })).toBeVisible();
+      await expect(page.locator('#expenseBackupNotice')).toBeHidden();
+    } finally {
+      await mockAction(page, 'qaResetExpenses');
+    }
   });
 
   test('as abas se movem pelo teclado', async ({ page }) => {

@@ -528,6 +528,8 @@
       <input class="file-input" id="expenseReceiptInput" type="file" accept="application/pdf,image/png,image/jpeg,image/webp,image/gif">
     </section>
 
+    <p class="account-status warning expense-backup-notice" id="expenseBackupNotice" role="status" hidden></p>
+
     <div class="expense-subbar" id="expenseSubbar">
       <div class="contract-tabs expense-tabs" id="expenseTabs" role="tablist" aria-label="Despesas">
         <button class="contract-tab" id="expenseEntriesTab" type="button" role="tab" aria-selected="true">Lançamentos</button>
@@ -1135,6 +1137,11 @@
           </div>
         </form>
         <p class="account-status" id="sheetQueueStatusText" role="status" aria-live="polite"></p>
+        <section class="sheet-queue-expenses" id="sheetQueueExpenses" aria-labelledby="sheetQueueExpensesHeading" hidden>
+          <h3 id="sheetQueueExpensesHeading">Despesas na planilha</h3>
+          <p class="panel-subtitle">A aba Despesas espelha o que aparece em Financeiro &gt; Despesas. Cada mudança sai para a planilha em cerca de 1 minuto.</p>
+          <div class="audit-list" id="sheetQueueExpensesList"></div>
+        </section>
         <section class="sheet-queue-removals" id="sheetQueueRemovals" aria-labelledby="sheetQueueRemovalsHeading" hidden>
           <h3 id="sheetQueueRemovalsHeading">Remoções que falharam</h3>
           <p class="panel-subtitle">A venda já foi excluída, mas a linha continua na planilha. Reenvie para tentar tirar a linha de novo.</p>
@@ -1920,6 +1927,7 @@
   <script src="/vendor/supabase-2.120.0.js"></script>
   <script async id="xlsxLibrary" src="/vendor/xlsx-0.20.3.full.min.js"></script>
   <script src="/vendor/echarts-5.6.0.min.js"></script>
+  <script src="/expenses-core.js"></script>
   <script src="/accountant-export.js"></script>
   <script src="/profit.js"></script>
   <script src="/app.js"></script>
