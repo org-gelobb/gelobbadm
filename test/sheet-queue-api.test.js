@@ -163,3 +163,69 @@ test('Reenviar a venda dá baixa no envio que tinha falhado; excluir a venda tam
   assert.equal(state.tables.sheet_outbox.find(item => item.id === 2).status, 'superseded');
   assert.equal((await call({ method: 'GET', token: admin.token, query: { view: 'sheetQueue' } })).body.dead, 0);
 });
+
+// ---------- Despesas na planilha (issue #66) ----------
+const expensesItem = (extra = {}) => ({ id: 20, entity: 'expenses', sale_id: null, op: 'upsert', status: 'dead', attempts: 5, last_error: 'Senha da planilha não confere (código 1a2b).', payload: {}, created_at: '2026-03-10T15:00:00Z', ...extra });
+
+test('aviso das despesas: quem tem Financeiro sabe que falhou, mas só o administrador recebe o erro', async () => {
+  resetDb();
+  const finance = addUser({ email: 'fin@x.com', permissions: { finance: true } });
+  const admin = addUser({ email: 'admin@x.com', isAdmin: true });
+  const nobody = addUser({ email: 'nada@x.com' });
+  state.tables.sheet_outbox.push(expensesItem());
+  const restore = quiet();
+  try {
+    const asFinance = await call({ method: 'GET', token: finance.token, query: { view: 'expensesBackup' } });
+    assert.equal(asFinance.statusCode, 200);
+    assert.equal(asFinance.body.failed, true);
+    assert.equal(asFinance.body.isAdmin, false);
+    assert.equal(asFinance.body.lastError, '');
+    assert.ok(!JSON.stringify(asFinance.body).includes('1a2b'), 'o erro da planilha não vaza para quem não é administrador');
+
+    const asAdmin = await call({ method: 'GET', token: admin.token, query: { view: 'expensesBackup' } });
+    assert.equal(asAdmin.statusCode, 200);
+    assert.equal(asAdmin.body.failed, true);
+    assert.equal(asAdmin.body.isAdmin, true);
+    assert.match(asAdmin.body.lastError, /Senha da planilha/);
+
+    const denied = await call({ method: 'GET', token: nobody.token, query: { view: 'expensesBackup' } });
+    assert.equal(denied.statusCode, 403);
+  } finally {
+    restore();
+  }
+});
+
+test('aviso das despesas: sem falha, o aviso não aparece', async () => {
+  resetDb();
+  const finance = addUser({ email: 'fin@x.com', permissions: { finance: true } });
+  state.tables.sheet_outbox.push(expensesItem({ status: 'sent', last_error: null, sent_at: '2026-03-10T16:00:00Z' }));
+  const sent = await call({ method: 'GET', token: finance.token, query: { view: 'expensesBackup' } });
+  assert.equal(sent.body.failed, false);
+  assert.equal(sent.body.status, 'sent');
+  state.tables.sheet_outbox.length = 0;
+  const never = await call({ method: 'GET', token: finance.token, query: { view: 'expensesBackup' } });
+  assert.equal(never.body.failed, false);
+  assert.equal(never.body.status, 'never');
+});
+
+test('o administrador lê o bloco de despesas na fila e reenvia pelo handler', async () => {
+  resetDb();
+  const admin = addUser({ email: 'admin@x.com', isAdmin: true });
+  state.tables.sheet_outbox.push(expensesItem());
+  const list = await call({ method: 'GET', token: admin.token, query: { view: 'sheetQueue' } });
+  assert.equal(list.statusCode, 200);
+  assert.equal(list.body.expenses.status, 'dead');
+  assert.equal(list.body.expenses.canResend, true);
+  assert.equal(list.body.expenses.itemId, 20);
+  const resent = await call({ method: 'POST', token: admin.token, body: { action: 'resendQueueItem', id: 20 } });
+  assert.equal(resent.statusCode, 200);
+  assert.equal(resent.body.resent, true);
+  const created = state.tables.sheet_outbox.find(item => item.status === 'pending');
+  assert.equal(created.entity, 'expenses');
+  assert.equal(created.sale_id, undefined, 'item de despesas não tem venda');
+  assert.equal(state.tables.sheet_outbox.find(item => item.id === 20).status, 'superseded');
+  // Reenviar duas vezes seguidas não cria outro item: já há um na fila.
+  const again = await call({ method: 'POST', token: admin.token, body: { action: 'resendQueueItem', id: 20 } });
+  assert.equal(again.statusCode, 400);
+  assert.equal(state.tables.sheet_outbox.filter(item => item.status === 'pending').length, 1);
+});

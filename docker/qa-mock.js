@@ -517,7 +517,11 @@ const queueSales = [
 const queueRemovals = [
   { id: 5, saleId: 'gone0000-0000-4000-8000-000000000001', label: 'Venda excluída (gone0000)', attempts: 5, lastError: 'Planilha ocupada. Tente novamente.', createdAt: queueAt(180), canResend: true }
 ];
+// Despesas na planilha (um item da fila por vez). Começa saudável; a ação qaFailExpenses do mock a faz falhar.
+const queueExpenses = { available: true, status: 'sent', failed: false, itemId: 7, attempts: 0, nextTryAt: null, lastError: '', sentAt: queueAt(3), summary: { added: 2, updated: 1, removed: 0, total: 48 }, canResend: false };
 const queueLog = [
+  { id: 4, createdAt: queueAt(900), kind: 'despesas_ausente', saleId: null, label: '', detail: { count: 3 } },
+  { id: 3, createdAt: queueAt(900), kind: 'despesas_sobrando', saleId: null, label: '', detail: { count: 1 } },
   { id: 2, createdAt: queueAt(1000), kind: 'ausente', saleId: 's2', label: 'Al. Barão de Limeira, 410 · 07/12/2026', detail: {} },
   { id: 1, createdAt: queueAt(1000), kind: 'sobrando', saleId: 's1', label: 'Venda que não existe mais', detail: {} }
 ];
@@ -533,10 +537,25 @@ function queueView(url) {
     .sort((a, b) => (a.saleDate < b.saleDate ? 1 : a.saleDate > b.saleDate ? -1 : 0));
   return {
     items: list.slice(offset, offset + 50), removals: offset === 0 ? queueRemovals : [], hasMore: list.length > offset + 50, pageSize: 50,
-    pending: queueSales.filter(sale => sale.sheetStatus === 'pending').length, dead: queueSales.filter(sale => sale.sheetStatus === 'error').length + queueRemovals.length
+    ...(offset === 0 ? { expenses: { ...queueExpenses } } : {}),
+    pending: queueSales.filter(sale => sale.sheetStatus === 'pending').length + (queueExpenses.status === 'pending' ? 1 : 0),
+    dead: queueSales.filter(sale => sale.sheetStatus === 'error').length + queueRemovals.length + (queueExpenses.failed ? 1 : 0)
   };
 }
 function queueAction(body) {
+  if (body.action === 'qaResetExpenses') {
+    Object.assign(queueExpenses, { status: 'sent', failed: false, attempts: 0, lastError: '', canResend: false, nextTryAt: null, itemId: 7 });
+    return [200, { ok: true }];
+  }
+  if (body.action === 'qaFailExpenses') {
+    Object.assign(queueExpenses, { status: 'dead', failed: true, attempts: 5, lastError: 'Planilha ocupada. Tente novamente.', canResend: true, nextTryAt: null });
+    return [200, { ok: true }];
+  }
+  if (body.action === 'resendQueueItem' && Number(body.id) === queueExpenses.itemId) {
+    if (!queueExpenses.canResend) return [400, { error: 'Só dá para reenviar um item que falhou.' }];
+    Object.assign(queueExpenses, { status: 'pending', failed: false, attempts: 0, lastError: '', canResend: false, itemId: queueExpenses.itemId + 1, nextTryAt: new Date(Date.now() + 60000).toISOString() });
+    return [200, { resent: true, newItemId: queueExpenses.itemId }];
+  }
   if (body.action === 'resendQueueItem') {
     const index = queueRemovals.findIndex(entry => entry.id === Number(body.id));
     if (index < 0) return [404, { error: 'Item não encontrado. Atualize a lista.' }];
@@ -580,6 +599,7 @@ function handle(req, res, url) {
     if (view === 'cashflow') return json(cashflowView());
     if (view === 'sheetQueue') return json(queueView(url));
     if (view === 'sheetLog') return json({ items: queueLog, hasMore: false, pageSize: 50 });
+    if (view === 'expensesBackup') return json({ ok: true, failed: queueExpenses.failed, status: queueExpenses.status, available: true, sentAt: queueExpenses.sentAt, isAdmin: true, lastError: queueExpenses.lastError });
     if (req.method === 'POST') {
       let raw = '';
       req.on('data', chunk => { raw += chunk; });

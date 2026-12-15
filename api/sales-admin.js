@@ -39,7 +39,7 @@ const {
 } = require('./_lib/sales');
 const { buildCashflow, DEFAULT_RECEIVABLE_DAYS } = require('./_lib/cashflow');
 const { recordAudit, diffFields } = require('./_lib/audit');
-const { listQueue, listLog, resendItem } = require('./_lib/sheet-queue');
+const { listQueue, listLog, resendItem, expensesStatus } = require('./_lib/sheet-queue');
 const { MAX_CHUNK_ROWS, ICE_KEY, WATER_KEY, normalizeChunk, importBatchName } = require('./_lib/sales-import');
 
 
@@ -1032,13 +1032,21 @@ async function listEntries(client) {
 
 // Situação do backup na planilha: fila, erros e o endereço do app dos funcionários.
 async function backupStatus(client) {
+  // Só as vendas: o envio das despesas tem a sua própria situação (aviso em Financeiro > Despesas e tela da fila).
+  // Antes da migração das despesas a coluna entity não existe e a fila só tem vendas.
+  let salesOnly = true;
+  const saleQuery = query => (salesOnly ? query.eq('entity', 'sale') : query);
   const counts = {};
   for (const status of ['pending', 'processing', 'dead']) {
-    const { count, error } = await client.from('sheet_outbox').select('id', { count: 'exact', head: true }).eq('status', status);
+    let { count, error } = await saleQuery(client.from('sheet_outbox').select('id', { count: 'exact', head: true }).eq('status', status));
+    if (error && salesOnly && (error.code === '42703' || /entity/i.test(error.message || ''))) {
+      salesOnly = false;
+      ({ count, error } = await client.from('sheet_outbox').select('id', { count: 'exact', head: true }).eq('status', status));
+    }
     if (error) throw error;
     counts[status] = count || 0;
   }
-  const { data, error } = await client.from('sheet_outbox').select('sent_at').eq('status', 'sent').order('sent_at', { ascending: false }).limit(1);
+  const { data, error } = await saleQuery(client.from('sheet_outbox').select('sent_at').eq('status', 'sent')).order('sent_at', { ascending: false }).limit(1);
   if (error) throw error;
   return { pending: counts.pending + counts.processing, dead: counts.dead, lastSentAt: data.length ? data[0].sent_at : null, configured: sheetConfigured() };
 }
@@ -1105,7 +1113,7 @@ module.exports = async function handler(request, response) {
     const view = request.query && typeof request.query.view === 'string' ? request.query.view : '';
     const body = request.body && typeof request.body === 'object' && !Array.isArray(request.body) ? request.body : {};
     const area = request.method === 'GET'
-      ? (view === 'entries' || view === 'products' || view === 'closing' || view === 'pendingClosings' || view === 'receivables' || view === 'cashflow' ? 'finance' : view === 'people' ? 'people' : null)
+      ? (view === 'entries' || view === 'products' || view === 'closing' || view === 'pendingClosings' || view === 'receivables' || view === 'cashflow' || view === 'expensesBackup' ? 'finance' : view === 'people' ? 'people' : null)
       : (FINANCE_ACTIONS.has(body.action) ? 'finance' : PEOPLE_ACTIONS.has(body.action) ? 'people' : null);
     const user = await requireUser(request, client, area);
 
@@ -1133,6 +1141,13 @@ module.exports = async function handler(request, response) {
       // Fila da planilha: sem área, então só administrador passa por requireUser.
       if (view === 'sheetQueue') {
         response.status(200).json(await listQueue(client, request.query));
+        return;
+      }
+      // Aviso em Financeiro > Despesas: o último envio das despesas falhou? Quem tem Financeiro vê o aviso;
+      // o texto do erro e o link para a fila ficam com o administrador.
+      if (view === 'expensesBackup') {
+        const status = await expensesStatus(client, { includeError: user.isAdmin });
+        response.status(200).json({ ok: true, failed: status.failed, status: status.status, available: status.available, sentAt: status.sentAt, isAdmin: user.isAdmin, lastError: status.lastError });
         return;
       }
       if (view === 'sheetLog') {

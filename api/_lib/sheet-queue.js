@@ -118,6 +118,59 @@ async function removalsView(client) {
   return { removals: items, removalsTotal: total };
 }
 
+// Situação do envio das despesas (um item da fila por vez, entity = 'expenses'; ver api/_lib/expenses.js).
+// available = false enquanto a migração 20261219120000 não rodou (a coluna entity ainda não existe).
+const EXPENSE_COLUMNS = 'id, status, attempts, next_try_at, last_error, sent_at, created_at, summary';
+const missingEntity = error => error && (error.code === '42703' || /entity/i.test(error.message || ''));
+
+function publicSummary(summary) {
+  if (!summary || typeof summary !== 'object') return null;
+  const value = key => (Number.isFinite(Number(summary[key])) ? Math.max(0, Math.trunc(Number(summary[key]))) : 0);
+  return { added: value('added'), updated: value('updated'), removed: value('removed'), total: value('total'), skipped: value('skipped') };
+}
+
+async function expensesStatus(client, { includeError = true } = {}) {
+  const latestOf = async statuses => {
+    const { data, error } = await client.from('sheet_outbox').select(EXPENSE_COLUMNS)
+      .eq('entity', 'expenses').in('status', statuses).order('id', { ascending: false }).limit(1);
+    if (error) throw error;
+    return (data || [])[0] || null;
+  };
+  let latest;
+  let lastSent;
+  try {
+    latest = await latestOf(['pending', 'processing', 'dead', 'sent']);
+    lastSent = latest && latest.status === 'sent' ? latest : await latestOf(['sent']);
+  } catch (error) {
+    if (missingEntity(error)) return { available: false, status: 'never', failed: false };
+    throw error;
+  }
+  const status = latest ? latest.status : 'never';
+  return {
+    available: true,
+    status,
+    failed: status === 'dead',
+    itemId: latest ? latest.id : null,
+    attempts: latest ? latest.attempts || 0 : 0,
+    nextTryAt: latest && (status === 'pending' || status === 'processing') ? latest.next_try_at || null : null,
+    // O último erro pode trazer detalhes da planilha: só o administrador recebe.
+    lastError: includeError && latest ? latest.last_error || '' : '',
+    sentAt: lastSent ? lastSent.sent_at || null : null,
+    summary: publicSummary(lastSent && lastSent.summary),
+    canResend: status === 'dead'
+  };
+}
+
+// Um erro ao ler o estado das despesas não derruba a lista de vendas: o bloco só some.
+async function expensesStatusSafe(client) {
+  try {
+    return await expensesStatus(client);
+  } catch (error) {
+    console.error('Sheet queue expenses status failed:', error && error.code, error && error.message);
+    return { available: false, status: 'never', failed: false };
+  }
+}
+
 // Lista paginada das vendas, de todas as datas, com a situação do backup e as ações da linha.
 async function listQueue(client, query) {
   const filters = parseSaleFilters(query);
@@ -151,6 +204,7 @@ async function listQueue(client, query) {
       };
     }),
     ...(filters.offset === 0 ? await removalsView(client) : { removals: [], removalsTotal: 0 }),
+    ...(filters.offset === 0 ? { expenses: await expensesStatusSafe(client) } : {}),
     hasMore: rows.length > PAGE_SIZE,
     pageSize: PAGE_SIZE,
     ...(await totals(client))
@@ -257,4 +311,4 @@ async function resendItem(client, body, user) {
   return { status: 200, body: { resent: true, newItemId: created.id } };
 }
 
-module.exports = { PAGE_SIZE, parseSaleFilters, parseLogFilters, listQueue, listLog, resendItem };
+module.exports = { PAGE_SIZE, parseSaleFilters, parseLogFilters, listQueue, listLog, resendItem, expensesStatus };

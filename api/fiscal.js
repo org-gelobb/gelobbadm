@@ -35,6 +35,7 @@ const {
   handleFailure
 } = require('./_lib/sales');
 const { recordAudit, diffFields } = require('./_lib/audit');
+const { buildExpenseParcels } = require('./_lib/expenses');
 const {
   PAYMENT_METHODS,
   fiscalConfigured,
@@ -591,35 +592,7 @@ const views = {
   // Cada vencimento de nota de entrada lançada vira uma despesa em Despesas, na data de vencimento.
   async expenseParcels() {
     const { payload } = await loadInvoiceState();
-    const incoming = payload.incoming && typeof payload.incoming === 'object' ? payload.incoming : {};
-    const parcels = [];
-    const linkedBillIds = [];
-    Object.values(incoming).forEach(record => {
-      const launch = record && record.launch;
-      if (!launch || !Array.isArray(launch.dueDates)) return;
-      // Avisos criados pela nota: em Despesas eles completam a parcela, não viram outra despesa.
-      if (Array.isArray(launch.billIds)) linkedBillIds.push(...launch.billIds);
-      const total = launch.dueDates.length;
-      launch.dueDates.forEach((due, index) => {
-        if (!due || !due.date) return;
-        parcels.push({
-          id: `nfe:${record.key}:${index + 1}`,
-          key: record.key,
-          number: record.number ?? null,
-          supplierName: record.supplierName || '',
-          supplierDocument: record.supplierDocument || '',
-          category: launch.category || 'Outros',
-          dueDate: due.date,
-          value: due.value,
-          installment: index + 1,
-          installments: total,
-          billId: Array.isArray(launch.billIds) && launch.billIds.length === total ? launch.billIds[index] : null,
-          paidAt: launch.paidAt || '',
-          note: launch.note || ''
-        });
-      });
-    });
-    return { parcels, linkedBillIds };
+    return buildExpenseParcels(payload);
   },
 
   async incomingDetail(request) {

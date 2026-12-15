@@ -1,5 +1,5 @@
 // Esvazia a fila public.sheet_outbox: grava na planilha Google (backup) cada venda criada, alterada
-// ou excluída. A lógica fica aqui, separada do banco e da planilha (store e sheet são passados),
+// ou excluída, e mantém a aba Despesas igual às despesas do Financeiro. A lógica fica aqui, separada do banco e da planilha (store e sheet são passados),
 // para poder ser testada sem rede. O servidor real está em api/sheet-worker.js.
 const { sheetRows } = require('./sales');
 
@@ -9,6 +9,10 @@ const BACKOFF_MINUTES = [1, 5, 30, 120];
 const BATCH_SIZE = 100;
 const CLAIM_LIMIT = 100;
 const LEASE_SECONDS = 120;
+// Despesas: linhas por chamada ao Apps Script e, como nas vendas, a trava contra apagar uma planilha errada.
+const EXPENSES_BATCH = 300;
+const MAX_ORPHAN_SHARE = 0.5;
+const MIN_ROWS_FOR_SHARE_GUARD = 20;
 
 function backoffMinutes(attempts) {
   return BACKOFF_MINUTES[Math.min(Math.max(attempts, 1), BACKOFF_MINUTES.length) - 1];
@@ -110,6 +114,87 @@ async function sendDeletes({ store, sheet, items, now, deadline }) {
   return stats;
 }
 
+// Despesas: o item da fila não diz o que mudou. O servidor monta o retrato de todas as despesas (store.loadExpenses),
+// lê da aba o que já está lá (id + hash) e envia só a diferença: linha nova, linha que mudou e linha que sobrou.
+// Repetir é seguro: o envio é idempotente. Devolve { summary, aborted, partial }; partial = acabou o tempo no meio e
+// o resto fica para a próxima rodada.
+async function syncExpenses({ sheet, rows, now, deadline }) {
+  const listing = await sheet.call('listExpenses', {});
+  const inSheet = new Map((Array.isArray(listing.rows) ? listing.rows : []).map(row => [String(row.id), row]));
+  const wanted = new Set(rows.map(row => row.id));
+
+  const missing = rows.filter(row => !inSheet.has(row.id));
+  const changed = rows.filter(row => inSheet.has(row.id) && (inSheet.get(row.id).hash !== row.hash || inSheet.get(row.id).duplicate));
+  let orphans = [...inSheet.keys()].filter(id => !wanted.has(id));
+  // Trava: se quase tudo na planilha é "desconhecido", provavelmente é a planilha errada. Nada é apagado.
+  const aborted = inSheet.size >= MIN_ROWS_FOR_SHARE_GUARD && orphans.length / inSheet.size > MAX_ORPHAN_SHARE;
+  const skipped = aborted ? orphans.length : 0;
+  if (aborted) orphans = [];
+
+  const summary = { added: missing.length, updated: changed.length, removed: orphans.length, total: rows.length };
+  const check = (response, what) => {
+    const failed = (response.results || []).find(entry => !entry.ok);
+    if (failed) throw new Error(`${what}: ${failed.error || 'erro na planilha'}`);
+  };
+  const entry = row => ({ id: row.id, date: row.date, row: row.row, hash: row.hash });
+
+  for (const group of chunk([...missing, ...changed], EXPENSES_BATCH)) {
+    if (now().getTime() > deadline) return { summary, aborted, partial: true };
+    check(await sheet.call('upsertExpenses', { entries: group.map(entry) }), 'Despesas');
+  }
+  for (const group of chunk(orphans, EXPENSES_BATCH)) {
+    if (now().getTime() > deadline) return { summary, aborted, partial: true };
+    check(await sheet.call('deleteExpenses', { ids: group }), 'Despesas');
+  }
+  return { summary, aborted, skipped, rows: inSheet.size, partial: false };
+}
+
+async function sendExpenses({ store, sheet, items, now, deadline }) {
+  const stats = { sent: 0, failed: 0, dead: 0 };
+  if (!items.length) return stats;
+  // Cada item vale o retrato inteiro: só o mais novo é enviado; os mais velhos já estão cobertos.
+  const ordered = [...items].sort((a, b) => b.id - a.id);
+  const [latest, ...older] = ordered;
+  if (older.length) await store.supersede(older);
+  if (now().getTime() > deadline) {
+    await store.release([latest]);
+    return stats;
+  }
+  try {
+    const rows = await store.loadExpenses();
+    const result = await syncExpenses({ sheet, rows, now, deadline });
+    if (result.partial) {
+      await store.release([latest]);
+      return stats;
+    }
+    // A trava de segurança (planilha com linhas demais desconhecidas) fica no resumo: o bloco da fila mostra.
+    await store.markSent([latest], false, { ...result.summary, ...(result.aborted ? { skipped: result.skipped } : {}) });
+    stats.sent += 1;
+    // A conferência diária registra o que precisou corrigir (a planilha deveria já estar igual).
+    if (latest.payload && latest.payload.reason === 'daily') {
+      const logs = [];
+      if (result.summary.added) logs.push({ kind: 'despesas_ausente', detail: { count: result.summary.added } });
+      if (result.summary.updated) logs.push({ kind: 'despesas_diferente', detail: { count: result.summary.updated } });
+      if (result.summary.removed) logs.push({ kind: 'despesas_sobrando', detail: { count: result.summary.removed } });
+      if (result.aborted) logs.push({ kind: 'despesas_abortado', detail: { orphans: result.skipped, rows: result.rows } });
+      // O envio já deu certo: um erro ao gravar o registro da conferência nunca o transforma em falha.
+      if (logs.length) {
+        try {
+          await store.logSync(logs);
+        } catch (logError) {
+          console.error('Sheet sync log failed:', logError && logError.message);
+        }
+      }
+    }
+  } catch (error) {
+    const update = failureUpdate(latest, error.message, now());
+    await store.markFailed(latest, update);
+    if (update.status === 'dead') stats.dead += 1;
+    else stats.failed += 1;
+  }
+  return stats;
+}
+
 // Uma execução do worker: pega lotes da fila até acabar ou até estourar o tempo.
 async function runOutbox({ store, sheet, now = () => new Date(), budgetMs = 40000 }) {
   const deadline = now().getTime() + budgetMs;
@@ -119,11 +204,13 @@ async function runOutbox({ store, sheet, now = () => new Date(), budgetMs = 4000
     if (!items.length) break;
     total.claimed += items.length;
     // Exclusões primeiro: uma exclusão e um upsert da mesma venda nunca chegam juntos (só o mais novo vale).
-    const deletes = items.filter(item => item.op === 'delete');
-    const upserts = items.filter(item => item.op === 'upsert');
+    const sales = items.filter(item => (item.entity || 'sale') === 'sale');
+    const deletes = sales.filter(item => item.op === 'delete');
+    const upserts = sales.filter(item => item.op === 'upsert');
     for (const stats of [
       await sendDeletes({ store, sheet, items: deletes, now, deadline }),
-      await sendUpserts({ store, sheet, items: upserts, now, deadline })
+      await sendUpserts({ store, sheet, items: upserts, now, deadline }),
+      await sendExpenses({ store, sheet, items: items.filter(item => item.entity === 'expenses'), now, deadline })
     ]) {
       total.sent += stats.sent;
       total.failed += stats.failed;
@@ -135,4 +222,4 @@ async function runOutbox({ store, sheet, now = () => new Date(), budgetMs = 4000
   return total;
 }
 
-module.exports = { MAX_ATTEMPTS, BACKOFF_MINUTES, BATCH_SIZE, backoffMinutes, failureUpdate, runOutbox, sheetSale, chunk };
+module.exports = { MAX_ATTEMPTS, BACKOFF_MINUTES, BATCH_SIZE, EXPENSES_BATCH, backoffMinutes, failureUpdate, runOutbox, syncExpenses, sheetSale, chunk };
