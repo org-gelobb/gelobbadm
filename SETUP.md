@@ -22,6 +22,7 @@ No SQL Editor, execute **nesta ordem**:
 14. `supabase/migrations/20261212130000_sales_employees_drop_name.sql` (remove a coluna `name` antiga; rode **depois** de publicar o painel e o app de vendas desta mudança)
 15. `supabase/migrations/20261214120000_payroll_close.sql` (fechamento da folha: gera as contas a pagar do mês e protege essas contas contra edição e exclusão; sem ela o botão **Fechar folha do mês** fica indisponível)
 16. `supabase/migrations/20261216120000_sales_single_table_outbox.sql` (vendas numa tabela só e backup na planilha com fila: **rode antes de publicar o painel e o app de vendas** desta mudança, e depois siga a seção **9.5 Backup na planilha**)
+17. `supabase/migrations/20261216130000_lock_down_trigger_functions.sql` (segurança: as funções de gatilho deixam de ser chamáveis pela API; rode depois de `20261215120000_audit_log.sql`)
 
 A segunda migração faz o banco recusar qualquer sessão que não tenha sido criada pelo login com Google, mesmo que alguém consiga entrar por outro método. Ela também limita os arquivos enviados a 20 MB e a PDF, Word e imagens.
 
