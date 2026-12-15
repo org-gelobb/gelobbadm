@@ -46,8 +46,14 @@ function dedupeKey(row, occurrence, extra = {}) {
   return `${crypto.createHash('sha1').update(base).digest('hex')}:${occurrence}`;
 }
 
-// Confere uma linha vinda do navegador. Devolve { row } ou { error } (o motivo, em poucas palavras).
-function normalizeImportRow(raw, batchId) {
+// Chaves dos dois produtos que a importação conhece: as colunas "Quantidade Gelo" e "Quantidade Água" dos
+// arquivos antigos. Produtos novos não entram por arquivo.
+const ICE_KEY = 'gelo-5kg';
+const WATER_KEY = 'galao-20l';
+
+// Confere uma linha vinda do navegador. productIds: { 'gelo-5kg': uuid, 'galao-20l': uuid }.
+// Devolve { row: { sale, items } } ou { error } (o motivo, em poucas palavras).
+function normalizeImportRow(raw, batchId, productIds = {}) {
   if (!raw || typeof raw !== 'object') return { error: 'linha inválida' };
   if (!isValidIsoDate(raw.date)) return { error: 'data inválida' };
   const year = Number(raw.date.slice(0, 4));
@@ -79,14 +85,10 @@ function normalizeImportRow(raw, batchId) {
   const payment = code || 'outro';
   const seller = cleanName(text(raw.seller, 40)) || IMPORTED_SELLER;
 
-  const row = {
+  const sale = {
     sale_date: raw.date,
     seller_name: seller,
     address,
-    ice_qty: iceQty,
-    ice_unit: iceUnit,
-    water_qty: waterQty,
-    water_unit: waterUnit,
     payment,
     payment_text: code ? null : (paymentLabel || null),
     notes: text(raw.notes, 200),
@@ -96,17 +98,24 @@ function normalizeImportRow(raw, batchId) {
     source: 'import',
     import_batch_id: batchId
   };
+  const items = [];
+  if (iceQty > 0) items.push({ productId: productIds[ICE_KEY], qty: iceQty, unitPrice: iceUnit });
+  if (waterQty > 0) items.push({ productId: productIds[WATER_KEY], qty: waterQty, unitPrice: waterUnit });
   const occurrence = Number.isInteger(raw.occurrence) && raw.occurrence > 0 && raw.occurrence < 1000000 ? raw.occurrence : 1;
-  row.dedupe_key = dedupeKey(row, occurrence, { address: fullAddress, payment: text(raw.payment, 200) });
-  return { row };
+  sale.dedupe_key = dedupeKey(
+    { ...sale, ice_qty: iceQty, ice_unit: iceUnit, water_qty: waterQty, water_unit: waterUnit },
+    occurrence,
+    { address: fullAddress, payment: text(raw.payment, 200) }
+  );
+  return { row: { sale, items } };
 }
 
 // Confere um pedaço inteiro. Devolve as linhas válidas e a contagem dos motivos de descarte.
-function normalizeChunk(rows, batchId) {
+function normalizeChunk(rows, batchId, productIds) {
   const valid = [];
   const skipped = {};
   for (const raw of rows) {
-    const result = normalizeImportRow(raw, batchId);
+    const result = normalizeImportRow(raw, batchId, productIds);
     if (result.row) valid.push(result.row);
     else skipped[result.error] = (skipped[result.error] || 0) + 1;
   }
@@ -118,4 +127,4 @@ function importBatchName(value) {
   return name || '';
 }
 
-module.exports = { MAX_CHUNK_ROWS, IMPORTED_SELLER, normalizeImportRow, normalizeChunk, dedupeKey, importBatchName };
+module.exports = { MAX_CHUNK_ROWS, IMPORTED_SELLER, ICE_KEY, WATER_KEY, normalizeImportRow, normalizeChunk, dedupeKey, importBatchName };

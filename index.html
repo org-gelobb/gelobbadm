@@ -418,6 +418,34 @@
       </form>
             <p class="account-status" id="cashflowStatus" role="status" aria-live="polite"></p>
           </section>
+          <section class="settings-section" id="settingsProducts" data-settings-permission="admin" aria-labelledby="settingsProductsTitle">
+            <h3 id="settingsProductsTitle">Vendas › Produtos</h3>
+            <p class="cashflow-hint">Os produtos aparecem no app de vendas, no painel e na planilha de backup. Produto com venda só pode ser desativado. A chave do produto não muda.</p>
+            <div class="products-toolbar"><button class="button button-primary" id="productNew" type="button" aria-controls="productForm" aria-expanded="false">+ Novo produto</button></div>
+            <form class="products-form" id="productForm" novalidate hidden>
+              <div class="contract-form-grid">
+                <label class="contract-field" for="productName"><span>Nome</span><input id="productName" type="text" maxlength="80" autocomplete="off" placeholder="Ex.: Cerveja lata" required></label>
+                <label class="contract-field" for="productUnit"><span>Unidade (singular)</span><input id="productUnit" type="text" maxlength="20" autocomplete="off" placeholder="Ex.: unidade" required></label>
+                <label class="contract-field" for="productUnitPlural"><span>Unidade (plural)</span><input id="productUnitPlural" type="text" maxlength="20" autocomplete="off" placeholder="Ex.: unidades" required></label>
+                <label class="contract-field" for="productPrice"><span>Preço sugerido (R$)</span><input id="productPrice" type="text" inputmode="decimal" autocomplete="off" placeholder="Opcional"></label>
+                <label class="contract-field" for="productGroup"><span>Grupo</span><input id="productGroup" type="text" maxlength="40" autocomplete="off" placeholder="Opcional (ex.: Cervejas)"></label>
+                <label class="contract-field" for="productOrder"><span>Ordem</span><input id="productOrder" type="number" min="0" max="100000" step="1" inputmode="numeric" value="100"></label>
+                <label class="contract-field products-featured" for="productFeatured"><input id="productFeatured" type="checkbox"><span>Destaque no app (cartão na tela de venda)</span></label>
+              </div>
+              <p class="account-status" id="productFormStatus" role="status" aria-live="polite"></p>
+              <div class="cashflow-form-actions">
+                <button class="button" id="productCancel" type="button">Cancelar</button>
+                <button class="button button-primary" id="productSave" type="submit">Adicionar produto</button>
+              </div>
+            </form>
+            <div class="table-scroll">
+              <table>
+                <thead><tr><th scope="col">Produto</th><th scope="col">Unidade</th><th scope="col">Preço sugerido</th><th scope="col">Grupo</th><th scope="col">Ordem</th><th scope="col">Situação</th><th scope="col"><span class="sr-only">Ações</span></th></tr></thead>
+                <tbody id="productsBody"><tr><td class="empty-row" colspan="7">Carregando…</td></tr></tbody>
+              </table>
+            </div>
+            <p class="account-status" id="productsStatus" role="status" aria-live="polite"></p>
+          </section>
         </section>
       </div>
     </section>
@@ -486,10 +514,11 @@
             <label class="contract-field" for="salesEditDate">Data<input id="salesEditDate" type="date" required></label>
             <label class="contract-field" for="salesEditSeller">Funcionário<input id="salesEditSeller" type="text" maxlength="40" required></label>
             <label class="contract-field full-width" for="salesEditAddress">Endereço<input id="salesEditAddress" type="text" maxlength="200" required></label>
-            <label class="contract-field" for="salesEditIceQty">Gelo · quantidade<input id="salesEditIceQty" type="number" min="0" step="1" inputmode="numeric"></label>
-            <label class="contract-field" for="salesEditIceUnit">Gelo · valor unitário (R$)<input id="salesEditIceUnit" type="number" min="0" step="0.01" inputmode="decimal"></label>
-            <label class="contract-field" for="salesEditWaterQty">Água · quantidade<input id="salesEditWaterQty" type="number" min="0" step="1" inputmode="numeric"></label>
-            <label class="contract-field" for="salesEditWaterUnit">Água · valor unitário (R$)<input id="salesEditWaterUnit" type="number" min="0" step="0.01" inputmode="decimal"></label>
+            <fieldset class="sale-items-editor full-width" aria-labelledby="salesEditItemsLegend">
+              <legend id="salesEditItemsLegend">Produtos da venda</legend>
+              <div id="salesEditItems"></div>
+              <button class="button button-quiet" id="salesEditAddItem" type="button">+ Adicionar produto</button>
+            </fieldset>
             <label class="contract-field" for="salesEditPayment">Pagamento
               <select id="salesEditPayment">
                 <option value="dinheiro">DINHEIRO</option>
@@ -509,8 +538,8 @@
         </form>
         <div class="table-scroll sales-app-table">
           <table>
-            <thead><tr><th scope="col">Data</th><th scope="col">Funcionário</th><th scope="col">Endereço</th><th scope="col">Gelo</th><th scope="col">Água</th><th scope="col">Total</th><th scope="col">Pagamento</th><th scope="col">Backup</th><th scope="col"><span class="sr-only">Ações</span></th></tr></thead>
-            <tbody id="salesAppBody"><tr><td class="empty-row" colspan="9">Carregando…</td></tr></tbody>
+            <thead><tr><th scope="col">Data</th><th scope="col">Funcionário</th><th scope="col">Endereço</th><th scope="col">Produtos</th><th scope="col">Total</th><th scope="col">Pagamento</th><th scope="col">Backup</th><th scope="col"><span class="sr-only">Ações</span></th></tr></thead>
+            <tbody id="salesAppBody"><tr><td class="empty-row" colspan="8">Carregando…</td></tr></tbody>
           </table>
         </div>
       </section>

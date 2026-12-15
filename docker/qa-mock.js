@@ -68,7 +68,18 @@ Object.assign(bills.find(b => b.id === 'b9'), { series_id: 'sr2', occurrence: 5 
 bills.forEach(b => { if (!('series_id' in b)) Object.assign(b, { series_id: null, occurrence: null }); Object.assign(b, { kind: 'bill', payroll_contract_id: null, payroll_month: null, payroll_part: null }); });
 const profile = { user_id: 'u-admin', email: 'admin@example.invalid', username: 'Amanda', is_admin: true, permissions: {}, full_name: 'Amanda Dias de Souza', birth_date: '1992-12-10', profile_photo_path: null };
 const users = [{ ...profile }, { user_id: 'u2', email: 'financeiro@example.invalid', username: 'Financeiro', is_admin: false, permissions: { finance: true, invoice: true } }, { user_id: 'u3', email: 'rh@example.invalid', username: 'Gestão RH', is_admin: false, permissions: { people: true } }];
-const sales = rows.slice(0, 24).map((r, i) => ({ id: `v${i}`, saleDate: iso(2026, today.getMonth() + 1, (i % 27) + 1), sellerName: pick(['Marcos', 'Juliana', 'João M.'], i), address: r[1], iceQty: 2 + i % 6, iceUnit: 10, waterQty: i % 3 ? 0 : 2, waterUnit: 15, total: r[2], payment: r[4], sheetStatus: i % 9 === 4 ? 'error' : i % 7 === 3 ? 'pending' : 'synced', sheetTab: 'SAÍDA - DEZ26' }));
+const mockProducts = [
+  { id: 'p-gelo', key: 'gelo-5kg', name: 'Gelo 5 kg', unit: 'saco', unitPlural: 'sacos', defaultPrice: 7, featured: true, group: '', sortOrder: 10, active: true, isSystem: true },
+  { id: 'p-agua', key: 'galao-20l', name: 'Galão de água', unit: 'galão', unitPlural: 'galões', defaultPrice: 15, featured: true, group: '', sortOrder: 20, active: true, isSystem: true },
+  { id: 'p-cerveja', key: 'cerveja-lata', name: 'Cerveja lata', unit: 'unidade', unitPlural: 'unidades', defaultPrice: 5, featured: false, group: 'Cervejas', sortOrder: 100, active: true, isSystem: false }
+];
+const saleItem = (product, qty, unitPrice) => ({ productId: product.id, key: product.key, name: product.name, unit: product.unit, unitPlural: product.unitPlural, qty, unitPrice, total: qty * unitPrice });
+const sales = rows.slice(0, 24).map((r, i) => {
+  const items = [saleItem(mockProducts[0], 2 + i % 6, 10)];
+  if (!(i % 3)) items.push(saleItem(mockProducts[1], 2, 15));
+  if (i % 5 === 2) items.push(saleItem(mockProducts[2], 6, 5));
+  return { id: `v${i}`, saleDate: iso(2026, today.getMonth() + 1, (i % 27) + 1), sellerName: pick(['Marcos', 'Juliana', 'João M.'], i), address: r[1], items, total: items.reduce((sum, item) => sum + item.total, 0), payment: r[4], sheetStatus: i % 9 === 4 ? 'error' : i % 7 === 3 ? 'pending' : 'synced' };
+});
 
 const stub = `(() => {
   const peopleNames = ${JSON.stringify(Object.fromEntries(peopleDb.map(person => [person.id, person.name])))};
@@ -275,6 +286,32 @@ function receivablesView() {
   return { today: now, open, openTotal: open.reduce((sum, sale) => sum + sale.total, 0), settled, settledDays: 60 };
 }
 function receivablesAction(body) {
+  if (body.action === 'createProduct') {
+    const product = { id: `p-${mockProducts.length + 1}`, key: String(body.name).toLowerCase().replace(/[^a-z0-9]+/g, '-'), name: body.name, unit: body.unit, unitPlural: body.unitPlural, defaultPrice: body.defaultPrice, featured: Boolean(body.featured), group: body.group || '', sortOrder: body.sortOrder, active: true, isSystem: false };
+    mockProducts.push(product);
+    return [201, { product }];
+  }
+  if (body.action === 'updateProduct') {
+    const product = mockProducts.find(entry => entry.id === body.id);
+    if (!product) return [404, { error: 'Produto não encontrado. Atualize a lista.' }];
+    Object.assign(product, Object.fromEntries(['name', 'unit', 'unitPlural', 'defaultPrice', 'featured', 'group', 'sortOrder', 'active'].filter(field => body[field] !== undefined).map(field => [field, body[field]])));
+    return [200, { product }];
+  }
+  if (body.action === 'deleteProduct') {
+    const index = mockProducts.findIndex(entry => entry.id === body.id);
+    if (index < 0) return [404, { error: 'Produto não encontrado. Atualize a lista.' }];
+    if (mockProducts[index].isSystem) return [409, { error: 'Produto inicial não pode ser apagado.' }];
+    mockProducts.splice(index, 1);
+    return [200, { deleted: true }];
+  }
+  if (body.action === 'updateSale') {
+    const sale = sales.find(entry => entry.id === body.id);
+    if (!sale) return [404, { error: 'Venda não encontrada. Atualize a lista.' }];
+    sale.address = body.address; sale.saleDate = body.saleDate; sale.payment = body.payment;
+    sale.items = (body.items || []).map(item => saleItem(mockProducts.find(product => product.id === item.productId) || mockProducts[0], item.qty, item.unitPrice));
+    sale.total = sale.items.reduce((sum, item) => sum + item.total, 0);
+    return [200, { sale }];
+  }
   if (body.action === 'settleSale') {
     const sale = receivableSales.find(item => item.id === body.saleId);
     if (!sale) return [404, { error: 'Venda não encontrada. Atualize a lista.' }];
@@ -427,8 +464,12 @@ function importAction(body) {
   if (body.action === 'importSalesChunk') {
     const batch = importBatches.find(b => b.id === body.batchId && b.status === 'incomplete');
     if (!batch) return [409, { error: 'Esta importação já foi concluída ou cancelada. Anexe o arquivo de novo.' }];
-    const { valid, skipped } = normalizeChunk(body.rows || [], batch.id);
-    valid.forEach(v => batch.rows.push([v.sale_date, v.address, v.total_amount !== null ? v.total_amount : v.ice_qty * v.ice_unit + v.water_qty * v.water_unit, v.ice_qty * v.ice_unit, v.payment_text || v.payment.toUpperCase(), v.ice_qty, v.region || '', v.receipt || '']));
+    const { valid, skipped } = normalizeChunk(body.rows || [], batch.id, { 'gelo-5kg': 'p-gelo', 'galao-20l': 'p-agua' });
+    valid.forEach(({ sale: v, items }) => {
+      const ice = items.find(item => item.productId === 'p-gelo');
+      const itemsTotal = items.reduce((sum, item) => sum + item.qty * item.unitPrice, 0);
+      batch.rows.push([v.sale_date, v.address, v.total_amount !== null ? v.total_amount : itemsTotal, ice ? ice.qty * ice.unitPrice : (v.total_amount !== null && !items.length ? v.total_amount : 0), v.payment_text || v.payment.toUpperCase(), ice ? ice.qty : 0, v.region || '', v.receipt || '']);
+    });
     return [200, { inserted: valid.length, skipped }];
   }
   if (body.action === 'importSalesFinish') {
@@ -461,6 +502,7 @@ function handle(req, res, url) {
     if (view === 'entries') return json(entriesView());
     if (view === 'pendingClosings') return json({ from: day(-29), today: day(0), days: [], count: 0 });
     if (view === 'sales') return json({ sales, total: sales.reduce((s, x) => s + x.total, 0) });
+    if (view === 'products') return json({ products: mockProducts });
     if (view === 'people') return json({ people: peopleView(), isAdmin: true });
     if (view === 'receivables') return json(receivablesView());
     if (view === 'cashflow') return json(cashflowView());

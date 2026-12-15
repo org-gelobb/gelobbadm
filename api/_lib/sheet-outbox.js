@@ -1,7 +1,7 @@
 // Esvazia a fila public.sheet_outbox: grava na planilha Google (backup) cada venda criada, alterada
 // ou excluída. A lógica fica aqui, separada do banco e da planilha (store e sheet são passados),
 // para poder ser testada sem rede. O servidor real está em api/sheet-worker.js.
-const { sheetRow, sheetFields } = require('./sales');
+const { sheetRows } = require('./sales');
 
 const MAX_ATTEMPTS = 5;
 // Espera depois de cada falha: 1 min, 5 min, 30 min, 2 h. Na 5ª falha o item vira 'dead'.
@@ -34,13 +34,29 @@ function chunk(list, size) {
   return result;
 }
 
+// Linhas da venda para a aba "Vendas": uma por item, com os dados da venda repetidos (ver sheetRows).
 function sheetSale(sale) {
-  return { id: sale.id, date: sale.sale_date, hintTab: sale.sheet_tab || '', row: sheetRow(sale), fields: sheetFields(sale) };
+  return { id: sale.id, date: sale.sale_date, rows: sheetRows(sale) };
 }
 
-// O Apps Script antigo (sem upsertMany/deleteMany) responde "Ação desconhecida": cai para um item por vez.
-function unknownAction(error) {
-  return /a[cç][aã]o desconhecida/i.test(String((error && error.message) || error || ''));
+// Resultado por venda de uma chamada em lote: { ok } ou { ok: false, error }.
+async function callMany(sheet, action, payload) {
+  const response = await sheet.call(action, payload);
+  return new Map((response.results || []).map(entry => [entry.id, entry]));
+}
+
+function makeOutcome({ store, stats, now, syncSale }) {
+  return async (item, result) => {
+    if (result && result.ok) {
+      await store.markSent([item], syncSale);
+      stats.sent += 1;
+      return;
+    }
+    const update = failureUpdate(item, result && result.error, now());
+    await store.markFailed(item, update);
+    if (update.status === 'dead') stats.dead += 1;
+    else stats.failed += 1;
+  };
 }
 
 async function sendUpserts({ store, sheet, items, now, deadline }) {
@@ -52,103 +68,44 @@ async function sendUpserts({ store, sheet, items, now, deadline }) {
   const gone = [];
   items.forEach(item => (byId.has(item.sale_id) ? present : gone).push(item));
   // A venda foi excluída depois: o item de exclusão cuida da planilha.
-  if (gone.length) await store.markSent(gone, new Map());
+  if (gone.length) await store.markSent(gone, false);
 
-  const outcome = async (item, result) => {
-    if (result && result.ok) {
-      await store.markSent([item], new Map([[item.sale_id, result.tab || null]]));
-      stats.sent += 1;
-      return;
-    }
-    const update = failureUpdate(item, result && result.error, now());
-    await store.markFailed(item, update);
-    if (update.status === 'dead') stats.dead += 1;
-    else stats.failed += 1;
-  };
-
+  const outcome = makeOutcome({ store, stats, now, syncSale: true });
   for (const group of chunk(present, BATCH_SIZE)) {
     if (now().getTime() > deadline) {
       await store.release(group);
       continue;
     }
-    let results = null;
+    let results;
     try {
-      const response = await sheet.call('upsertMany', { sales: group.map(item => sheetSale(byId.get(item.sale_id))) });
-      results = new Map((response.results || []).map(entry => [entry.id, entry]));
+      results = await callMany(sheet, 'upsertMany', { sales: group.map(item => sheetSale(byId.get(item.sale_id))) });
     } catch (error) {
-      if (!unknownAction(error)) {
-        for (const item of group) await outcome(item, { ok: false, error: error.message });
-        continue;
-      }
-    }
-    if (results) {
-      for (const item of group) await outcome(item, results.get(item.sale_id) || { ok: false, error: 'A planilha não respondeu sobre esta venda.' });
+      for (const item of group) await outcome(item, { ok: false, error: error.message });
       continue;
     }
-    // Apps Script antigo: um upsert por venda.
-    for (const item of group) {
-      if (now().getTime() > deadline) {
-        await store.release([item]);
-        continue;
-      }
-      try {
-        const response = await sheet.call('upsert', { sale: sheetSale(byId.get(item.sale_id)) });
-        await outcome(item, { ok: true, tab: response.tab });
-      } catch (error) {
-        await outcome(item, { ok: false, error: error.message });
-      }
-    }
+    for (const item of group) await outcome(item, results.get(item.sale_id) || { ok: false, error: 'A planilha não respondeu sobre esta venda.' });
   }
   return stats;
 }
 
 async function sendDeletes({ store, sheet, items, now, deadline }) {
   const stats = { sent: 0, failed: 0, dead: 0 };
-  const outcome = async (item, result) => {
-    if (result && result.ok) {
-      await store.markSent([item], new Map());
-      stats.sent += 1;
-      return;
-    }
-    const update = failureUpdate(item, result && result.error, now());
-    await store.markFailed(item, update);
-    if (update.status === 'dead') stats.dead += 1;
-    else stats.failed += 1;
-  };
-  const request = item => ({ id: item.payload && item.payload.id ? item.payload.id : item.sale_id, hintTab: (item.payload && item.payload.hintTab) || '' });
+  const outcome = makeOutcome({ store, stats, now, syncSale: false });
+  const requestId = item => (item.payload && item.payload.id ? item.payload.id : item.sale_id);
 
   for (const group of chunk(items, BATCH_SIZE)) {
     if (now().getTime() > deadline) {
       await store.release(group);
       continue;
     }
-    let results = null;
+    let results;
     try {
-      const response = await sheet.call('deleteMany', { items: group.map(request) });
-      results = new Map((response.results || []).map(entry => [entry.id, entry]));
+      results = await callMany(sheet, 'deleteMany', { items: group.map(item => ({ id: requestId(item) })) });
     } catch (error) {
-      if (!unknownAction(error)) {
-        for (const item of group) await outcome(item, { ok: false, error: error.message });
-        continue;
-      }
-    }
-    if (results) {
-      for (const item of group) await outcome(item, results.get(request(item).id) || { ok: false, error: 'A planilha não respondeu sobre esta exclusão.' });
+      for (const item of group) await outcome(item, { ok: false, error: error.message });
       continue;
     }
-    for (const item of group) {
-      if (now().getTime() > deadline) {
-        await store.release([item]);
-        continue;
-      }
-      try {
-        const { id, hintTab } = request(item);
-        await sheet.call('delete', { id, hintTab });
-        await outcome(item, { ok: true });
-      } catch (error) {
-        await outcome(item, { ok: false, error: error.message });
-      }
-    }
+    for (const item of group) await outcome(item, results.get(requestId(item)) || { ok: false, error: 'A planilha não respondeu sobre esta exclusão.' });
   }
   return stats;
 }
@@ -178,4 +135,4 @@ async function runOutbox({ store, sheet, now = () => new Date(), budgetMs = 4000
   return total;
 }
 
-module.exports = { MAX_ATTEMPTS, BACKOFF_MINUTES, BATCH_SIZE, backoffMinutes, failureUpdate, unknownAction, runOutbox, sheetSale, chunk };
+module.exports = { MAX_ATTEMPTS, BACKOFF_MINUTES, BATCH_SIZE, backoffMinutes, failureUpdate, runOutbox, sheetSale, chunk };
