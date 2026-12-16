@@ -25,6 +25,7 @@ No SQL Editor, execute **nesta ordem**:
 17. `supabase/migrations/20261216130000_lock_down_trigger_functions.sql` (segurança: as funções de gatilho deixam de ser chamáveis pela API; rode depois de `20261215120000_audit_log.sql`)
 18. `supabase/migrations/20261217120000_products_sale_items.sql` (produtos e itens de venda: cria `products` e `sale_items`, semeia **Gelo 5 kg** e **Galão de água**, copia as vendas que já existem para os itens e **remove** `ice_qty`, `ice_unit`, `water_qty`, `water_unit` e `sheet_tab` de `sales`. **Publique o painel e o app de vendas juntos com ela** e cole o novo Apps Script (seção **9.5**); o código antigo grava as colunas que deixam de existir)
 19. `supabase/migrations/20261219120000_sheet_outbox_expenses.sql` (despesas na planilha de backup: a fila `sheet_outbox` ganha `entity` e `summary` e passa a ter o envio das **Despesas**, com gatilhos em `dashboard_states` e `bill_reminders`; **rode antes de publicar o painel** e depois siga a seção **9.6 Despesas na planilha**. Ainda não foi aplicada em produção)
+20. `supabase/migrations/20261220120000_audit_suppliers.sql` (histórico de alterações dos contratos de fornecedores; rode depois de `20261218120000_audit_finance_access.sql` e **antes** de publicar o painel)
 
 A segunda migração faz o banco recusar qualquer sessão que não tenha sido criada pelo login com Google, mesmo que alguém consiga entrar por outro método. Ela também limita os arquivos enviados a 20 MB e a PDF, Word e imagens.
 

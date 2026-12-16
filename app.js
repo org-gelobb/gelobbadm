@@ -5464,11 +5464,12 @@
         editButton.dataset.contractIndex = String(contractRecords[category].indexOf(contract));
         editButton.textContent = 'Editar contrato';
         actions.append(editButton);
-        if (category === 'collaborators' && currentUser && currentUser.isAdmin) {
+        if (currentUser && currentUser.isAdmin) {
           const historyButton = document.createElement('button');
           historyButton.className = 'contract-edit-button';
           historyButton.type = 'button';
           historyButton.dataset.auditContract = contract.id;
+          historyButton.dataset.auditCategory = category;
           historyButton.textContent = 'Histórico';
           historyButton.setAttribute('aria-label', `Histórico do contrato de ${contract.party.name}`);
           actions.append(historyButton);
@@ -8352,6 +8353,7 @@
   const auditPageSize = 50;
   const auditTypeLabels = {
     contract: 'Contrato',
+    supplier_contract: 'Contrato de fornecedor',
     timesheet: 'Folha de ponto',
     person: 'Pessoa',
     payroll: 'Folha de pagamentos',
@@ -8450,7 +8452,14 @@
     expenseOverrides: 'Ajustes de categoria',
     categoryAllocations: 'Destino dos custos',
     marginTarget: 'Meta de margem',
-    billLinks: 'Contas ligadas a despesas'
+    billLinks: 'Contas ligadas a despesas',
+    terminationFiles: 'Anexos do encerramento',
+    'party.name': 'Nome do fornecedor',
+    'party.document': 'CPF/CNPJ',
+    'party.contact': 'Contato',
+    'party.email': 'E-mail',
+    'party.phone': 'Telefone',
+    'party.service': 'Produto / serviço'
   };
   const auditContractStatus = { active: 'Ativo', scheduled: 'Programado', ended: 'Encerrado', suspended: 'Suspenso' };
   const auditState = { rows: [], filters: {}, exhausted: true, loading: false };
@@ -8469,7 +8478,7 @@
     }
     if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:/.test(value)) return auditTimeLabel(value);
     if (field === 'compensationType') return value === 'daily' ? 'Diária' : value === 'monthly' ? 'Mensal' : String(value);
-    if (field === 'status' && row.entity_type === 'contract') return auditContractStatus[value] || String(value);
+    if (field === 'status' && (row.entity_type === 'contract' || row.entity_type === 'supplier_contract')) return auditContractStatus[value] || String(value);
     if (field === 'paymentSchedule') {
       const option = paymentScheduleOptions.find(item => item.value === value);
       return option ? option.label : String(value);
@@ -8551,6 +8560,12 @@
       return `${row.after === 'fechada' ? 'Folha fechada' : 'Folha reaberta'}${total}`;
     }
     if (row.action === 'create') {
+      if (row.entity_type === 'supplier_contract') {
+        const after = row.after || {};
+        const parts = [after.party && after.party.service, after.amount !== undefined && after.amount !== null ? money.format(Number(after.amount)) : ''].filter(Boolean);
+        const files = (after.files || []).map(file => file && file.name).filter(Boolean);
+        return `Contrato criado${parts.length ? ` (${parts.join(', ')})` : ''}${files.length ? `. Documentos: ${files.join(', ')}` : ''}`;
+      }
       if (row.entity_type === 'contract') {
         const after = row.after || {};
         const parts = [after.role, after.amount !== undefined && after.amount !== null ? money.format(Number(after.amount)) : ''].filter(Boolean);
@@ -8563,7 +8578,7 @@
       return `${auditTypeLabels[row.entity_type] || row.entity_type} criado${created ? ` (${created})` : ''}`;
     }
     if (row.action === 'delete') {
-      if (row.entity_type === 'contract') return 'Contrato excluído';
+      if (row.entity_type === 'contract' || row.entity_type === 'supplier_contract') return 'Contrato excluído';
       if (row.entity_type === 'person') return 'Pessoa excluída';
       if (row.entity_type === 'user') return 'Usuário excluído';
       const removed = auditFinanceTypes.includes(row.entity_type) ? summarizeAuditObject(row, row.before) : '';
@@ -8786,11 +8801,12 @@
   document.addEventListener('click', event => {
     const button = event.target.closest('[data-audit-contract]');
     if (!button) return;
-    const contract = contractRecords.collaborators.find(item => item.id === button.dataset.auditContract);
+    const isSupplier = button.dataset.auditCategory === 'suppliers';
+    const contract = contractRecords[button.dataset.auditCategory].find(item => item.id === button.dataset.auditContract);
     openAuditDialog({
       title: 'Histórico do contrato',
-      subtitle: contract ? `${contract.party.name} · ${contract.party.role}` : '',
-      entityType: 'contract',
+      subtitle: contract ? `${contract.party.name} · ${isSupplier ? contract.party.service : contract.party.role}` : '',
+      entityType: isSupplier ? 'supplier_contract' : 'contract',
       entityId: button.dataset.auditContract
     });
   });
