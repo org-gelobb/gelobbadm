@@ -208,6 +208,36 @@ const stub = `(() => {
     });
     if (rows.length) pushAudit(rows);
   };
+  // Fornecedores: mesma regra de supabase/migrations/20261220120000_audit_suppliers.sql.
+  const supplierFields = contract => {
+    const { id, party, termination, nature, paymentFrequency, compensationType, paymentSchedule, advancePercent, workload, ...rest } = contract;
+    const fields = { ...rest };
+    Object.entries(party || {}).forEach(([key, value]) => { fields['party.' + key] = value; });
+    if (termination) {
+      const { files, ...end } = termination;
+      Object.assign(fields, { termination: end, terminationFiles: files });
+    }
+    Object.keys(fields).forEach(key => {
+      const value = fields[key];
+      if (value === undefined || value === null || value === '' || (Array.isArray(value) && !value.length)) delete fields[key];
+    });
+    return fields;
+  };
+  const recordSupplierAudit = (previous, next) => {
+    const rows = [];
+    const oldContracts = new Map(((previous && previous.contracts) || []).map(item => [item.id, item]));
+    const newContracts = new Map(((next && next.contracts) || []).map(item => [item.id, item]));
+    const base = (contract, id) => ({ area: 'suppliers', entity_type: 'supplier_contract', entity_id: id, label: (contract.party && contract.party.name) || '', meta: { contract_id: id } });
+    newContracts.forEach((contract, id) => {
+      if (!oldContracts.has(id)) { rows.push({ ...base(contract, id), action: 'create', after: contract }); return; }
+      const before = supplierFields(oldContracts.get(id)), after = supplierFields(contract);
+      new Set([...Object.keys(before), ...Object.keys(after)]).forEach(key => {
+        if (!sameValue(before[key], after[key])) rows.push({ ...base(contract, id), field: key, before: norm(before[key]), after: norm(after[key]) });
+      });
+    });
+    oldContracts.forEach((contract, id) => { if (!newContracts.has(id)) rows.push({ ...base(contract, id), action: 'delete', before: contract }); });
+    if (rows.length) pushAudit(rows);
+  };
   const auditQuery = q => {
     let rows = auditRows.filter(row => q.filters.every(([col, op, val]) => {
       if (op === 'eq') return row[col] === val;
@@ -228,6 +258,7 @@ const stub = `(() => {
   Object.assign(state, saved);
   const saveState = args => {
     if (args.requested_area === 'people') recordPeopleAudit(state.people, args.requested_payload);
+    if (args.requested_area === 'suppliers') recordSupplierAudit(state.suppliers, args.requested_payload);
     state[args.requested_area] = JSON.parse(JSON.stringify(args.requested_payload));
     saved[args.requested_area] = args.requested_payload;
     try { sessionStorage.setItem('qa-dashboard-states', JSON.stringify(saved)); } catch (e) {}
