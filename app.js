@@ -671,6 +671,22 @@
     return hasError;
   }
 
+  // Avisa o servidor para registrar a entrada (ou a recusa) no histórico. Falhar aqui nunca impede o login.
+  async function reportPanelAccess(session) {
+    try {
+      await fetch('/api/panel-login', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${session.access_token}` },
+        credentials: 'same-origin',
+        cache: 'no-store',
+        keepalive: true,
+        signal: AbortSignal.timeout(4000)
+      });
+    } catch (error) {
+      console.warn('Entrada não registrada no histórico:', error && error.message);
+    }
+  }
+
   async function initializeAuthentication() {
     const pendingMessage = sessionStorage.getItem('loginMessage');
     if (pendingMessage) {
@@ -695,14 +711,18 @@
     }
     if (!data.session) return;
     if (!isGoogleSession(data.session)) {
+      await reportPanelAccess(data.session);
       await endSession('Entre com a sua conta Google.');
       return;
     }
     try {
       await loadAuthenticatedUser(data.session.user);
       resetIdleTimer();
+      void reportPanelAccess(data.session);
     } catch (loadError) {
       console.error('Falha ao carregar a conta:', loadError);
+      // PGRST116: a conta não tem perfil. Outras falhas (rede, banco) não são uma recusa.
+      if (loadError && loadError.code === 'PGRST116') await reportPanelAccess(data.session);
       await endSession('Não foi possível carregar sua conta. Se o problema continuar, fale com o administrador.');
     }
   }
@@ -8338,6 +8358,7 @@
     app_access: 'Acesso ao app',
     user: 'Permissões de usuário',
     login: 'Entrada no app',
+    panel_login: 'Entrada no painel',
     expense: 'Despesa',
     finance_setting: 'Configuração do financeiro',
     bill: 'Conta a pagar',
@@ -8509,11 +8530,21 @@
     return row.action;
   }
 
+  function describePanelAccessRow(row) {
+    const meta = row.meta || {};
+    const where = meta.ip ? ` (IP ${meta.ip})` : '';
+    if (row.action === 'login') return `Entrou no painel${where}`;
+    return meta.reason === 'sem_perfil'
+      ? `Barrado: a conta não tem perfil no painel${where}`
+      : `Barrado: a sessão não foi criada pelo login do Google${where}`;
+  }
+
   function describeAuditRow(row) {
     const meta = row.meta || {};
     if (row.entity_type === 'audit' && row.entity_id === 'purge') return `Limpeza automática: ${meta.deleted} registro(s) com mais de 12 meses apagado(s)`;
     if (row.entity_type === 'audit') return 'Início do registro de alterações';
     if (row.entity_type === 'login') return describeAccessRow(row);
+    if (row.entity_type === 'panel_login') return describePanelAccessRow(row);
     if (row.entity_type === 'sheet_queue') return 'Reenviou para a planilha um item da fila que tinha falhado';
     if (row.entity_type === 'payroll') {
       const total = meta.total !== undefined ? `, total ${money.format(Number(meta.total))}` : '';

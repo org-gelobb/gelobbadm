@@ -158,7 +158,7 @@ const stub = `(() => {
 
   // Histórico de alterações (audit_log): mesma regra de supabase/migrations/20261215120000_audit_log.sql,
   // em memória (sessionStorage). A lógica de verdade é testada contra um Postgres, não aqui.
-  const auditAdminTypes = ['app_access', 'user'];
+  const auditAdminTypes = ['app_access', 'user', 'panel_login'];
   const seedAudit = () => {
     const ago = hours => new Date(Date.now() - hours * 36e5).toISOString();
     const base = { actor_id: 'u-admin', actor_email: 'amanda@example.invalid', area: 'people', action: 'update', field: null, before: null, after: null, person_id: null, label: '', meta: {} };
@@ -166,7 +166,9 @@ const stub = `(() => {
       { ...base, created_at: ago(720), actor_email: '', action: 'create', entity_type: 'audit', entity_id: 'start', label: 'Início do registro de alterações', batch_id: 'seed-0' },
       { ...base, created_at: ago(30), entity_type: 'person', entity_id: Object.keys(peopleNames)[0], person_id: Object.keys(peopleNames)[0], label: Object.values(peopleNames)[0], field: 'phone', before: '(11) 90000-0000', after: '(11) 90000-0001', batch_id: 'seed-1' },
       { ...base, created_at: ago(20), entity_type: 'app_access', entity_id: Object.keys(peopleNames)[1], person_id: Object.keys(peopleNames)[1], label: Object.values(peopleNames)[1], field: 'pin', after: 'redefinido', batch_id: 'seed-2' },
-      { ...base, created_at: ago(10), entity_type: 'user', entity_id: 'u3', label: 'RH', field: 'permissions.people', before: false, after: true, batch_id: 'seed-3', meta: { email: 'rh@example.invalid' } }
+      { ...base, created_at: ago(10), entity_type: 'user', entity_id: 'u3', label: 'RH', field: 'permissions.people', before: false, after: true, batch_id: 'seed-3', meta: { email: 'rh@example.invalid' } },
+      { ...base, created_at: ago(5), actor_email: 'rh@example.invalid', area: 'access', action: 'login', entity_type: 'panel_login', entity_id: 'sessao-1', label: 'Gestão RH', meta: { ip: '203.0.113.7' }, batch_id: 'seed-4' },
+      { ...base, created_at: ago(2), actor_email: 'fora@example.invalid', area: 'access', action: 'login_blocked', entity_type: 'panel_login', entity_id: 'sessao-2', label: 'fora@example.invalid', meta: { ip: '198.51.100.4', reason: 'sem_perfil' }, batch_id: 'seed-5' }
     ];
     return rows.map((row, index) => ({ id: index + 1, ...row }));
   };
@@ -593,6 +595,7 @@ function handle(req, res, url) {
   if (url.pathname === '/api/config') return send('application/javascript', "window.APP_CONFIG = { supabaseUrl: 'https://mock.supabase.co', supabaseAnonKey: 'mock' };");
   if (url.pathname === '/vendor/supabase-2.120.0.js') return send('application/javascript', stub);
   if (url.pathname === '/api/admin-users') return json({ users });
+  if (url.pathname === '/api/panel-login') return json({ ok: true });
   // QA_SALES_API=1: /api/sales-admin roda a função de verdade contra o Supabase das variáveis de ambiente
   // (use um banco local de teste, nunca o de produção). O usuário vem do token fictício acima (sub u-admin).
   if (url.pathname === '/api/sales-admin' && process.env.QA_SALES_API !== '1') {
