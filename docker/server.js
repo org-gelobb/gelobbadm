@@ -60,7 +60,9 @@ http.createServer(async (req, res) => {
 
   // Resolve o caminho primeiro (inclusive "..%2f" já decodificado) e só depois confere
   // se ele está dentro da pasta e fora da lista de bloqueio.
-  const file = path.resolve(root, '.' + path.posix.normalize('/' + (pathname === '/' ? 'index.html' : pathname)));
+  let file = path.resolve(root, '.' + path.posix.normalize('/' + (pathname === '/' ? 'index.html' : pathname)));
+  // Como o rewrite do vercel.json: caminho sem extensão que não é arquivo é uma rota do painel.
+  if (!pathname.includes('.') && !pathname.includes('\0') && !blocked.test(pathname) && !/^\/(assets|vendor|_vercel)\//.test(pathname) && !fs.existsSync(file)) file = path.join(root, 'index.html');
   const inside = path.relative(root, file);
   const rel = '/' + inside.split(path.sep).join('/');
   if (!inside || inside.startsWith('..') || path.isAbsolute(inside) || pathname.includes('\0') ||
