@@ -300,6 +300,7 @@
   let contractToTerminate = null;
   let selectedTerminationFiles = [];
   let activeModule = 'expenses';
+  let currentSection = 'main';
   // Atualização automática da tela Fila da planilha (declarada aqui para setSidebarSelection poder pará-la a qualquer hora).
   let sheetQueueRefreshTimer = null;
   // Vendas: tudo vem de public.sales (vendas do app + lotes de planilhas anexadas).
@@ -577,6 +578,9 @@
     dashboardApp.hidden = false;
     applyUserAccess();
     showHome();
+    // Os outros scripts (notas fiscais, controle) precisam estar ouvindo antes de abrir a tela do endereço.
+    if (document.readyState === 'loading') await new Promise(resolve => document.addEventListener('DOMContentLoaded', resolve, { once: true }));
+    window.GeloRouter.start({ currentKey: currentRouteKey, open: openRoute, overlays: routeOverlays });
   }
 
   async function adminUserRequest(method, payload) {
@@ -640,7 +644,8 @@
       // A sessão local é descartada mesmo se o servidor não responder.
     }
     if (message) sessionStorage.setItem('loginMessage', message);
-    window.location.replace(window.location.pathname);
+    window.GeloRouter.signedOut();
+    window.location.replace(window.GeloRouter.loginPath);
   }
 
   const idleTimeoutMs = 30 * 60 * 1000;
@@ -696,6 +701,7 @@
     if (!supabaseClient) {
       loginError.textContent = 'O login ainda não está configurado no servidor.';
       googleLoginButton.disabled = true;
+      window.GeloRouter.toLogin();
       return;
     }
     // getSession aguarda a troca do código PKCE do retorno do Google, se houver.
@@ -703,13 +709,18 @@
     const oauthFailed = readOAuthCallbackError();
     if (oauthFailed && !data.session) {
       loginError.textContent = 'Esta conta Google não tem acesso ao painel. Peça ao administrador para liberar o seu e-mail.';
+      window.GeloRouter.toLogin();
       return;
     }
     if (error) {
       loginError.textContent = 'Não foi possível verificar a sessão. Atualize a página e tente novamente.';
+      window.GeloRouter.toLogin();
       return;
     }
-    if (!data.session) return;
+    if (!data.session) {
+      window.GeloRouter.toLogin();
+      return;
+    }
     if (!isGoogleSession(data.session)) {
       await reportPanelAccess(data.session);
       await endSession('Entre com a sua conta Google.');
@@ -732,7 +743,8 @@
       // Saída em outra aba ou expiração definitiva da sessão: limpa esta aba também.
       if (event === 'SIGNED_OUT' && currentUser) {
         currentUser = null;
-        window.location.replace(window.location.pathname);
+        window.GeloRouter.signedOut();
+        window.location.replace(window.GeloRouter.loginPath);
       }
     });
   }
@@ -1222,7 +1234,7 @@
     const { error } = await supabaseClient.auth.signInWithOAuth({
       provider: 'google',
       options: {
-        redirectTo: window.location.origin + window.location.pathname
+        redirectTo: `${window.location.origin}/`
       }
     });
     if (error) {
@@ -4908,6 +4920,7 @@
   }
 
   function setSidebarSelection(section) {
+    currentSection = section;
     const links = [
       [elements.sidebarHome, 'main'],
       [elements.sidebarFinanceiro, 'finance'],
@@ -10839,6 +10852,94 @@
     else if (!salesApp.header.hidden) attachSalesFiles(files);
     else if (!moduleView.hidden) importWorkbook(files[0]);
   });
+  // ---------- Rotas (router.js) ----------
+  function selectedTab(tabs) {
+    const found = Object.entries(tabs).find(([, id]) => document.getElementById(id).getAttribute('aria-selected') === 'true');
+    return found ? found[0] : '';
+  }
+
+  // Chave da tela aberta: seção, ou seção:aba quando não é a primeira aba.
+  function currentRouteKey() {
+    const tabs = {
+      purchases: () => expenseTab,
+      sales: () => salesView,
+      invoice: () => selectedTab({ issued: 'invoiceIssuedTab', launched: 'invoiceLaunchedTab', control: 'invoiceControlTab' }),
+      bills: () => billsView,
+      account: () => selectedTab({ details: 'accountDetailsTab', users: 'accountUsersTab', settings: 'accountSettingsTab' }),
+      sheetQueue: () => sheetQueueState.tab
+    };
+    const tab = tabs[currentSection] ? tabs[currentSection]() : '';
+    const firstTabs = ['', 'entries', 'summary', 'issued', 'list', 'details', 'queue'];
+    return firstTabs.includes(tab) ? currentSection : `${currentSection}:${tab}`;
+  }
+
+  function openRoute(key) {
+    const [section, tab] = key.split(':');
+    const openers = {
+      main: showHome,
+      finance: () => showFinanceHome(false),
+      profit: showProfit,
+      purchases: () => showModule('expenses'),
+      sales: () => showSales(tab || 'summary'),
+      invoice: () => showPlaceholder('invoice'),
+      bills: showBills,
+      people: () => showPeopleHome(false),
+      persons: showPersons,
+      timesheet: () => showPlaceholder('timesheet'),
+      payroll: () => showPlaceholder('payroll'),
+      appAccess: showAppAccess,
+      supplierManagement: () => showSupplierHome(false),
+      supplierContracts: () => showPlaceholder('supplierContracts'),
+      account: showAccountPage,
+      audit: showAudit,
+      sheetQueue: () => showSheetQueue(tab || 'queue')
+    };
+    openers[section]();
+    // Sem permissão, a tela pedida dá lugar ao Início com o aviso.
+    if (currentSection !== section) return;
+    if (section === 'purchases') setExpenseTab(tab || 'entries');
+    if (section === 'invoice' && tab) setInvoiceTab(tab);
+    if (section === 'bills') setBillsView(tab || 'list');
+    if (section === 'account' && tab) {
+      const allowed = tab === 'users' ? currentUser.isAdmin : visibleSettingsSections().length > 0;
+      if (!allowed) showAccessDenied(tab === 'users' ? 'Usuários e permissões' : 'Configurações');
+      else setAccountView(tab);
+    }
+  }
+
+  // Fichas, formulários e janelas que o "voltar" fecha, de cima para baixo.
+  function routeOverlays() {
+    const dialogs = [...document.querySelectorAll('dialog')].map(dialog => ({
+      isOpen: () => dialog.open,
+      // Como a tecla Esc: quem trata o "cancel" pode impedir o fechamento (gravação em andamento).
+      close: () => { if (dialog.dispatchEvent(new Event('cancel', { cancelable: true }))) dialog.close(); }
+    }));
+    const panels = [
+      ['billsPopover', 'billsCloseButton'],
+      ['contractFormCard', 'cancelContractButton'],
+      ['salesEditForm', 'salesEditCancel'],
+      ['receivableForm', 'receivableCancel'],
+      ['billEditForm', 'billEditCancel'],
+      ['billPayForm', 'billPayCancel'],
+      ['expenseForm', 'expenseCancel'],
+      ['expenseCategoriesPanel', 'expenseCategoriesClose'],
+      ['productForm', 'productCancel'],
+      ['fiscalCancelForm', 'fiscalCancelClose'],
+      ['fiscalCorrectionForm', 'fiscalCorrectionClose'],
+      ['fiscalForm', 'fiscalFormCancel'],
+      ['incomingDetail', 'incomingDetailClose'],
+      ['controlReceivableForm', 'controlReceivableCancel'],
+      ['personDetailPanel', 'personBackButton']
+    ].map(([panelId, buttonId]) => ({
+      isOpen: () => {
+        const panel = document.getElementById(panelId);
+        return !panel.hidden && panel.getClientRects().length > 0;
+      },
+      close: () => document.getElementById(buttonId).click()
+    }));
+    return [...dialogs, ...panels];
+  }
+
   initializeAuthentication().finally(() => {
     document.body.classList.remove('auth-checking');
   });

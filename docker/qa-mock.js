@@ -110,7 +110,8 @@ const stub = `(() => {
   const builder = name => {
     const q = { filters: [] };
     const done = () => {
-      if (name === 'user_profiles') return ok(profile);
+      // sessionStorage 'qa-permissions' (ex.: {"finance":true}) entra como usuário comum, para testar permissões.
+      if (name === 'user_profiles') { const limited = sessionStorage.getItem('qa-permissions'); return ok(limited ? { ...profile, is_admin: false, permissions: JSON.parse(limited) } : profile); }
       if (name === 'audit_log') return auditQuery(q);
       if (name === 'dashboard_states') return ok(q.area && state[q.area] ? { payload: JSON.parse(JSON.stringify(state[q.area])), version: 1 } : null);
       if (name === 'bill_reminders') {
@@ -290,7 +291,7 @@ const stub = `(() => {
     return ok(hit.length);
   };
   window.supabase = { createClient: () => ({
-    auth: { getSession: () => ok({ session }), onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }), signOut: () => ok({}), signInWithOAuth: () => ok({}) },
+    auth: { getSession: () => ok({ session: sessionStorage.getItem('qa-logged-out') ? null : session }), onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }), signOut: () => ok({}), signInWithOAuth: ({ options }) => { sessionStorage.removeItem('qa-logged-out'); location.assign(options.redirectTo + '?code=qa'); return ok({}); } },
     from: builder,
     rpc: (fn, args) => fn === 'save_dashboard_state' ? saveState(args) : fn === 'create_bill_occurrence' ? createOccurrence(args) : fn === 'close_payroll_month' ? closePayroll(args) : fn === 'reopen_payroll_month' ? reopenPayroll(args) : ok(2),
     storage: { from: () => ({ createSignedUrl: () => ok({ signedUrl: '#' }), upload: () => ok({}), remove: () => ok({}) }) }

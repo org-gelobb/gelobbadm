@@ -58,6 +58,12 @@
       ]
     }
   ],
+  "rewrites": [
+    {
+      "source": "/((?!api/|_vercel/|assets/|vendor/|vendas-app)[^.]*)",
+      "destination": "/index.html"
+    }
+  ],
   "redirects": [
     {
       "source": "/vendas-app",
