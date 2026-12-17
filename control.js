@@ -517,6 +517,8 @@
   }
 
   // ---------- Eventos ----------
+  // Os anos existem desde o início, para o filtro da URL (?ano=) valer antes de a aba abrir.
+  fillYears();
   document.addEventListener('gelobb:invoice-tab', event => {
     if (!event.detail || event.detail.view !== 'control') return;
     fillYears();

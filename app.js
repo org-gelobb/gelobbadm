@@ -580,7 +580,7 @@
     showHome();
     // Os outros scripts (notas fiscais, controle) precisam estar ouvindo antes de abrir a tela do endereço.
     if (document.readyState === 'loading') await new Promise(resolve => document.addEventListener('DOMContentLoaded', resolve, { once: true }));
-    window.GeloRouter.start({ currentKey: currentRouteKey, open: openRoute, overlays: routeOverlays });
+    window.GeloRouter.start({ currentKey: currentRouteKey, open: openRoute, filters: routeFilters, overlays: routeOverlays });
   }
 
   async function adminUserRequest(method, payload) {
@@ -10905,6 +10905,130 @@
       if (!allowed) showAccessDenied(tab === 'users' ? 'Usuários e permissões' : 'Configurações');
       else setAccountView(tab);
     }
+  }
+
+  // ---------- Filtros que vão para a URL ----------
+  // Só seletores e períodos. Buscas de texto e escolhas de pessoa ficam de fora, para não expor dados pessoais.
+  function controlFilter(param, id, options = {}) {
+    const element = document.getElementById(id);
+    const checkbox = element.type === 'checkbox';
+    const get = () => checkbox ? (element.checked ? '1' : '') : element.value;
+    const shape = { month: /^\d{4}-\d{2}$/, date: /^\d{4}-\d{2}-\d{2}$/ }[element.type];
+    return {
+      param,
+      element,
+      get,
+      shown: get,
+      set: value => { if (checkbox) element.checked = value === '1'; else element.value = value; },
+      // Lista ainda sem opções não invalida o que a URL pediu.
+      ready: () => checkbox ? true : shape ? element.value !== '' : element.options.length > 1,
+      valid: value => checkbox ? value === '' || value === '1'
+        : shape ? shape.test(value) && (!element.max || value <= element.max)
+          : [...element.options].some(option => option.value === value),
+      fallback: () => checkbox ? '' : element.options && element.options.length ? element.options[0].value : '',
+      encode: value => value,
+      decode: text => text,
+      commit: element.commit || (element.commit = () => element.dispatchEvent(new Event('change', { bubbles: true }))),
+      ...options
+    };
+  }
+
+  // Opções montadas a partir dos dados: só valem depois que eles chegam.
+  const loaded = id => () => {
+    const select = document.getElementById(id);
+    return !select.disabled && select.options.length > 1;
+  };
+  const todayMonth = () => todayDateValue().slice(0, 7);
+  const dated = (param, id, fallback) => controlFilter(param, id, { fallback, ready: () => true });
+
+  // Filtros com botão "Filtrar": a URL mostra o que foi aplicado, não o que está só digitado.
+  function formFilter(param, id, form, applied) {
+    const element = document.getElementById(id);
+    return controlFilter(param, id, {
+      element: form,
+      ...(element.type === 'date' ? { ready: () => true } : {}),
+      fallback: () => '',
+      shown: () => (applied() ?? element.value),
+      commit: form.commit || (form.commit = () => form.requestSubmit())
+    });
+  }
+
+  function contractStateFilter() {
+    const values = ['active', 'scheduled', 'ended', 'suspended'];
+    return {
+      param: 'situacao',
+      element: null,
+      ready: () => true,
+      valid: value => values.includes(value),
+      get: () => contractViewFilters.suppliers,
+      shown: () => contractViewFilters.suppliers,
+      set: value => {
+        contractViewFilters.suppliers = value;
+        renderContractRecords();
+      },
+      fallback: () => 'active',
+      encode: value => value,
+      decode: text => text,
+      commit: () => {}
+    };
+  }
+
+  function entryFilters() {
+    const month = controlFilter('mes', 'monthFilter', {
+      ready: loaded('monthFilter'),
+      fallback: () => '',
+      // Na URL o mês vai de 1 a 12.
+      encode: value => value === '' ? '' : String(Number(value) + 1),
+      decode: text => /^([1-9]|1[0-2])$/.test(text) ? String(Number(text) - 1) : text
+    });
+    const year = controlFilter('ano', 'yearFilter', {
+      ready: loaded('yearFilter'),
+      // O padrão é o ano mais recente; "todos" é uma escolha.
+      fallback: () => document.getElementById('yearFilter').options[1]?.value ?? '',
+      encode: value => value || 'todos',
+      decode: text => text === 'todos' ? '' : text
+    });
+    return [year, month];
+  }
+
+  function routeFilters(key) {
+    const sheetQueue = () => [
+      formFilter('de', 'sheetQueueFrom', sheetQueueEls.form, () => sheetQueueState.applied?.from),
+      formFilter('ate', 'sheetQueueTo', sheetQueueEls.form, () => sheetQueueState.applied?.to)
+    ];
+    const sheetQueueStatus = () => formFilter('situacao', 'sheetQueueStatus', sheetQueueEls.form, () => sheetQueueState.applied?.status);
+    const category = param => controlFilter(param, 'categoryFilter', { ready: loaded('categoryFilter') });
+    const expenses = () => [...entryFilters(), category('categoria')];
+    const builders = {
+      purchases: expenses,
+      'purchases:receipts': expenses,
+      sales: () => [...entryFilters(), category('regiao'), controlFilter('pagamento', 'paymentFilter')],
+      'sales:closing': () => [dated('dia', 'salesClosingDate', saoPauloToday)],
+      profit: () => [
+        controlFilter('mes', 'profitMonth', { ready: () => document.getElementById('profitMonth').value !== '', fallback: todayMonth }),
+        controlFilter('grupo', 'profitGroup', { ready: loaded('profitGroup') })
+      ],
+      bills: () => [
+        controlFilter('mes', 'billsMonthFilter', { ready: loaded('billsMonthFilter') }),
+        controlFilter('situacao', 'billsStatusFilter')
+      ],
+      invoice: () => [dated('mes', 'fiscalMonth', todayMonth)],
+      'invoice:launched': () => [dated('mes', 'incomingMonth', todayMonth), controlFilter('situacao', 'incomingFilter')],
+      'invoice:control': () => [controlFilter('ano', 'controlYear'), controlFilter('situacao', 'controlReceivableFilter')],
+      persons: () => [controlFilter('arquivadas', 'personsShowArchived')],
+      timesheet: () => [dated('mes', 'timesheetMonth', todayMonth)],
+      payroll: () => [dated('mes', 'payrollMonth', todayMonth)],
+      supplierContracts: () => [contractStateFilter()],
+      audit: () => [
+        formFilter('tipo', 'auditType', auditEls.form, () => auditState.filters?.entityType),
+        formFilter('de', 'auditFrom', auditEls.form, () => auditState.filters?.from),
+        formFilter('ate', 'auditTo', auditEls.form, () => auditState.filters?.to)
+      ],
+      sheetQueue: () => [sheetQueueStatus(), ...sheetQueue()],
+      'sheetQueue:expenses': () => [sheetQueueStatus(), ...sheetQueue()],
+      'sheetQueue:log': sheetQueue
+    };
+    return builders[key] ? builders[key]() : [];
   }
 
   // Fichas, formulários e janelas que o "voltar" fecha, de cima para baixo.
